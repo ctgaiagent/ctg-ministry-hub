@@ -61,62 +61,63 @@ from marriage.records import (
 
 def _inject_marriage_theme_css() -> None:
     st.markdown(
-        f"""
+        """
         <style>
-        .mar-hero {{
-            background: linear-gradient(135deg, {THEME_NAVY_DARK} 0%, {THEME_NAVY} 65%, #1E3A8A 100%);
-            color: #FFFFFF;
+        .mar-hero {
+            background-color: #10213D;
+            color: #F8FAFC;
             padding: 1.15rem 1.4rem;
-            border-radius: 14px;
-            border: 2px solid {THEME_GOLD};
-            box-shadow: 0 8px 20px rgba(15, 44, 89, 0.18);
+            border-radius: 10px;
+            border: 1px solid #34445E;
+            border-left: 4px solid #D4A640;
             margin-bottom: 1rem;
-        }}
-        .mar-hero h2 {{
-            color: #FFFFFF !important;
+        }
+        .mar-hero h2 {
+            color: #F8FAFC !important;
             margin: 0 0 0.25rem 0 !important;
-            font-size: 1.45rem !important;
+            font-size: 1.30rem !important;
             font-weight: 800 !important;
-        }}
-        .mar-gold-badge {{
+        }
+        .mar-gold-badge {
             display: inline-block;
-            background: {THEME_GOLD};
-            color: {THEME_NAVY_DARK};
+            background-color: #422006;
+            color: #F2D58A;
+            border: 1px solid #D4A640;
             font-weight: 800;
-            font-size: 0.76rem;
-            padding: 0.2rem 0.65rem;
+            font-size: 0.72rem;
+            padding: 0.18rem 0.65rem;
             border-radius: 999px;
             text-transform: uppercase;
             letter-spacing: 0.04em;
-        }}
-        .mar-card {{
-            background: #FFFFFF;
-            border-radius: 12px;
+        }
+        .mar-card {
+            background-color: #17243A;
+            color: #F8FAFC;
+            border-radius: 10px;
             padding: 1rem 1.15rem;
-            border: 1px solid #E2E8F0;
-            border-top: 4px solid {THEME_GOLD};
-            box-shadow: 0 3px 10px rgba(15, 44, 89, 0.06);
+            border: 1px solid #34445E;
+            border-top: 3px solid #D4A640;
             margin-bottom: 0.85rem;
-        }}
-        .mar-kpi {{
-            background: linear-gradient(180deg, #FFFFFF 0%, #F8FAFC 100%);
-            border: 1px solid #CBD5E1;
-            border-left: 5px solid {THEME_NAVY};
+        }
+        .mar-kpi {
+            background-color: #142747;
+            border: 1px solid #34445E;
+            border-top: 3px solid #D4A640;
             border-radius: 10px;
             padding: 0.8rem 1rem;
-        }}
-        .mar-kpi-label {{
-            font-size: 0.76rem;
-            color: #475569;
+        }
+        .mar-kpi-label {
+            font-size: 0.73rem;
+            color: #AAB7CA;
             font-weight: 700;
             text-transform: uppercase;
-        }}
-        .mar-kpi-val {{
-            font-size: 1.55rem;
-            color: {THEME_NAVY};
+        }
+        .mar-kpi-val {
+            font-size: 1.50rem;
+            color: #F8FAFC;
             font-weight: 800;
             margin-top: 0.15rem;
-        }}
+        }
         </style>
         """,
         unsafe_allow_html=True,

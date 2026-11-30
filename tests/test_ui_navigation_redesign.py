@@ -1,13 +1,16 @@
 """
-tests/test_ui_navigation_redesign.py — Unit Tests for CTG UI/UX, Top Bar & Sidebar Final Correction
-====================================================================================================
+tests/test_ui_navigation_redesign.py — Unit Tests for CTG Master UI/UX Redesign (Stages 1–10)
+==============================================================================================
 Verifies:
 1. Solid non-transparent navy design tokens (#10213D, #D4A640 gold accent, zero backdrop blur or glass).
 2. Role-based 5-group navigation for Master Admin, Diocese Admin, and Parish Leader.
 3. No separate 'Home' or 'Home & Leadership Portal' shortcut exists in the 5 sidebar navigation groups.
-4. No three-line hamburger icon ('☰') exists in ui_components.py or app.py.
-5. Marriage Records & Certificates is strictly excluded from non-Master Admin navigation.
-6. Every page_id maps cleanly to an existing route in PAGE_ID_TO_APP_MODE and back.
+4. No three-line hamburger icon ('☰') exists in ui_components.py.
+5. Distinct Master Admin Dashboard (`render_master_admin_dashboard`) and Leaders Admin Dashboard
+   (`render_leaders_admin_dashboard`) functions exist with role-scoped signatures.
+6. Responsive media queries for Desktop, Tablet (@media (max-width: 1024px)), and Mobile (@media (max-width: 640px)).
+7. Marriage Records & Certificates is strictly excluded from non-Master Admin navigation.
+8. Every page_id maps cleanly to an existing route in PAGE_ID_TO_APP_MODE and back.
 """
 
 import inspect
@@ -20,6 +23,9 @@ from ui_components import (
     PAGE_ID_TO_APP_MODE,
     get_role_navigation_groups,
     is_sidebar_expanded,
+    render_leaders_admin_dashboard,
+    render_master_admin_dashboard,
+    render_module_page_header,
     render_status_badge,
     toggle_sidebar_state,
 )
@@ -44,6 +50,26 @@ class TestUINavigationRedesign(unittest.TestCase):
         self.assertIn("Church of the Temple of God", ui_src)
         self.assertIn("One Church &bull; One Faith &bull; One Family", ui_src)
         self.assertIn("top_navbar_global_refresh_btn", ui_src)
+
+    def test_responsive_breakpoints_and_distinct_role_dashboards(self) -> None:
+        css_src = inspect.getsource(ui_components.inject_enterprise_theme_css)
+        self.assertIn("@media (max-width: 1024px)", css_src)
+        self.assertIn("@media (max-width: 640px)", css_src)
+        self.assertIn("overflow-x: hidden", css_src)
+
+        self.assertTrue(callable(render_master_admin_dashboard))
+        self.assertTrue(callable(render_leaders_admin_dashboard))
+        self.assertTrue(callable(render_module_page_header))
+
+        master_src = inspect.getsource(render_master_admin_dashboard)
+        leaders_src = inspect.getsource(render_leaders_admin_dashboard)
+        self.assertIn("Master Admin Dashboard", master_src)
+        self.assertIn("Parish Activity Overview", master_src)
+        self.assertIn("System Health & Backup Status", master_src)
+        self.assertIn("Leaders Admin Dashboard", leaders_src)
+        self.assertIn("Permitted Parish Modules", leaders_src)
+        self.assertIn("Important Church Announcements", leaders_src)
+        self.assertNotIn("Download Master CSV Backup", leaders_src)
 
     def test_no_home_shortcut_in_sidebar_groups(self) -> None:
         for role in ("Master Admin", "Diocese Admin", "Parish Leader"):

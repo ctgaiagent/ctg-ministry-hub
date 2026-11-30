@@ -587,13 +587,13 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
         f"""
         <style>
         .ctg-bap-banner {{
-            background: linear-gradient(135deg, {THEME_NAVY_DARK} 0%, {THEME_NAVY} 100%);
-            border-left: 6px solid {THEME_GOLD};
-            border-radius: 12px;
-            padding: 18px 22px;
-            color: {THEME_WHITE};
-            margin-bottom: 16px;
-            box-shadow: 0 4px 14px rgba(15, 44, 89, 0.16);
+            background-color: #10213D;
+            border: 1px solid #34445E;
+            border-left: 4px solid #D4A640;
+            border-radius: 10px;
+            padding: 16px 20px;
+            color: #F8FAFC;
+            margin-bottom: 14px;
         }}
         .ctg-bap-banner h2 {{
             margin: 0;
