@@ -3106,6 +3106,19 @@ def save_encrypted_accounts_registry(reg: dict):
     except Exception:
         pass
 
+
+def get_all_configured_accounts() -> dict:
+    """Returns a unified username -> account dict merging PARISH_ACCOUNTS and custom encrypted accounts."""
+    merged = dict(PARISH_ACCOUNTS)
+    reg = load_encrypted_accounts_registry()
+    if isinstance(reg, dict):
+        for _slot_k, _acc_obj in reg.items():
+            if isinstance(_acc_obj, dict):
+                _u = str(_acc_obj.get("username", "")).strip().lower()
+                if _u:
+                    merged[_u] = _acc_obj
+    return merged
+
 def verify_account_credentials_detailed(username_in: str, password_in: str) -> tuple[dict | None, str]:
     u_clean = str(username_in or "").strip().lower()
     u_alnum = re.sub(r"[^a-z0-9._-]", "", u_clean)
@@ -20666,8 +20679,13 @@ def verify_server_side_authenticated_role_and_scope() -> tuple[str, str]:
     true_login_role = str(st.session_state.get("login_role") or "")
     true_login_parish = str(st.session_state.get("login_parish") or "")
     uname = str(st.session_state.get("logged_in_username") or "").strip().lower()
-    configured_accs = get_all_configured_accounts()
-    server_acc = configured_accs.get(uname)
+    reg_accs = load_encrypted_accounts_registry()
+    server_acc = PARISH_ACCOUNTS.get(uname)
+    if not server_acc and isinstance(reg_accs, dict):
+        for _slot_k, _acc_obj in reg_accs.items():
+            if isinstance(_acc_obj, dict) and str(_acc_obj.get("username", "")).strip().lower() == uname:
+                server_acc = _acc_obj
+                break
     if server_acc:
         true_login_role = server_acc.get("role", true_login_role)
         true_login_parish = server_acc.get("parish", true_login_parish)
