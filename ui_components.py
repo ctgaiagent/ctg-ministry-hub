@@ -94,9 +94,28 @@ def get_active_device_view_mode() -> str:
 
 
 def set_active_device_view_mode(mode: str) -> None:
-    """Sets the whole-app device view mode in session_state."""
+    """
+    Sets the whole-app device view mode in session_state and synchronizes all selector
+    widget keys so Desktop, Tablet, and Mobile views never conflict or fight each other.
+    """
     if st is not None and mode in DEVICE_PREVIEW_OPTIONS:
         st.session_state["ctg_device_view_mode"] = mode
+        st.session_state["ctg_device_view_selector_widget"] = mode
+        st.session_state.pop("top_master_device_preview_sel", None)
+        st.session_state.pop("mob_master_device_preview_sel", None)
+
+
+def _on_device_view_widget_change() -> None:
+    """Callback fired only when the user changes the device view selectbox."""
+    if st is None:
+        return
+    picked = str(st.session_state.get("ctg_device_view_selector_widget", "Desktop Preview") or "Desktop Preview")
+    if picked in DEVICE_PREVIEW_OPTIONS:
+        st.session_state["ctg_device_view_mode"] = picked
+        if picked == "Mobile Phone Preview":
+            st.session_state["ctg_sidebar_expanded"] = False
+        elif picked == "Desktop Preview":
+            st.session_state["ctg_sidebar_expanded"] = True
 
 
 def is_sidebar_expanded() -> bool:
@@ -803,16 +822,21 @@ def render_parish_online_device_preview(
     online_admin_count: int,
 ) -> None:
     """
-    Synchronizes the whole-app Device View Mode ('Desktop Preview', 'Tablet Preview', or 'Mobile Phone Preview')
-    and renders a compact status summary of online parish administrators.
+    Renders a pure read-only visual preview of the Online Parish Monitor for
+    Desktop Preview, Tablet Preview, or Mobile Phone Preview without mutating session state.
     """
-    set_active_device_view_mode(device_mode)
     t = DESIGN_TOKENS
+    if device_mode == "Mobile Phone Preview":
+        frame_label = "📱 Mobile Phone Preview (Single-Column Stack • 390px)"
+    elif device_mode == "Tablet Preview":
+        frame_label = "📲 Tablet Preview (Two-Column Layout • 768px)"
+    else:
+        frame_label = "🖥️ Desktop Preview (Multi-Column Executive Grid • 1440px)"
     on_names = [it.get("parish", "") for it in parish_monitor_items if it.get("is_online")]
     on_summary = ", ".join(on_names) if on_names else "Master Admin Active"
     st.markdown(
         f"<div style='background-color:{t['primary']};border:1px solid {t['accent_gold']};border-radius:8px;padding:7px 10px;margin-top:4px;font-size:0.74rem;'>"
-        f"<strong style='color:{t['soft_gold']};'>Active Layout: {_esc(device_mode)}</strong> &bull; "
+        f"<strong style='color:{t['soft_gold']};'>{_esc(frame_label)}</strong> &bull; "
         f"<span style='color:#34D399;font-weight:700;'>● {online_admin_count} Online</span> ({_esc(on_summary)})"
         f"</div>",
         unsafe_allow_html=True,
@@ -826,7 +850,6 @@ def _render_notifications_popover_body(
     on_mark_all_read: Callable[[], None],
     on_delete_notif: Callable[[str], None],
     on_open_notifications_view: Optional[Callable[[], None]],
-    key_prefix: str = "top",
 ) -> None:
     t = DESIGN_TOKENS
     st.markdown("#### Notifications")
@@ -834,12 +857,12 @@ def _render_notifications_popover_body(
     if notifications:
         b_col1, b_col2 = st.columns(2)
         with b_col1:
-            if st.button("Mark all read", use_container_width=True, key=f"{key_prefix}_notif_mark_read"):
+            if st.button("Mark all read", use_container_width=True, key="top_notif_mark_read"):
                 st.session_state["_ctg_read_notif_ids"] = [n.get("id", "") for n in notifications]
                 on_mark_all_read()
                 st.rerun()
         with b_col2:
-            if on_open_notifications_view and st.button("View all", use_container_width=True, key=f"{key_prefix}_notif_view_all"):
+            if on_open_notifications_view and st.button("View all", use_container_width=True, key="top_notif_view_all"):
                 on_open_notifications_view()
                 st.rerun()
         for nf in reversed(notifications[-8:]):
@@ -858,7 +881,7 @@ def _render_notifications_popover_body(
                     unsafe_allow_html=True,
                 )
             with nc2:
-                if st.button("✕", key=f"{key_prefix}_del_nf_{nid}", help="Dismiss"):
+                if st.button("✕", key=f"top_del_nf_{nid}", help="Dismiss"):
                     on_delete_notif(nid)
                     st.rerun()
     else:
@@ -874,36 +897,31 @@ def _render_user_profile_popover_body(
     parish_monitor_items: Optional[List[Dict[str, Any]]],
     on_open_profile: Callable[[], None],
     on_logout: Callable[[], None],
-    key_prefix: str = "top",
 ) -> None:
     t = DESIGN_TOKENS
     is_master = (role == "Master Admin")
     st.markdown(f"**{_esc(display_name or username)}**")
     st.caption(f"Username: `{username or 'active_user'}` • Role: **{role}**")
     st.caption(f"Assigned Scope: **{assigned_scope}**")
-    if st.button("Role Overview Dashboard", use_container_width=True, key=f"{key_prefix}_pop_role_dash_btn"):
+    if st.button("Role Overview Dashboard", use_container_width=True, key="top_pop_role_dash_btn"):
         st.session_state["current_nav_page"] = PAGE_ID_TO_APP_MODE["home_overview"]
         st.rerun()
 
     if is_master:
         st.divider()
         cur_dev_mode = get_active_device_view_mode()
-        dev_idx = DEVICE_PREVIEW_OPTIONS.index(cur_dev_mode) if cur_dev_mode in DEVICE_PREVIEW_OPTIONS else 0
-        picked_dev_mode = st.selectbox(
+        if st.session_state.get("ctg_device_view_selector_widget") != cur_dev_mode:
+            st.session_state["ctg_device_view_selector_widget"] = cur_dev_mode
+        st.selectbox(
             "📱 Whole-App Device View Mode (Desktop / Tablet / Mobile Phone):",
             DEVICE_PREVIEW_OPTIONS,
-            index=dev_idx,
-            key=f"{key_prefix}_master_device_preview_sel",
+            key="ctg_device_view_selector_widget",
+            on_change=_on_device_view_widget_change,
         )
-        if picked_dev_mode != cur_dev_mode:
-            set_active_device_view_mode(picked_dev_mode)
-            if picked_dev_mode == "Mobile Phone Preview":
-                st.session_state["ctg_sidebar_expanded"] = False
-            st.rerun()
         if parish_monitor_items:
             render_parish_online_device_preview(
                 parish_monitor_items=parish_monitor_items,
-                device_mode=picked_dev_mode,
+                device_mode=cur_dev_mode,
                 online_admin_count=len(online_leaders),
             )
 
@@ -921,11 +939,11 @@ def _render_user_profile_popover_body(
     st.divider()
     p_c1, p_c2 = st.columns(2)
     with p_c1:
-        if st.button("Profile Settings", use_container_width=True, key=f"{key_prefix}_pop_profile_btn"):
+        if st.button("Profile Settings", use_container_width=True, key="top_pop_profile_btn"):
             on_open_profile()
             st.rerun()
     with p_c2:
-        if st.button("Logout", type="primary", use_container_width=True, key=f"{key_prefix}_pop_logout"):
+        if st.button("Logout", type="primary", use_container_width=True, key="top_pop_logout"):
             on_logout()
 
 
@@ -949,8 +967,8 @@ def render_global_topbar(
 ) -> None:
     """
     Unified, Solid Dark Navy (#10213D), Non-Transparent Top Navigation Bar across all authenticated pages.
-    Adapts cleanly to Desktop View (1 horizontal row), Tablet View, and Mobile Phone View (compact 2-row
-    mobile header so buttons never squash or overlap).
+    Uses a single unified set of widget keys across Desktop, Tablet, and Mobile Phone views so switching
+    between Mobile Phone Preview and Desktop Preview works instantaneously with zero conflict.
     """
     t = DESIGN_TOKENS
     sb_open = is_sidebar_expanded()
@@ -982,22 +1000,28 @@ def render_global_topbar(
             f"font-size:0.72rem;font-weight:900;color:{t['soft_gold']};flex-shrink:0;'>CTG</div>"
         )
 
-    # If user is in simulated Tablet or Mobile Phone Preview mode, show a 1-click return bar at the very top
+    # When in Tablet Preview or Mobile Phone Preview, render a 1-click switcher bar at the top
     if dev_mode != "Desktop Preview":
-        b_info, b_exit = st.columns([2.2, 1.0])
-        with b_info:
-            st.caption(f"📱 **Active View Mode:** `{dev_mode}` — Whole-App Responsive Layout Active")
-        with b_exit:
-            if st.button("🖥️ Return to Desktop View", key="exit_device_preview_top_btn", use_container_width=True):
+        b_c1, b_c2, b_c3 = st.columns([1.2, 1.0, 1.0])
+        with b_c1:
+            if st.button("🖥️ Return to Desktop View", key="exit_device_preview_top_btn", type="primary", use_container_width=True):
                 set_active_device_view_mode("Desktop Preview")
                 st.session_state["ctg_sidebar_expanded"] = True
+                st.rerun()
+        with b_c2:
+            if st.button("📲 Tablet View", key="switch_tablet_preview_top_btn", use_container_width=True):
+                set_active_device_view_mode("Tablet Preview")
+                st.rerun()
+        with b_c3:
+            if st.button("📱 Mobile View", key="switch_mobile_preview_top_btn", use_container_width=True):
+                set_active_device_view_mode("Mobile Phone Preview")
+                st.session_state["ctg_sidebar_expanded"] = False
                 st.rerun()
 
     with st.container(border=True):
         st.markdown('<div id="ctg-sticky-top-header-marker" style="display:none;"></div>', unsafe_allow_html=True)
 
         if dev_mode == "Mobile Phone Preview":
-            # Clean Mobile Phone Header: Brand Banner + Compact 4-Button Control Row
             st.markdown(
                 f"<div style='background-color:{t['topbar_cell_bg']};border:1px solid {t['accent_gold']};"
                 f"border-radius:8px;padding:6px 10px;margin-bottom:6px;display:flex;align-items:center;justify-content:space-between;gap:8px;'>"
@@ -1013,7 +1037,7 @@ def render_global_topbar(
                 f"</div></div>",
                 unsafe_allow_html=True,
             )
-            mc1, mc2, mc3 = st.columns(3)
+            mc1, mc2, mc3, mc4 = st.columns(4)
             with mc1:
                 if st.button(toggle_icon_lbl, key="top_navbar_sidebar_panel_toggle_btn", use_container_width=True, help=toggle_help):
                     toggle_sidebar_state()
@@ -1021,19 +1045,18 @@ def render_global_topbar(
             with mc2:
                 with st.popover(f"🔔 {unread_count}", use_container_width=True):
                     _render_notifications_popover_body(
-                        notifications, unread_count, read_ids, on_mark_all_read, on_delete_notif, on_open_notifications_view, "mob"
+                        notifications, unread_count, read_ids, on_mark_all_read, on_delete_notif, on_open_notifications_view
                     )
             with mc3:
+                if st.button("🔄", key="top_navbar_global_refresh_btn", use_container_width=True, help="Refresh live data"):
+                    on_refresh()
+                    st.rerun()
+            with mc4:
                 with st.popover(user_pill_lbl, use_container_width=True):
-                    if st.button("🔄 Refresh Data", key="top_navbar_global_refresh_btn", use_container_width=True):
-                        on_refresh()
-                        st.rerun()
-                    st.divider()
                     _render_user_profile_popover_body(
-                        username, display_name, role, assigned_scope, online_leaders, parish_monitor_items, on_open_profile, on_logout, "mob"
+                        username, display_name, role, assigned_scope, online_leaders, parish_monitor_items, on_open_profile, on_logout
                     )
         else:
-            # Desktop & Tablet Unified Horizontal Top Navigation Bar
             c_toggle, c_brand, c_status, c_bell, c_ref, c_user = st.columns([0.52, 2.35, 1.35, 0.65, 0.78, 1.45])
             with c_toggle:
                 if st.button(
@@ -1074,7 +1097,7 @@ def render_global_topbar(
             with c_bell:
                 with st.popover(f"🔔 {unread_count}", use_container_width=True):
                     _render_notifications_popover_body(
-                        notifications, unread_count, read_ids, on_mark_all_read, on_delete_notif, on_open_notifications_view, "top"
+                        notifications, unread_count, read_ids, on_mark_all_read, on_delete_notif, on_open_notifications_view
                     )
 
             with c_ref:
@@ -1090,10 +1113,9 @@ def render_global_topbar(
             with c_user:
                 with st.popover(user_pill_lbl, use_container_width=True):
                     _render_user_profile_popover_body(
-                        username, display_name, role, assigned_scope, online_leaders, parish_monitor_items, on_open_profile, on_logout, "top"
+                        username, display_name, role, assigned_scope, online_leaders, parish_monitor_items, on_open_profile, on_logout
                     )
 
-    # Ensure native Streamlit sidebar DOM container stays expanded when sb_open is True
     if components is not None:
         sb_flag_js = "true" if sb_open else "false"
         components.html(
