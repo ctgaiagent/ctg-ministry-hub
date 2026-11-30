@@ -83,6 +83,22 @@ def _esc(val: Any) -> str:
     return _html_esc(str(val or ""), quote=True)
 
 
+def get_active_device_view_mode() -> str:
+    """Returns the current whole-app device view mode ('Desktop Preview', 'Tablet Preview', or 'Mobile Phone Preview')."""
+    if st is None:
+        return "Desktop Preview"
+    mode = str(st.session_state.get("ctg_device_view_mode", "Desktop Preview") or "Desktop Preview")
+    if mode not in DEVICE_PREVIEW_OPTIONS:
+        mode = "Desktop Preview"
+    return mode
+
+
+def set_active_device_view_mode(mode: str) -> None:
+    """Sets the whole-app device view mode in session_state."""
+    if st is not None and mode in DEVICE_PREVIEW_OPTIONS:
+        st.session_state["ctg_device_view_mode"] = mode
+
+
 def is_sidebar_expanded() -> bool:
     """Returns True when the application sidebar navigation panel is open."""
     if st is None:
@@ -103,35 +119,35 @@ def toggle_sidebar_state() -> bool:
 
 def inject_enterprise_theme_css() -> None:
     """
-    Applies unified enterprise Navy/Gold dark-mode styling across all panels, tables, forms,
-    dropdowns/expanders, tabs, and charts. Enforces dedicated responsive strategies for:
-      - Desktop (>1024px): Full 20.5rem sidebar, single-row top bar, multi-column grids.
-      - Tablet (641px–1024px): Compact top bar, collapsible 17.5rem sidebar/drawer, 2-column card grids.
-      - Mobile Phone (<=640px): Mobile-first slide-out fixed navigation drawer, compact top header,
-        1-column stacked cards, full-width touch buttons (44px), and container-scoped table scrolling.
+    Applies unified enterprise Navy/Gold dark-mode styling across all panels, login screen,
+    tables, forms, dropdowns/expanders, tabs, and charts.
+    Enforces both automatic real-device responsiveness (@media (max-width: 1024px) & @media (max-width: 640px))
+    AND whole-app simulated viewport mode when the user selects 'Tablet Preview' or 'Mobile Phone Preview'.
     """
     t = DESIGN_TOKENS
     sb_open = is_sidebar_expanded()
+    dev_mode = get_active_device_view_mode()
+
     if sb_open:
         sidebar_state_css = f"""
         section[data-testid="stSidebar"] {{
             background-color: {t["primary"]} !important;
             border-right: 1px solid {t["border"]} !important;
-            width: 20.5rem !important;
-            min-width: 20.5rem !important;
-            max-width: 20.5rem !important;
+            width: 20.0rem !important;
+            min-width: 20.0rem !important;
+            max-width: 20.0rem !important;
             margin-left: 0px !important;
             transform: none !important;
             opacity: 1 !important;
             visibility: visible !important;
             pointer-events: auto !important;
-            transition: width 0.18s ease, min-width 0.18s ease, max-width 0.18s ease !important;
+            transition: width 0.16s ease, min-width 0.16s ease, max-width 0.16s ease !important;
         }}
         section[data-testid="stSidebar"] > div {{
             background-color: {t["primary"]} !important;
-            width: 20.5rem !important;
-            min-width: 20.5rem !important;
-            max-width: 20.5rem !important;
+            width: 20.0rem !important;
+            min-width: 20.0rem !important;
+            max-width: 20.0rem !important;
             overflow-x: hidden !important;
         }}
         """
@@ -148,7 +164,7 @@ def inject_enterprise_theme_css() -> None:
             opacity: 0 !important;
             visibility: hidden !important;
             pointer-events: none !important;
-            transition: width 0.18s ease, min-width 0.18s ease, max-width 0.18s ease !important;
+            transition: width 0.16s ease, min-width 0.16s ease, max-width 0.16s ease !important;
         }
         section[data-testid="stSidebar"] > div {
             width: 0px !important;
@@ -170,7 +186,7 @@ def inject_enterprise_theme_css() -> None:
             width: 82vw !important;
             min-width: 260px !important;
             max-width: 310px !important;
-            box-shadow: 8px 0 28px rgba(0, 0, 0, 0.85) !important;
+            box-shadow: 10px 0 32px rgba(0, 0, 0, 0.88) !important;
             border-right: 1.5px solid {t["accent_gold"]} !important;
         }}
         section[data-testid="stSidebar"] > div {{
@@ -184,6 +200,65 @@ def inject_enterprise_theme_css() -> None:
         if sb_open
         else ""
     )
+
+    # Whole-app simulated viewport CSS when user switches to 'Mobile Phone Preview' or 'Tablet Preview'
+    simulated_viewport_css = ""
+    if dev_mode == "Mobile Phone Preview":
+        simulated_viewport_css = f"""
+        /* Whole-App Mobile Phone Viewport Simulation (430px Centered Phone Frame) */
+        section.main > div.block-container,
+        div[data-testid="stAppViewBlockContainer"],
+        div[data-testid="stMainBlockContainer"] {{
+            max-width: 430px !important;
+            width: 100% !important;
+            margin-left: auto !important;
+            margin-right: auto !important;
+            margin-top: 8px !important;
+            padding: 10px 10px 28px 10px !important;
+            background-color: {t["background"]} !important;
+            border: 2px solid {t["accent_gold"]} !important;
+            border-radius: 22px !important;
+            box-shadow: 0 14px 44px rgba(0, 0, 0, 0.85) !important;
+        }}
+        section.main [data-testid="stHorizontalBlock"] {{
+            flex-wrap: wrap !important;
+            gap: 6px !important;
+        }}
+        section.main [data-testid="column"] {{
+            min-width: 100% !important;
+            flex: 1 1 100% !important;
+        }}
+        div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) [data-testid="column"] {{
+            min-width: 30% !important;
+            flex: 1 1 30% !important;
+        }}
+        """
+    elif dev_mode == "Tablet Preview":
+        simulated_viewport_css = f"""
+        /* Whole-App Tablet Viewport Simulation (820px Centered Tablet Frame) */
+        section.main > div.block-container,
+        div[data-testid="stAppViewBlockContainer"],
+        div[data-testid="stMainBlockContainer"] {{
+            max-width: 820px !important;
+            width: 100% !important;
+            margin-left: auto !important;
+            margin-right: auto !important;
+            margin-top: 8px !important;
+            padding: 12px 14px 28px 14px !important;
+            background-color: {t["background"]} !important;
+            border: 2px solid {t["accent_gold"]} !important;
+            border-radius: 18px !important;
+            box-shadow: 0 14px 44px rgba(0, 0, 0, 0.80) !important;
+        }}
+        section.main [data-testid="stHorizontalBlock"] {{
+            flex-wrap: wrap !important;
+            gap: 8px !important;
+        }}
+        section.main [data-testid="column"] {{
+            min-width: 47% !important;
+            flex: 1 1 47% !important;
+        }}
+        """
 
     st.markdown(
         f"""
@@ -234,8 +309,8 @@ def inject_enterprise_theme_css() -> None:
         .block-container {{
             padding-top: 0.45rem !important;
             padding-bottom: 2.2rem !important;
-            padding-left: 1.1rem !important;
-            padding-right: 1.1rem !important;
+            padding-left: 1.0rem !important;
+            padding-right: 1.0rem !important;
             max-width: 100% !important;
         }}
 
@@ -321,8 +396,8 @@ def inject_enterprise_theme_css() -> None:
             background-image: none !important;
             border: 1.5px solid {t["accent_gold"]} !important;
             border-radius: 10px !important;
-            padding: 8px 12px !important;
-            margin-bottom: 12px !important;
+            padding: 7px 10px !important;
+            margin-bottom: 10px !important;
             box-shadow: 0 6px 18px #050A14 !important;
             backdrop-filter: none !important;
             -webkit-backdrop-filter: none !important;
@@ -330,7 +405,7 @@ def inject_enterprise_theme_css() -> None:
         }}
         div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) [data-testid="stHorizontalBlock"] {{
             align-items: center !important;
-            gap: 0.45rem !important;
+            gap: 0.40rem !important;
         }}
         div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) .stButton > button,
         div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) [data-testid="stPopover"] > div > button {{
@@ -339,9 +414,9 @@ def inject_enterprise_theme_css() -> None:
             border: 1px solid {t["accent_gold"]} !important;
             border-radius: 8px !important;
             font-weight: 700 !important;
-            font-size: 0.80rem !important;
-            min-height: 40px !important;
-            padding: 4px 10px !important;
+            font-size: 0.79rem !important;
+            min-height: 38px !important;
+            padding: 4px 8px !important;
             box-shadow: none !important;
         }}
         div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) .stButton > button:hover,
@@ -351,12 +426,12 @@ def inject_enterprise_theme_css() -> None:
             color: {t["soft_gold"]} !important;
         }}
 
-        /* 6. Enterprise Cards, Metrics, Module Headers, Tables & Device Preview Grids */
+        /* 6. Enterprise Cards, Metrics, Module Headers & Responsive Tables */
         .ctg-ui-card {{
             background-color: {t["card_bg"]};
             border: 1px solid {t["border"]};
             border-radius: 10px;
-            padding: 14px 16px;
+            padding: 13px 15px;
         }}
         .ctg-ui-card:hover {{
             border-color: {t["accent_gold"]};
@@ -366,27 +441,27 @@ def inject_enterprise_theme_css() -> None:
             border: 1px solid {t["border"]};
             border-top: 3px solid {t["accent_gold"]};
             border-radius: 10px;
-            padding: 12px 14px;
-            min-height: 92px;
+            padding: 11px 13px;
+            min-height: 86px;
         }}
         .ctg-metric-label {{
-            font-size: 0.72rem;
+            font-size: 0.71rem;
             color: {t["muted_text"]};
             font-weight: 700;
             text-transform: uppercase;
             letter-spacing: 0.04em;
         }}
         .ctg-metric-value {{
-            font-size: 1.48rem;
+            font-size: 1.42rem;
             color: {t["text"]};
             font-weight: 800;
-            margin-top: 4px;
+            margin-top: 3px;
             line-height: 1.15;
         }}
         .ctg-metric-sub {{
-            font-size: 0.71rem;
+            font-size: 0.70rem;
             color: {t["soft_gold"]};
-            margin-top: 4px;
+            margin-top: 3px;
         }}
         .ctg-sb-section-label {{
             font-size: 0.68rem;
@@ -397,7 +472,7 @@ def inject_enterprise_theme_css() -> None:
             margin: 8px 0 5px 2px;
         }}
         .ctg-breadcrumbs {{
-            font-size: 0.77rem;
+            font-size: 0.76rem;
             color: {t["muted_text"]};
             padding: 2px 2px 8px 2px;
             display: flex;
@@ -413,12 +488,12 @@ def inject_enterprise_theme_css() -> None:
             border: 1px solid {t["border"]};
             border-left: 4px solid {t["accent_gold"]};
             border-radius: 10px;
-            padding: 14px 18px;
-            margin-bottom: 14px;
+            padding: 12px 16px;
+            margin-bottom: 12px;
             display: flex;
             align-items: center;
             justify-content: space-between;
-            gap: 14px;
+            gap: 12px;
             flex-wrap: wrap;
         }}
         [data-testid="stDataFrame"], .record-table-wrap {{
@@ -427,14 +502,17 @@ def inject_enterprise_theme_css() -> None:
             -webkit-overflow-scrolling: touch !important;
         }}
 
-        /* 7. TABLET RESPONSIVE STRATEGY (641px – 1024px: 1024x768, 768x1024) */
+        /* 7. Whole-App Simulated Device View CSS (when Tablet Preview or Mobile Phone Preview is selected) */
+        {simulated_viewport_css}
+
+        /* 8. TABLET RESPONSIVE STRATEGY (Real Tablet Screen 641px – 1024px) */
         @media (max-width: 1024px) {{
             section.main > div.block-container,
             div[data-testid="stAppViewBlockContainer"],
             div[data-testid="stMainBlockContainer"],
             .block-container {{
-                padding-left: 0.75rem !important;
-                padding-right: 0.75rem !important;
+                padding-left: 0.70rem !important;
+                padding-right: 0.70rem !important;
                 padding-top: 0.40rem !important;
             }}
             div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) {{
@@ -450,30 +528,34 @@ def inject_enterprise_theme_css() -> None:
             }}
             section.main [data-testid="stHorizontalBlock"] {{
                 flex-wrap: wrap !important;
-                gap: 0.60rem !important;
+                gap: 0.55rem !important;
             }}
             section.main [data-testid="column"] {{
                 min-width: 47% !important;
                 flex: 1 1 47% !important;
             }}
             .ctg-metric-value {{
-                font-size: 1.28rem !important;
+                font-size: 1.25rem !important;
             }}
             .stButton > button, [data-baseweb="select"] > div {{
                 min-height: 42px !important;
             }}
         }}
 
-        /* 8. MOBILE PHONE RESPONSIVE STRATEGY (<= 640px: 430x932, 390x844, 375x812) */
+        /* 9. MOBILE PHONE RESPONSIVE STRATEGY (Real Mobile Screen <= 640px) */
         @media (max-width: 640px) {{
             {mobile_drawer_css}
             section.main > div.block-container,
             div[data-testid="stAppViewBlockContainer"],
             div[data-testid="stMainBlockContainer"],
             .block-container {{
-                padding-left: 0.50rem !important;
-                padding-right: 0.50rem !important;
-                padding-top: 0.35rem !important;
+                max-width: 100% !important;
+                margin: 0 !important;
+                border: none !important;
+                border-radius: 0 !important;
+                padding-left: 0.45rem !important;
+                padding-right: 0.45rem !important;
+                padding-top: 0.30rem !important;
                 padding-bottom: 3.5rem !important;
             }}
             div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) {{
@@ -486,31 +568,38 @@ def inject_enterprise_theme_css() -> None:
                 position: relative !important;
                 top: 0 !important;
             }}
-            section.main [data-testid="column"] {{
+            section.main [data-testid="stHorizontalBlock"],
+            section.main [data-testid="stHorizontalBlock"] [data-testid="stHorizontalBlock"] {{
+                flex-wrap: wrap !important;
+                gap: 6px !important;
+            }}
+            section.main [data-testid="column"],
+            section.main [data-testid="stHorizontalBlock"] [data-testid="stHorizontalBlock"] [data-testid="column"] {{
                 min-width: 100% !important;
                 flex: 1 1 100% !important;
             }}
-            div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) [data-testid="column"] {{
-                min-width: 46% !important;
-                flex: 1 1 46% !important;
+            div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) [data-testid="column"],
+            div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) [data-testid="stHorizontalBlock"] [data-testid="column"] {{
+                min-width: 30% !important;
+                flex: 1 1 30% !important;
             }}
             .ctg-module-header {{
                 padding: 10px 12px !important;
                 gap: 8px !important;
             }}
             .ctg-metric-card {{
-                min-height: 76px !important;
-                padding: 10px 12px !important;
+                min-height: 72px !important;
+                padding: 9px 11px !important;
                 margin-bottom: 4px !important;
             }}
             .ctg-ui-card {{
-                padding: 11px 13px !important;
+                padding: 10px 12px !important;
                 min-height: auto !important;
             }}
             .stButton > button, .stDownloadButton > button {{
-                min-height: 44px !important;
+                min-height: 42px !important;
                 width: 100% !important;
-                font-size: 0.88rem !important;
+                font-size: 0.86rem !important;
             }}
             [data-baseweb="tab-list"] {{
                 overflow-x: auto !important;
@@ -520,7 +609,7 @@ def inject_enterprise_theme_css() -> None:
             button[data-baseweb="tab"] {{
                 white-space: nowrap !important;
                 padding: 7px 11px !important;
-                font-size: 0.80rem !important;
+                font-size: 0.79rem !important;
             }}
         }}
         </style>
@@ -570,32 +659,32 @@ def render_module_page_header(
     if logo_b64:
         logo_el = (
             f"<img src='data:{logo_mime};base64,{logo_b64}' alt='CTG Logo' "
-            f"style='width:50px;height:50px;min-width:50px;object-fit:cover;border-radius:50%;"
+            f"style='width:46px;height:46px;min-width:46px;object-fit:cover;border-radius:50%;"
             f"border:2px solid {t['accent_gold']};flex-shrink:0;' />"
         )
     else:
         logo_el = (
-            f"<div style='width:50px;height:50px;min-width:50px;border-radius:50%;background-color:{t['primary']};"
+            f"<div style='width:46px;height:46px;min-width:46px;border-radius:50%;background-color:{t['primary']};"
             f"border:2px solid {t['accent_gold']};display:flex;align-items:center;justify-content:center;"
-            f"font-weight:900;color:{t['soft_gold']};font-size:0.92rem;flex-shrink:0;'>CTG</div>"
+            f"font-weight:900;color:{t['soft_gold']};font-size:0.88rem;flex-shrink:0;'>CTG</div>"
         )
     sub_html = (
-        f"<div style='font-size:0.83rem;color:{t['muted_text']};margin-top:3px;line-height:1.35;'>{_esc(subtitle)}</div>"
+        f"<div style='font-size:0.81rem;color:{t['muted_text']};margin-top:3px;line-height:1.35;'>{_esc(subtitle)}</div>"
         if subtitle
         else ""
     )
     scope_html = (
         f"<div style='text-align:right;flex-shrink:0;'>"
         f"{render_status_badge(badge_label, 'gold')}"
-        + (f"<div style='font-size:0.73rem;color:{t['soft_gold']};font-weight:700;margin-top:4px;'>{_esc(scope_label)}</div>" if scope_label else "")
+        + (f"<div style='font-size:0.72rem;color:{t['soft_gold']};font-weight:700;margin-top:4px;'>{_esc(scope_label)}</div>" if scope_label else "")
         + "</div>"
     )
     st.markdown(
         f"<div class='ctg-module-header'>"
-        f"<div style='display:flex;align-items:center;gap:12px;flex:1;min-width:200px;'>"
+        f"<div style='display:flex;align-items:center;gap:10px;flex:1;min-width:180px;'>"
         f"{logo_el}"
         f"<div style='min-width:0;flex:1;'>"
-        f"<div style='font-size:1.14rem;font-weight:800;color:{t['text']};line-height:1.25;'>{_esc(title)}</div>"
+        f"<div style='font-size:1.08rem;font-weight:800;color:{t['text']};line-height:1.25;'>{_esc(title)}</div>"
         f"{sub_html}"
         f"</div></div>"
         f"{scope_html}"
@@ -618,16 +707,16 @@ def render_dashboard_header(
     st.markdown(
         f"<div style='background-color:{t['topbar_navy']};"
         f"border:1px solid {t['border']};border-left:4px solid {t['accent_gold']};"
-        f"border-radius:10px;padding:14px 18px;margin-bottom:14px;"
-        f"display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;'>"
+        f"border-radius:10px;padding:13px 16px;margin-bottom:12px;"
+        f"display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;'>"
         f"<div>"
-        f"<div style='font-size:1.20rem;font-weight:800;color:{t['text']};line-height:1.25;'>{_esc(title)}</div>"
-        f"<div style='font-size:0.83rem;color:{t['muted_text']};margin-top:4px;'>{_esc(subtitle)}</div>"
+        f"<div style='font-size:1.15rem;font-weight:800;color:{t['text']};line-height:1.25;'>{_esc(title)}</div>"
+        f"<div style='font-size:0.81rem;color:{t['muted_text']};margin-top:3px;'>{_esc(subtitle)}</div>"
         f"</div>"
         f"<div style='text-align:right;'>"
         f"{badge_html}"
-        f"<div style='font-size:0.74rem;color:{t['soft_gold']};font-weight:700;margin-top:5px;'>Scope: {_esc(scope_label)}</div>"
-        f"<div style='font-size:0.70rem;color:{t['muted_text']};margin-top:2px;'>{_esc(ph_datetime_str)}</div>"
+        f"<div style='font-size:0.73rem;color:{t['soft_gold']};font-weight:700;margin-top:4px;'>Scope: {_esc(scope_label)}</div>"
+        f"<div style='font-size:0.69rem;color:{t['muted_text']};margin-top:2px;'>{_esc(ph_datetime_str)}</div>"
         f"</div></div>",
         unsafe_allow_html=True,
     )
@@ -665,12 +754,12 @@ def render_quick_action_card(
 ) -> bool:
     """Renders a quick action card with a native Streamlit button. Returns True when clicked."""
     t = DESIGN_TOKENS
-    badge_html = f"<div style='margin-bottom:6px;'>{render_status_badge(badge_text, 'gold')}</div>" if badge_text else ""
+    badge_html = f"<div style='margin-bottom:5px;'>{render_status_badge(badge_text, 'gold')}</div>" if badge_text else ""
     st.markdown(
-        f"<div class='ctg-ui-card' style='min-height:104px;margin-bottom:8px;'>"
+        f"<div class='ctg-ui-card' style='min-height:96px;margin-bottom:6px;'>"
         f"{badge_html}"
-        f"<div style='font-size:0.91rem;font-weight:800;color:{t['text']};'>{_esc(title)}</div>"
-        f"<div style='font-size:0.76rem;color:{t['muted_text']};margin-top:4px;line-height:1.35;'>{_esc(description)}</div>"
+        f"<div style='font-size:0.89rem;font-weight:800;color:{t['text']};'>{_esc(title)}</div>"
+        f"<div style='font-size:0.75rem;color:{t['muted_text']};margin-top:3px;line-height:1.35;'>{_esc(description)}</div>"
         f"</div>",
         unsafe_allow_html=True,
     )
@@ -696,13 +785,13 @@ def render_activity_feed(items: List[Dict[str, Any]], empty_text: str = "No rece
         border_c = t.get(tone, "#38BDF8")
         st.markdown(
             f"<div style='background-color:{t['card_bg']};border:1px solid {t['border']};"
-            f"border-left:4px solid {border_c};border-radius:8px;padding:8px 12px;margin-bottom:8px;'>"
-            f"<div style='display:flex;justify-content:space-between;gap:8px;align-items:center;'>"
-            f"<strong style='color:{t['text']};font-size:0.84rem;'>{_esc(title)}</strong>"
-            f"<span style='color:{t['muted_text']};font-size:0.72rem;white-space:nowrap;'>{_esc(ts)}</span>"
+            f"border-left:4px solid {border_c};border-radius:8px;padding:8px 12px;margin-bottom:7px;'>"
+            f"<div style='display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;'>"
+            f"<strong style='color:{t['text']};font-size:0.83rem;'>{_esc(title)}</strong>"
+            f"<span style='color:{t['muted_text']};font-size:0.70rem;white-space:nowrap;'>{_esc(ts)}</span>"
             f"</div>"
-            f"<div style='color:{t['soft_gold']};font-size:0.74rem;margin-top:2px;'>{_esc(actor)}</div>"
-            f"<div style='color:{t['muted_text']};font-size:0.78rem;margin-top:3px;'>{_esc(detail)}</div>"
+            f"<div style='color:{t['soft_gold']};font-size:0.73rem;margin-top:2px;'>{_esc(actor)}</div>"
+            f"<div style='color:{t['muted_text']};font-size:0.76rem;margin-top:3px;'>{_esc(detail)}</div>"
             f"</div>",
             unsafe_allow_html=True,
         )
@@ -714,64 +803,130 @@ def render_parish_online_device_preview(
     online_admin_count: int,
 ) -> None:
     """
-    Renders the Master Admin visual Device Preview of the Online Parish Monitor
-    using actual existing parish and online status data (no invented values).
-    - Desktop Preview: Organized multi-column cards (5 columns)
-    - Tablet Preview: Compact two-column cards (2 columns)
-    - Mobile Phone Preview: Clean single-column cards (1 column)
+    Synchronizes the whole-app Device View Mode ('Desktop Preview', 'Tablet Preview', or 'Mobile Phone Preview')
+    and renders a compact status summary of online parish administrators.
     """
+    set_active_device_view_mode(device_mode)
     t = DESIGN_TOKENS
-    if device_mode == "Mobile Phone Preview":
-        grid_cols = "1fr"
-        max_w = "390px"
-        frame_label = "📱 Mobile Phone Preview (Single-Column Stack • 390px)"
-    elif device_mode == "Tablet Preview":
-        grid_cols = "repeat(2, minmax(0, 1fr))"
-        max_w = "768px"
-        frame_label = "📲 Tablet Preview (Two-Column Layout • 768px)"
-    else:
-        grid_cols = "repeat(5, minmax(0, 1fr))"
-        max_w = "100%"
-        frame_label = "🖥️ Desktop Preview (Multi-Column Executive Grid • 1440px)"
-
-    cards_html_parts: List[str] = []
-    for item in parish_monitor_items:
-        p_name = _esc(item.get("parish", "Parish"))
-        ldr_name = _esc(item.get("leader_name", "Parish Leader"))
-        role_title = _esc(item.get("role", "Parish Priest"))
-        is_on = bool(item.get("is_online", False))
-        last_seen = _esc(item.get("last_seen", ""))
-        bd_color = t["success"] if is_on else t["border"]
-        badge = render_status_badge("● Online" if is_on else "● Offline", "success" if is_on else "danger")
-        seen_line = (
-            f"<div style='font-size:0.68rem;color:{t['muted_text']};margin-top:4px;'>Last seen: {last_seen}</div>"
-            if last_seen
-            else f"<div style='font-size:0.68rem;color:{t['muted_text']};margin-top:4px;'>Status: {'Active session' if is_on else 'No recent login'}</div>"
-        )
-        cards_html_parts.append(
-            f"<div style='background-color:{t['card_bg']};border:1.5px solid {bd_color};border-radius:9px;padding:10px 12px;'>"
-            f"<div style='display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:5px;'>"
-            f"<span style='font-size:0.70rem;font-weight:800;color:{t['soft_gold']};text-transform:uppercase;'>{role_title}</span>"
-            f"{badge}</div>"
-            f"<div style='font-size:0.84rem;font-weight:800;color:{t['text']};line-height:1.25;'>{p_name}</div>"
-            f"<div style='font-size:0.76rem;color:#7DD3FC;font-weight:700;margin-top:3px;'>{ldr_name}</div>"
-            f"{seen_line}"
-            f"</div>"
-        )
-
-    all_cards_html = "".join(cards_html_parts)
+    on_names = [it.get("parish", "") for it in parish_monitor_items if it.get("is_online")]
+    on_summary = ", ".join(on_names) if on_names else "Master Admin Active"
     st.markdown(
-        f"<div style='background-color:{t['primary']};border:1px solid {t['accent_gold']};border-radius:10px;"
-        f"padding:10px 12px;max-width:{max_w};margin:6px auto;'>"
-        f"<div style='display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px;'>"
-        f"<strong style='color:{t['soft_gold']};font-size:0.78rem;'>{_esc(frame_label)}</strong>"
-        f"{render_status_badge(f'{online_admin_count} Online Administrator(s)', 'success')}"
-        f"</div>"
-        f"<div style='display:grid;grid-template-columns:{grid_cols};gap:8px;'>"
-        f"{all_cards_html}"
-        f"</div></div>",
+        f"<div style='background-color:{t['primary']};border:1px solid {t['accent_gold']};border-radius:8px;padding:7px 10px;margin-top:4px;font-size:0.74rem;'>"
+        f"<strong style='color:{t['soft_gold']};'>Active Layout: {_esc(device_mode)}</strong> &bull; "
+        f"<span style='color:#34D399;font-weight:700;'>● {online_admin_count} Online</span> ({_esc(on_summary)})"
+        f"</div>",
         unsafe_allow_html=True,
     )
+
+
+def _render_notifications_popover_body(
+    notifications: List[Dict[str, Any]],
+    unread_count: int,
+    read_ids: set,
+    on_mark_all_read: Callable[[], None],
+    on_delete_notif: Callable[[str], None],
+    on_open_notifications_view: Optional[Callable[[], None]],
+    key_prefix: str = "top",
+) -> None:
+    t = DESIGN_TOKENS
+    st.markdown("#### Notifications")
+    st.caption(f"Unread: **{unread_count}** • Total: **{len(notifications)}**")
+    if notifications:
+        b_col1, b_col2 = st.columns(2)
+        with b_col1:
+            if st.button("Mark all read", use_container_width=True, key=f"{key_prefix}_notif_mark_read"):
+                st.session_state["_ctg_read_notif_ids"] = [n.get("id", "") for n in notifications]
+                on_mark_all_read()
+                st.rerun()
+        with b_col2:
+            if on_open_notifications_view and st.button("View all", use_container_width=True, key=f"{key_prefix}_notif_view_all"):
+                on_open_notifications_view()
+                st.rerun()
+        for nf in reversed(notifications[-8:]):
+            nid = nf.get("id", "")
+            is_unread = nid not in read_ids
+            nc1, nc2 = st.columns([0.84, 0.16])
+            with nc1:
+                badge = "🆕 " if is_unread else ""
+                st.markdown(
+                    f"<div style='background-color:{t['card_bg']};color:{t['text']};border-left:3px solid {t['accent_gold']};"
+                    f"padding:6px 8px;border-radius:6px;margin-bottom:5px;font-size:0.75rem;'>"
+                    f"<b>{badge}{_esc(nf.get('title'))}</b><br>"
+                    f"<span style='color:{t['soft_gold']};'>{_esc(nf.get('sender'))}</span> • "
+                    f"<span style='color:{t['muted_text']};font-size:0.68rem;'>{_esc(nf.get('timestamp'))}</span><br>"
+                    f"{_esc(str(nf.get('details', ''))[:110])}</div>",
+                    unsafe_allow_html=True,
+                )
+            with nc2:
+                if st.button("✕", key=f"{key_prefix}_del_nf_{nid}", help="Dismiss"):
+                    on_delete_notif(nid)
+                    st.rerun()
+    else:
+        st.info("No new notifications.")
+
+
+def _render_user_profile_popover_body(
+    username: str,
+    display_name: str,
+    role: str,
+    assigned_scope: str,
+    online_leaders: List[Dict[str, Any]],
+    parish_monitor_items: Optional[List[Dict[str, Any]]],
+    on_open_profile: Callable[[], None],
+    on_logout: Callable[[], None],
+    key_prefix: str = "top",
+) -> None:
+    t = DESIGN_TOKENS
+    is_master = (role == "Master Admin")
+    st.markdown(f"**{_esc(display_name or username)}**")
+    st.caption(f"Username: `{username or 'active_user'}` • Role: **{role}**")
+    st.caption(f"Assigned Scope: **{assigned_scope}**")
+    if st.button("Role Overview Dashboard", use_container_width=True, key=f"{key_prefix}_pop_role_dash_btn"):
+        st.session_state["current_nav_page"] = PAGE_ID_TO_APP_MODE["home_overview"]
+        st.rerun()
+
+    if is_master:
+        st.divider()
+        cur_dev_mode = get_active_device_view_mode()
+        dev_idx = DEVICE_PREVIEW_OPTIONS.index(cur_dev_mode) if cur_dev_mode in DEVICE_PREVIEW_OPTIONS else 0
+        picked_dev_mode = st.selectbox(
+            "📱 Whole-App Device View Mode (Desktop / Tablet / Mobile Phone):",
+            DEVICE_PREVIEW_OPTIONS,
+            index=dev_idx,
+            key=f"{key_prefix}_master_device_preview_sel",
+        )
+        if picked_dev_mode != cur_dev_mode:
+            set_active_device_view_mode(picked_dev_mode)
+            if picked_dev_mode == "Mobile Phone Preview":
+                st.session_state["ctg_sidebar_expanded"] = False
+            st.rerun()
+        if parish_monitor_items:
+            render_parish_online_device_preview(
+                parish_monitor_items=parish_monitor_items,
+                device_mode=picked_dev_mode,
+                online_admin_count=len(online_leaders),
+            )
+
+    st.divider()
+    st.markdown(f"**Online Leaders in System ({len(online_leaders)} Online)**")
+    for ol in online_leaders[:8]:
+        st.markdown(
+            f"<div style='background-color:{t['card_bg']};border:1px solid {t['border']};"
+            f"border-left:3px solid {t['success']};padding:5px 8px;border-radius:6px;margin-bottom:4px;font-size:0.75rem;'>"
+            f"<span style='color:#34D399;font-weight:700;'>● Online</span> — <b>{_esc(ol.get('name'))}</b><br>"
+            f"<span style='color:{t['muted_text']};font-size:0.68rem;'>{_esc(ol.get('role'))} • {_esc(ol.get('scope'))}</span>"
+            f"</div>",
+            unsafe_allow_html=True,
+        )
+    st.divider()
+    p_c1, p_c2 = st.columns(2)
+    with p_c1:
+        if st.button("Profile Settings", use_container_width=True, key=f"{key_prefix}_pop_profile_btn"):
+            on_open_profile()
+            st.rerun()
+    with p_c2:
+        if st.button("Logout", type="primary", use_container_width=True, key=f"{key_prefix}_pop_logout"):
+            on_logout()
 
 
 def render_global_topbar(
@@ -794,10 +949,12 @@ def render_global_topbar(
 ) -> None:
     """
     Unified, Solid Dark Navy (#10213D), Non-Transparent Top Navigation Bar across all authenticated pages.
-    Includes the Master Admin Device Preview Dropdown inside the Administrator Online Status dropdown.
+    Adapts cleanly to Desktop View (1 horizontal row), Tablet View, and Mobile Phone View (compact 2-row
+    mobile header so buttons never squash or overlap).
     """
     t = DESIGN_TOKENS
     sb_open = is_sidebar_expanded()
+    dev_mode = get_active_device_view_mode()
     toggle_icon_lbl = "◧ ❮" if sb_open else "◧ ❯"
     toggle_help = "Close sidebar navigation panel" if sb_open else "Open sidebar navigation panel"
 
@@ -810,156 +967,131 @@ def render_global_topbar(
     status_bd = "#10B981" if system_online else "#F59E0B"
 
     initials = "".join(w[0] for w in (display_name or role or "U").split()[:2] if w).upper() or "CT"
-    user_pill_lbl = f"{initials}  {role} ({len(online_leaders)} Online)"
-    is_master = (role == "Master Admin")
+    user_pill_lbl = f"{initials} ({len(online_leaders)})" if dev_mode == "Mobile Phone Preview" else f"{initials}  {role} ({len(online_leaders)} Online)"
 
     if logo_b64:
         logo_html = (
             f"<img src='data:image/png;base64,{logo_b64}' alt='CTG Logo' "
-            f"style='width:34px;height:34px;border-radius:50%;object-fit:cover;"
+            f"style='width:32px;height:32px;border-radius:50%;object-fit:cover;"
             f"border:1.5px solid {t['accent_gold']};flex-shrink:0;' />"
         )
     else:
         logo_html = (
-            f"<div style='width:34px;height:34px;border-radius:50%;background-color:{t['primary']};"
+            f"<div style='width:32px;height:32px;border-radius:50%;background-color:{t['primary']};"
             f"border:1.5px solid {t['accent_gold']};display:flex;align-items:center;justify-content:center;"
-            f"font-size:0.75rem;font-weight:900;color:{t['soft_gold']};flex-shrink:0;'>CTG</div>"
+            f"font-size:0.72rem;font-weight:900;color:{t['soft_gold']};flex-shrink:0;'>CTG</div>"
         )
+
+    # If user is in simulated Tablet or Mobile Phone Preview mode, show a 1-click return bar at the very top
+    if dev_mode != "Desktop Preview":
+        b_info, b_exit = st.columns([2.2, 1.0])
+        with b_info:
+            st.caption(f"📱 **Active View Mode:** `{dev_mode}` — Whole-App Responsive Layout Active")
+        with b_exit:
+            if st.button("🖥️ Return to Desktop View", key="exit_device_preview_top_btn", use_container_width=True):
+                set_active_device_view_mode("Desktop Preview")
+                st.session_state["ctg_sidebar_expanded"] = True
+                st.rerun()
 
     with st.container(border=True):
         st.markdown('<div id="ctg-sticky-top-header-marker" style="display:none;"></div>', unsafe_allow_html=True)
-        c_toggle, c_brand, c_status, c_bell, c_ref, c_user = st.columns([0.52, 2.35, 1.35, 0.65, 0.78, 1.45])
 
-        # 1. Far-left Sidebar Panel Toggle Button
-        with c_toggle:
-            if st.button(
-                toggle_icon_lbl,
-                key="top_navbar_sidebar_panel_toggle_btn",
-                use_container_width=True,
-                help=toggle_help,
-            ):
-                toggle_sidebar_state()
-                st.rerun()
-
-        # 2 & 3. CTG Logo + Church of the Temple of God + Tagline
-        with c_brand:
+        if dev_mode == "Mobile Phone Preview":
+            # Clean Mobile Phone Header: Brand Banner + Compact 4-Button Control Row
             st.markdown(
-                f"<div style='background-color:{t['topbar_cell_bg']};"
-                f"border:1px solid {t['accent_gold']};border-radius:8px;padding:4px 12px;"
-                f"display:flex;align-items:center;gap:10px;min-height:40px;'>"
+                f"<div style='background-color:{t['topbar_cell_bg']};border:1px solid {t['accent_gold']};"
+                f"border-radius:8px;padding:6px 10px;margin-bottom:6px;display:flex;align-items:center;justify-content:space-between;gap:8px;'>"
+                f"<div style='display:flex;align-items:center;gap:8px;min-width:0;'>"
                 f"{logo_html}"
                 f"<div style='min-width:0;line-height:1.15;'>"
-                f"<div style='font-size:0.98rem;font-weight:900;color:{t['text']};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'>"
-                f"Church of the Temple of God</div>"
-                f"<div style='font-size:0.71rem;color:{t['soft_gold']};font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'>"
-                f"One Church &bull; One Faith &bull; One Family</div>"
+                f"<div style='font-size:0.88rem;font-weight:900;color:{t['text']};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'>Church of the Temple of God</div>"
+                f"<div style='font-size:0.65rem;color:{t['soft_gold']};font-weight:700;'>One Church &bull; One Faith &bull; One Family</div>"
+                f"</div></div>"
+                f"<div style='text-align:right;flex-shrink:0;line-height:1.1;'>"
+                f"<div style='font-size:0.66rem;font-weight:800;color:{status_fg};'>● Online</div>"
+                f"<div style='font-size:0.58rem;color:{t['muted_text']};'>{_esc(ph_datetime_str)}</div>"
                 f"</div></div>",
                 unsafe_allow_html=True,
             )
-
-        # 4 & 5. System Online/Offline Status + Current Philippine Date and Time
-        with c_status:
-            st.markdown(
-                f"<div style='background-color:{t['primary']};border:1px solid {status_bd};"
-                f"border-radius:8px;padding:4px 10px;text-align:center;line-height:1.2;min-height:40px;"
-                f"display:flex;flex-direction:column;justify-content:center;'>"
-                f"<div style='font-size:0.74rem;font-weight:800;color:{status_fg};'>{status_dot}</div>"
-                f"<div style='font-size:0.66rem;color:{t['text']};font-weight:600;'>{_esc(ph_datetime_str)}</div>"
-                f"</div>",
-                unsafe_allow_html=True,
-            )
-
-        # 6. Notification Dropdown with Unread Count
-        with c_bell:
-            bell_lbl = f"🔔 {unread_count}"
-            with st.popover(bell_lbl, use_container_width=True):
-                st.markdown("#### Notifications")
-                st.caption(f"Unread: **{unread_count}** • Total: **{len(notifications)}**")
-                if notifications:
-                    b_col1, b_col2 = st.columns(2)
-                    with b_col1:
-                        if st.button("Mark all read", use_container_width=True, key="top_notif_mark_read"):
-                            st.session_state["_ctg_read_notif_ids"] = [n.get("id", "") for n in notifications]
-                            on_mark_all_read()
-                            st.rerun()
-                    with b_col2:
-                        if on_open_notifications_view and st.button("View all", use_container_width=True, key="top_notif_view_all"):
-                            on_open_notifications_view()
-                            st.rerun()
-                    for nf in reversed(notifications[-8:]):
-                        nid = nf.get("id", "")
-                        is_unread = nid not in read_ids
-                        nc1, nc2 = st.columns([0.84, 0.16])
-                        with nc1:
-                            badge = "🆕 " if is_unread else ""
-                            st.markdown(
-                                f"<div style='background-color:{t['card_bg']};color:{t['text']};border-left:3px solid {t['accent_gold']};"
-                                f"padding:6px 8px;border-radius:6px;margin-bottom:5px;font-size:0.76rem;'>"
-                                f"<b>{badge}{_esc(nf.get('title'))}</b><br>"
-                                f"<span style='color:{t['soft_gold']};'>{_esc(nf.get('sender'))}</span> • "
-                                f"<span style='color:{t['muted_text']};font-size:0.68rem;'>{_esc(nf.get('timestamp'))}</span><br>"
-                                f"{_esc(str(nf.get('details', ''))[:110])}</div>",
-                                unsafe_allow_html=True,
-                            )
-                        with nc2:
-                            if st.button("✕", key=f"top_del_nf_{nid}", help="Dismiss"):
-                                on_delete_notif(nid)
-                                st.rerun()
-                else:
-                    st.info("No new notifications.")
-
-        # 7. State-Preserving Refresh Button
-        with c_ref:
-            if st.button(
-                "🔄 Refresh",
-                key="top_navbar_global_refresh_btn",
-                use_container_width=True,
-                help="Refresh live data without resetting login or form state",
-            ):
-                on_refresh()
-                st.rerun()
-
-        # 8. Logged-in User Profile, Online Parish Monitor & Master Admin Device Preview Dropdown
-        with c_user:
-            with st.popover(user_pill_lbl, use_container_width=True):
-                st.markdown(f"**{_esc(display_name or username)}**")
-                st.caption(f"Username: `{username or 'active_user'}` • Role: **{role}**")
-                st.caption(f"Assigned Scope: **{assigned_scope}**")
-                if st.button("Role Overview Dashboard", use_container_width=True, key="top_pop_role_dash_btn"):
-                    st.session_state["current_nav_page"] = PAGE_ID_TO_APP_MODE["home_overview"]
+            mc1, mc2, mc3 = st.columns(3)
+            with mc1:
+                if st.button(toggle_icon_lbl, key="top_navbar_sidebar_panel_toggle_btn", use_container_width=True, help=toggle_help):
+                    toggle_sidebar_state()
                     st.rerun()
-                st.divider()
-                st.markdown(f"**Online Leaders in System ({len(online_leaders)} Online)**")
-                for ol in online_leaders[:8]:
-                    st.markdown(
-                        f"<div style='background-color:{t['card_bg']};border:1px solid {t['border']};"
-                        f"border-left:3px solid {t['success']};padding:5px 8px;border-radius:6px;margin-bottom:4px;font-size:0.76rem;'>"
-                        f"<span style='color:#34D399;font-weight:700;'>● Online</span> — <b>{_esc(ol.get('name'))}</b><br>"
-                        f"<span style='color:{t['muted_text']};font-size:0.69rem;'>{_esc(ol.get('role'))} • {_esc(ol.get('scope'))}</span>"
-                        f"</div>",
-                        unsafe_allow_html=True,
+            with mc2:
+                with st.popover(f"🔔 {unread_count}", use_container_width=True):
+                    _render_notifications_popover_body(
+                        notifications, unread_count, read_ids, on_mark_all_read, on_delete_notif, on_open_notifications_view, "mob"
                     )
-                if is_master and parish_monitor_items:
-                    st.divider()
-                    top_prev_mode = st.selectbox(
-                        "📱 Online Parish Monitor Device Preview:",
-                        DEVICE_PREVIEW_OPTIONS,
-                        key="topbar_master_device_preview_sel",
-                    )
-                    render_parish_online_device_preview(
-                        parish_monitor_items=parish_monitor_items,
-                        device_mode=top_prev_mode,
-                        online_admin_count=len(online_leaders),
-                    )
-                st.divider()
-                p_c1, p_c2 = st.columns(2)
-                with p_c1:
-                    if st.button("Profile Settings", use_container_width=True, key="top_pop_profile_btn"):
-                        on_open_profile()
+            with mc3:
+                with st.popover(user_pill_lbl, use_container_width=True):
+                    if st.button("🔄 Refresh Data", key="top_navbar_global_refresh_btn", use_container_width=True):
+                        on_refresh()
                         st.rerun()
-                with p_c2:
-                    if st.button("Logout", type="primary", use_container_width=True, key="top_pop_logout"):
-                        on_logout()
+                    st.divider()
+                    _render_user_profile_popover_body(
+                        username, display_name, role, assigned_scope, online_leaders, parish_monitor_items, on_open_profile, on_logout, "mob"
+                    )
+        else:
+            # Desktop & Tablet Unified Horizontal Top Navigation Bar
+            c_toggle, c_brand, c_status, c_bell, c_ref, c_user = st.columns([0.52, 2.35, 1.35, 0.65, 0.78, 1.45])
+            with c_toggle:
+                if st.button(
+                    toggle_icon_lbl,
+                    key="top_navbar_sidebar_panel_toggle_btn",
+                    use_container_width=True,
+                    help=toggle_help,
+                ):
+                    toggle_sidebar_state()
+                    st.rerun()
+
+            with c_brand:
+                st.markdown(
+                    f"<div style='background-color:{t['topbar_cell_bg']};"
+                    f"border:1px solid {t['accent_gold']};border-radius:8px;padding:4px 12px;"
+                    f"display:flex;align-items:center;gap:10px;min-height:38px;'>"
+                    f"{logo_html}"
+                    f"<div style='min-width:0;line-height:1.15;'>"
+                    f"<div style='font-size:0.96rem;font-weight:900;color:{t['text']};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'>"
+                    f"Church of the Temple of God</div>"
+                    f"<div style='font-size:0.70rem;color:{t['soft_gold']};font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'>"
+                    f"One Church &bull; One Faith &bull; One Family</div>"
+                    f"</div></div>",
+                    unsafe_allow_html=True,
+                )
+
+            with c_status:
+                st.markdown(
+                    f"<div style='background-color:{t['primary']};border:1px solid {status_bd};"
+                    f"border-radius:8px;padding:4px 10px;text-align:center;line-height:1.2;min-height:38px;"
+                    f"display:flex;flex-direction:column;justify-content:center;'>"
+                    f"<div style='font-size:0.73rem;font-weight:800;color:{status_fg};'>{status_dot}</div>"
+                    f"<div style='font-size:0.65rem;color:{t['text']};font-weight:600;'>{_esc(ph_datetime_str)}</div>"
+                    f"</div>",
+                    unsafe_allow_html=True,
+                )
+
+            with c_bell:
+                with st.popover(f"🔔 {unread_count}", use_container_width=True):
+                    _render_notifications_popover_body(
+                        notifications, unread_count, read_ids, on_mark_all_read, on_delete_notif, on_open_notifications_view, "top"
+                    )
+
+            with c_ref:
+                if st.button(
+                    "🔄 Refresh",
+                    key="top_navbar_global_refresh_btn",
+                    use_container_width=True,
+                    help="Refresh live data without resetting login or form state",
+                ):
+                    on_refresh()
+                    st.rerun()
+
+            with c_user:
+                with st.popover(user_pill_lbl, use_container_width=True):
+                    _render_user_profile_popover_body(
+                        username, display_name, role, assigned_scope, online_leaders, parish_monitor_items, on_open_profile, on_logout, "top"
+                    )
 
     # Ensure native Streamlit sidebar DOM container stays expanded when sb_open is True
     if components is not None:
@@ -998,31 +1130,31 @@ def render_user_profile_card(
     initials = "".join(w[0] for w in (display_name or role or "CTG").split()[:2] if w).upper() or "CT"
     if avatar_data_uri and avatar_data_uri.startswith("data:image"):
         avatar_html = (
-            f"<img src='{avatar_data_uri}' style='width:42px;height:42px;border-radius:50%;"
+            f"<img src='{avatar_data_uri}' style='width:40px;height:40px;border-radius:50%;"
             f"object-fit:cover;border:2px solid {t['accent_gold']};flex-shrink:0;'>"
         )
     elif logo_b64:
         avatar_html = (
-            f"<img src='data:image/png;base64,{logo_b64}' style='width:42px;height:42px;border-radius:50%;"
+            f"<img src='data:image/png;base64,{logo_b64}' style='width:40px;height:40px;border-radius:50%;"
             f"object-fit:cover;border:2px solid {t['accent_gold']};flex-shrink:0;'>"
         )
     else:
         avatar_html = (
-            f"<div style='width:42px;height:42px;border-radius:50%;background-color:{t['secondary']};"
+            f"<div style='width:40px;height:40px;border-radius:50%;background-color:{t['secondary']};"
             f"border:2px solid {t['accent_gold']};display:flex;align-items:center;justify-content:center;"
-            f"font-weight:800;color:{t['soft_gold']};font-size:0.90rem;flex-shrink:0;'>{_esc(initials)}</div>"
+            f"font-weight:800;color:{t['soft_gold']};font-size:0.88rem;flex-shrink:0;'>{_esc(initials)}</div>"
         )
     status_badge = render_status_badge("Online" if is_online else "Offline", "success" if is_online else "danger")
     st.markdown(
         f"<div style='background-color:{t['topbar_navy']};border:1px solid {t['accent_gold']};border-radius:10px;"
-        f"padding:9px 11px;margin-bottom:8px;'>"
-        f"<div style='display:flex;align-items:center;gap:9px;'>"
+        f"padding:8px 10px;margin-bottom:8px;'>"
+        f"<div style='display:flex;align-items:center;gap:8px;'>"
         f"{avatar_html}"
         f"<div style='min-width:0;flex:1;'>"
-        f"<div style='font-size:0.84rem;font-weight:800;color:{t['text']};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'>"
+        f"<div style='font-size:0.82rem;font-weight:800;color:{t['text']};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'>"
         f"{_esc(display_name)}</div>"
-        f"<div style='font-size:0.71rem;color:{t['soft_gold']};font-weight:700;'>{_esc(role)}</div>"
-        f"<div style='font-size:0.68rem;color:{t['muted_text']};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'>"
+        f"<div style='font-size:0.70rem;color:{t['soft_gold']};font-weight:700;'>{_esc(role)}</div>"
+        f"<div style='font-size:0.67rem;color:{t['muted_text']};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'>"
         f"{_esc(assigned_scope)}</div>"
         f"</div>"
         f"{status_badge}"
@@ -1034,8 +1166,7 @@ def render_user_profile_card(
 def get_role_navigation_groups(user_role: str, login_role: str = "") -> List[Dict[str, Any]]:
     """
     Returns the 5 clean expandable sidebar navigation groups strictly scoped by user_role.
-    Per Section 3 (Remove the Overview Sections): Each group lists its actual functional modules
-    directly without redundant Overview menu items or duplicate Home shortcuts.
+    Each group lists its actual functional modules directly without redundant Overview items or Home shortcuts.
     """
     is_master = (user_role == "Master Admin")
     groups: List[Dict[str, Any]] = [
@@ -1102,12 +1233,12 @@ def render_grouped_sidebar_navigation(
     current_app_mode: str,
 ) -> str:
     """
-    Renders the 5 clean expandable navigation groups directly displaying the actual modules
-    (without redundant Overview items or duplicate Home shortcuts).
-    Returns the active `app_mode` string.
+    Renders the 5 clean expandable navigation groups directly displaying the actual modules.
+    Automatically closes the mobile drawer after selecting a module in Mobile Phone Preview.
     """
     groups = get_role_navigation_groups(user_role=user_role, login_role=login_role)
     active_page_id = APP_MODE_TO_PAGE_ID.get(current_app_mode, "home_overview")
+    dev_mode = get_active_device_view_mode()
 
     for grp in groups:
         grp_page_ids = {it["page_id"] for it in grp["items"]}
@@ -1124,6 +1255,8 @@ def render_grouped_sidebar_navigation(
                     type="primary" if is_cur else "secondary",
                 ):
                     target_mode = PAGE_ID_TO_APP_MODE[pid]
+                    if dev_mode == "Mobile Phone Preview":
+                        st.session_state["ctg_sidebar_expanded"] = False
                     if target_mode != st.session_state.get("current_nav_page"):
                         st.session_state["current_nav_page"] = target_mode
                         st.rerun()
@@ -1168,7 +1301,7 @@ def render_module_dashboard(
     recent_items: Optional[List[Dict[str, Any]]] = None,
     future_modules: Optional[List[str]] = None,
 ) -> None:
-    """Fallback direct module launcher for legacy group dashboard routes."""
+    """Fallback direct module launcher."""
     render_breadcrumbs(breadcrumbs)
     render_dashboard_header(
         title=title,
@@ -1190,6 +1323,66 @@ def render_module_dashboard(
                 )
 
 
+def _render_responsive_metrics_grid(metrics_list: List[Tuple[str, Any, str, str]], dev_mode: str) -> None:
+    """Renders KPI metric cards using a column count adapted to Desktop (6), Tablet (2), or Mobile Phone (1)."""
+    if dev_mode == "Mobile Phone Preview":
+        for lbl, val, sub, tone in metrics_list:
+            render_metric_card(lbl, val, sub, tone)
+    elif dev_mode == "Tablet Preview":
+        for i in range(0, len(metrics_list), 2):
+            cols = st.columns(2)
+            for j, (lbl, val, sub, tone) in enumerate(metrics_list[i:i + 2]):
+                with cols[j]:
+                    render_metric_card(lbl, val, sub, tone)
+    else:
+        cols = st.columns(len(metrics_list))
+        for j, (lbl, val, sub, tone) in enumerate(metrics_list):
+            with cols[j]:
+                render_metric_card(lbl, val, sub, tone)
+
+
+def _render_responsive_quick_actions_grid(cards_list: List[Tuple[str, str, str, str, str]], dev_mode: str, key_prefix: str) -> None:
+    """Renders Quick Access cards adapted to Desktop (multi-column), Tablet (2-column), or Mobile Phone (1-column)."""
+    if dev_mode == "Mobile Phone Preview":
+        for q_t, q_d, q_btn, q_pid, q_b in cards_list:
+            render_quick_action_card(
+                title=q_t,
+                description=q_d,
+                button_label=q_btn,
+                key=f"{key_prefix}_{q_pid}",
+                on_click_page=PAGE_ID_TO_APP_MODE[q_pid],
+                badge_text=q_b,
+            )
+    elif dev_mode == "Tablet Preview":
+        for i in range(0, len(cards_list), 2):
+            cols = st.columns(2)
+            for j, (q_t, q_d, q_btn, q_pid, q_b) in enumerate(cards_list[i:i + 2]):
+                with cols[j]:
+                    render_quick_action_card(
+                        title=q_t,
+                        description=q_d,
+                        button_label=q_btn,
+                        key=f"{key_prefix}_{q_pid}",
+                        on_click_page=PAGE_ID_TO_APP_MODE[q_pid],
+                        badge_text=q_b,
+                    )
+    else:
+        row_size = 5 if len(cards_list) == 5 else 4
+        for i in range(0, len(cards_list), row_size):
+            chunk = cards_list[i:i + row_size]
+            cols = st.columns(len(chunk))
+            for j, (q_t, q_d, q_btn, q_pid, q_b) in enumerate(chunk):
+                with cols[j]:
+                    render_quick_action_card(
+                        title=q_t,
+                        description=q_d,
+                        button_label=q_btn,
+                        key=f"{key_prefix}_{q_pid}",
+                        on_click_page=PAGE_ID_TO_APP_MODE[q_pid],
+                        badge_text=q_b,
+                    )
+
+
 def render_master_admin_dashboard(
     dashboard_data: Dict[str, Any],
     ph_datetime_str: str,
@@ -1201,161 +1394,87 @@ def render_master_admin_dashboard(
 ) -> None:
     """
     Comprehensive Executive Master Admin Dashboard (All 10 Parishes Global Oversight).
-    Includes the Master Admin Online Parish Monitor Device Preview Dropdown
-    ('Desktop Preview', 'Tablet Preview', 'Mobile Phone Preview') and direct Quick Access
-    to the primary modules of the 5 sidebar groups.
+    Adapts the entire page layout dynamically to Desktop Preview, Tablet Preview, or Mobile Phone Preview.
     """
     t = DESIGN_TOKENS
     d = dashboard_data
+    dev_mode = get_active_device_view_mode()
     render_breadcrumbs(["CTG Ministries Database", "Master Admin Dashboard — All 10 Parishes (Global)"])
 
     logo_html = (
         f"<img src='data:image/png;base64,{logo_b64}' alt='CTG Logo' "
-        f"style='width:60px;height:60px;border-radius:50%;object-fit:cover;border:2.5px solid {t['accent_gold']};flex-shrink:0;' />"
+        f"style='width:54px;height:54px;border-radius:50%;object-fit:cover;border:2.5px solid {t['accent_gold']};flex-shrink:0;' />"
         if logo_b64
-        else f"<div style='width:60px;height:60px;border-radius:50%;background-color:{t['primary']};"
+        else f"<div style='width:54px;height:54px;border-radius:50%;background-color:{t['primary']};"
              f"border:2.5px solid {t['accent_gold']};display:flex;align-items:center;justify-content:center;"
-             f"font-weight:900;color:{t['soft_gold']};font-size:1.1rem;flex-shrink:0;'>CTG</div>"
+             f"font-weight:900;color:{t['soft_gold']};font-size:1.0rem;flex-shrink:0;'>CTG</div>"
     )
 
     # 1. Executive Welcome Banner
     st.markdown(
         f"<div style='background-color:{t['topbar_navy']};border:1.5px solid {t['accent_gold']};"
-        f"border-radius:12px;padding:16px 20px;margin-bottom:14px;"
-        f"display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:14px;'>"
-        f"<div style='display:flex;align-items:center;gap:14px;min-width:240px;flex:1;'>"
+        f"border-radius:12px;padding:14px 16px;margin-bottom:12px;"
+        f"display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;'>"
+        f"<div style='display:flex;align-items:center;gap:12px;min-width:210px;flex:1;'>"
         f"{logo_html}"
         f"<div>"
-        f"<div style='font-size:0.74rem;font-weight:800;color:{t['soft_gold']};text-transform:uppercase;letter-spacing:0.06em;'>"
+        f"<div style='font-size:0.72rem;font-weight:800;color:{t['soft_gold']};text-transform:uppercase;letter-spacing:0.06em;'>"
         f"Church of the Temple of God &bull; Executive Administration</div>"
-        f"<div style='font-size:1.28rem;font-weight:900;color:{t['text']};line-height:1.2;'>"
+        f"<div style='font-size:1.18rem;font-weight:900;color:{t['text']};line-height:1.2;'>"
         f"CTG Ministries Database — Master Admin Dashboard</div>"
-        f"<div style='font-size:0.82rem;color:{t['muted_text']};margin-top:3px;'>"
+        f"<div style='font-size:0.79rem;color:{t['muted_text']};margin-top:3px;'>"
         f"Building a Stronger Church Community &bull; Full Global Oversight Across All 10 Parishes</div>"
         f"</div></div>"
         f"<div style='text-align:right;'>"
         f"{render_status_badge('Master Admin • All 10 Parishes', 'gold')}"
-        f"<div style='font-size:0.75rem;color:#34D399;font-weight:700;margin-top:5px;'>"
+        f"<div style='font-size:0.74rem;color:#34D399;font-weight:700;margin-top:4px;'>"
         f"● {d.get('online_leaders_count', 1)} Administrator(s) Online</div>"
-        f"<div style='font-size:0.71rem;color:{t['muted_text']};margin-top:2px;'>{_esc(ph_datetime_str)}</div>"
+        f"<div style='font-size:0.69rem;color:{t['muted_text']};margin-top:2px;'>{_esc(ph_datetime_str)}</div>"
         f"</div></div>",
         unsafe_allow_html=True,
     )
 
-    # 2–7. Six Executive KPI Cards
-    k1, k2, k3, k4, k5, k6 = st.columns(6)
-    with k1:
-        render_metric_card(
-            "Total Members",
-            f"{d.get('tot_members', 0):,}",
-            f"Active: {d.get('active_members', 0):,}",
-            "info",
-        )
-    with k2:
-        render_metric_card(
-            "Total Families",
-            f"{d.get('tot_families', 0):,}",
-            "Unique Family IDs",
-            "gold",
-        )
-    with k3:
-        render_metric_card(
-            "Total Parishes",
-            len(d.get("allowed_parishes", [])),
-            f"{d.get('online_leaders_count', 1)} Online in System",
-            "gold",
-        )
-    with k4:
-        render_metric_card(
-            "Weekly Reports",
-            d.get("weekly_completed", 0),
-            "Verified Submissions",
-            "success",
-        )
-    with k5:
-        render_metric_card(
-            "Pending Approvals",
-            d.get("pending_approvals", 0),
-            "Master Approval Queue",
-            "warning",
-        )
-    with k6:
-        render_metric_card(
-            "Unread Notifications",
-            d.get("unread_notifs", 0),
-            "Live System Alerts",
-            "info",
-        )
+    # 2–7. Six Executive KPI Cards (Responsive to Desktop / Tablet / Mobile Phone)
+    kpi_items = [
+        ("Total Members", f"{d.get('tot_members', 0):,}", f"Active: {d.get('active_members', 0):,}", "info"),
+        ("Total Families", f"{d.get('tot_families', 0):,}", "Unique Family IDs", "gold"),
+        ("Total Parishes", len(d.get("allowed_parishes", [])), f"{d.get('online_leaders_count', 1)} Online in System", "gold"),
+        ("Weekly Reports", d.get("weekly_completed", 0), "Verified Submissions", "success"),
+        ("Pending Approvals", d.get("pending_approvals", 0), "Master Approval Queue", "warning"),
+        ("Unread Notifications", d.get("unread_notifs", 0), "Live System Alerts", "info"),
+    ]
+    _render_responsive_metrics_grid(kpi_items, dev_mode)
 
-    # 9. Leadership and Administrator Monitoring + Master Admin Device Preview Dropdown
+    # 9. Leadership and Administrator Monitoring
     st.markdown("#### 👑 CTG Executive Leadership & Our 10 Parishes — Parish Leader Admins")
     render_leadership_and_parishes_fn()
 
-    parish_monitor_items = d.get("parish_monitor_items", [])
-    if parish_monitor_items:
-        with st.expander("📱 Online Parish Monitor — Responsive Device Layout Preview (Desktop • Tablet • Mobile Phone)", expanded=False):
-            prev_c1, prev_c2 = st.columns([1.4, 2.6])
-            with prev_c1:
-                selected_device_preview = st.selectbox(
-                    "Select Device Preview Layout:",
-                    DEVICE_PREVIEW_OPTIONS,
-                    key="master_dash_device_preview_dropdown",
-                )
-            with prev_c2:
-                st.caption(
-                    "Visual preview tool showing live parish online status across Desktop (5-column), "
-                    "Tablet (2-column), and Mobile Phone (1-column) layouts without altering actual permissions or viewport."
-                )
-            render_parish_online_device_preview(
-                parish_monitor_items=parish_monitor_items,
-                device_mode=selected_device_preview,
-                online_admin_count=int(d.get("online_leaders_count", 1)),
-            )
-
-    # 12. Quick Access Cards for the Five Major Application Groups (opens primary module directly)
+    # 12. Quick Access Cards for the Five Major Application Groups
     st.markdown("#### ⚡ Quick Access — Five Ministry Module Groups")
-    g1, g2, g3, g4, g5 = st.columns(5)
     group_cards = [
-        (g1, "1. Parish Operations & Reports", "Weekly reports, Sabbath attendance, visitation & mission.", "weekly_report", "Operations"),
-        (g2, "2. Census & Member Directory", "10-parish family directory, 2-step registration & CRM.", "census_manager", "Census"),
-        (g3, "3. Sacramental Certificates", "Baptismal & Master Marriage certificate registries.", "baptismal_portal", "Sacraments"),
-        (g4, "4. Admin Control & Queue", "Live activity monitor, approvals & announcements.", "master_approval_queue", "Admin"),
-        (g5, "5. Community & System", "Prayer Wall, Messenger, CTG Gabay AI & Settings.", "ministry_messenger", "System"),
+        ("1. Parish Operations & Reports", "Weekly reports, Sabbath attendance, visitation & mission.", "Open Module", "weekly_report", "Operations"),
+        ("2. Census & Member Directory", "10-parish family directory, 2-step registration & CRM.", "Open Module", "census_manager", "Census"),
+        ("3. Sacramental Certificates", "Baptismal & Master Marriage certificate registries.", "Open Module", "baptismal_portal", "Sacraments"),
+        ("4. Admin Control & Queue", "Live activity monitor, approvals & announcements.", "Open Module", "master_approval_queue", "Admin"),
+        ("5. Community & System", "Prayer Wall, Messenger, CTG Gabay AI & Settings.", "Open Module", "ministry_messenger", "System"),
     ]
-    for col_g, g_t, g_d, g_pid, g_badge in group_cards:
-        with col_g:
-            render_quick_action_card(
-                title=g_t,
-                description=g_d,
-                button_label="Open Module",
-                key=f"master_dash_grp_{g_pid}",
-                on_click_page=PAGE_ID_TO_APP_MODE[g_pid],
-                badge_text=g_badge,
-            )
+    _render_responsive_quick_actions_grid(group_cards, dev_mode, "master_dash_grp")
 
     # 8, 10, 11. Parish Activity Overview, System Health & Backup Status, and Recent Administrative Activities
-    col_ov, col_sys = st.columns([1.45, 1.0])
-    with col_ov:
+    if dev_mode == "Mobile Phone Preview":
         st.markdown("#### 📊 Parish Activity Overview (All 10 Parishes)")
         parish_rows = d.get("parish_breakdown_rows", [])
         if parish_rows:
             st.dataframe(parish_rows, use_container_width=True, hide_index=True)
-        else:
-            st.info("No parish census rows loaded yet.")
-
-    with col_sys:
         st.markdown("#### 🛡️ System Health & Backup Status")
         st.markdown(
             f"<div class='ctg-ui-card' style='margin-bottom:10px;'>"
             f"<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;'>"
-            f"<strong style='color:{t['text']};font-size:0.88rem;'>Enterprise Security &amp; Cloud Sync</strong>"
-            f"{render_status_badge('Healthy', 'success')}"
-            f"</div>"
-            f"<div style='font-size:0.78rem;color:{t['muted_text']};line-height:1.5;'>"
-            f"&bull; <b>Authentication &amp; RBAC:</b> 5-Tier Server-Side Enforcement Active<br>"
-            f"&bull; <b>Vault Cryptography:</b> PBKDF2-HMAC-SHA256 + AES-CTR-256<br>"
-            f"&bull; <b>Active AI Engine:</b> <code>{_esc(selected_ai_model)}</code><br>"
-            f"&bull; <b>Ministry Messenger Inbox:</b> <b>{messenger_count}</b> visible messages"
+            f"<strong style='color:{t['text']};font-size:0.86rem;'>Enterprise Security &amp; Cloud Sync</strong>"
+            f"{render_status_badge('Healthy', 'success')}</div>"
+            f"<div style='font-size:0.76rem;color:{t['muted_text']};line-height:1.5;'>"
+            f"&bull; <b>RBAC &amp; Vault:</b> PBKDF2-SHA256 + AES-CTR-256<br>"
+            f"&bull; <b>AI Engine:</b> <code>{_esc(selected_ai_model)}</code> &bull; <b>Messenger:</b> <b>{messenger_count}</b> msgs"
             f"</div></div>",
             unsafe_allow_html=True,
         )
@@ -1370,6 +1489,42 @@ def render_master_admin_dashboard(
             )
         st.markdown("#### 🕒 Recent Administrative Activities")
         render_activity_feed(d.get("recent_feed", []), empty_text="No recent administrative activities.")
+    else:
+        col_ov, col_sys = st.columns([1.45, 1.0])
+        with col_ov:
+            st.markdown("#### 📊 Parish Activity Overview (All 10 Parishes)")
+            parish_rows = d.get("parish_breakdown_rows", [])
+            if parish_rows:
+                st.dataframe(parish_rows, use_container_width=True, hide_index=True)
+            else:
+                st.info("No parish census rows loaded yet.")
+        with col_sys:
+            st.markdown("#### 🛡️ System Health & Backup Status")
+            st.markdown(
+                f"<div class='ctg-ui-card' style='margin-bottom:10px;'>"
+                f"<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;'>"
+                f"<strong style='color:{t['text']};font-size:0.88rem;'>Enterprise Security &amp; Cloud Sync</strong>"
+                f"{render_status_badge('Healthy', 'success')}"
+                f"</div>"
+                f"<div style='font-size:0.78rem;color:{t['muted_text']};line-height:1.5;'>"
+                f"&bull; <b>Authentication &amp; RBAC:</b> 5-Tier Server-Side Enforcement Active<br>"
+                f"&bull; <b>Vault Cryptography:</b> PBKDF2-HMAC-SHA256 + AES-CTR-256<br>"
+                f"&bull; <b>Active AI Engine:</b> <code>{_esc(selected_ai_model)}</code><br>"
+                f"&bull; <b>Ministry Messenger Inbox:</b> <b>{messenger_count}</b> visible messages"
+                f"</div></div>",
+                unsafe_allow_html=True,
+            )
+            if backup_csv_bytes:
+                st.download_button(
+                    label="📥 Download Master CSV Backup",
+                    data=backup_csv_bytes,
+                    file_name="CTG_Master_Admin_Backup.csv",
+                    mime="text/csv",
+                    use_container_width=True,
+                    key="master_dash_csv_backup_btn",
+                )
+            st.markdown("#### 🕒 Recent Administrative Activities")
+            render_activity_feed(d.get("recent_feed", []), empty_text="No recent administrative activities.")
 
 
 def render_leaders_admin_dashboard(
@@ -1384,135 +1539,76 @@ def render_leaders_admin_dashboard(
 ) -> None:
     """
     Dedicated Leaders Admin Dashboard for the 9 Parish Leader Admins, Hongkong Leader,
-    and Diocese Head Admins. Strictly scoped to the leader's authorized parish/region coverage
-    with zero Master Admin controls.
+    and Diocese Head Admins. Adapts cleanly across Desktop, Tablet, and Mobile Phone views.
     """
     t = DESIGN_TOKENS
     d = dashboard_data
+    dev_mode = get_active_device_view_mode()
     scope_lbl = d.get("scope_label", "Assigned Parish")
     render_breadcrumbs(["CTG Ministries Database", f"Leaders Admin Dashboard — {scope_lbl}"])
 
     logo_html = (
         f"<img src='data:image/png;base64,{logo_b64}' alt='CTG Logo' "
-        f"style='width:56px;height:56px;border-radius:50%;object-fit:cover;border:2px solid {t['accent_gold']};flex-shrink:0;' />"
+        f"style='width:52px;height:52px;border-radius:50%;object-fit:cover;border:2px solid {t['accent_gold']};flex-shrink:0;' />"
         if logo_b64
-        else f"<div style='width:56px;height:56px;border-radius:50%;background-color:{t['primary']};"
+        else f"<div style='width:52px;height:52px;border-radius:50%;background-color:{t['primary']};"
              f"border:2px solid {t['accent_gold']};display:flex;align-items:center;justify-content:center;"
-             f"font-weight:900;color:{t['soft_gold']};font-size:1.0rem;flex-shrink:0;'>CTG</div>"
+             f"font-weight:900;color:{t['soft_gold']};font-size:0.95rem;flex-shrink:0;'>CTG</div>"
     )
 
     # 1, 2, 3. Welcome Message + Assigned Parish / Region Coverage Hero Card
     st.markdown(
         f"<div style='background-color:{t['topbar_navy']};border:1.5px solid {t['accent_gold']};"
-        f"border-radius:12px;padding:16px 20px;margin-bottom:14px;"
-        f"display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:14px;'>"
-        f"<div style='display:flex;align-items:center;gap:14px;min-width:240px;flex:1;'>"
+        f"border-radius:12px;padding:14px 16px;margin-bottom:12px;"
+        f"display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;'>"
+        f"<div style='display:flex;align-items:center;gap:12px;min-width:210px;flex:1;'>"
         f"{logo_html}"
         f"<div>"
-        f"<div style='font-size:0.74rem;font-weight:800;color:{t['soft_gold']};text-transform:uppercase;letter-spacing:0.06em;'>"
+        f"<div style='font-size:0.72rem;font-weight:800;color:{t['soft_gold']};text-transform:uppercase;letter-spacing:0.06em;'>"
         f"Church of the Temple of God &bull; Parish Leadership Workspace</div>"
-        f"<div style='font-size:1.22rem;font-weight:900;color:{t['text']};line-height:1.2;'>"
+        f"<div style='font-size:1.16rem;font-weight:900;color:{t['text']};line-height:1.2;'>"
         f"Welcome, {_esc(leader_name)}</div>"
-        f"<div style='font-size:0.81rem;color:{t['muted_text']};margin-top:3px;'>"
+        f"<div style='font-size:0.79rem;color:{t['muted_text']};margin-top:3px;'>"
         f"Role: <strong style='color:{t['soft_gold']};'>{_esc(leader_title)}</strong> &bull; "
         f"Coverage: <strong style='color:{t['text']};'>{_esc(scope_lbl)}</strong> &bull; "
         f"Oversight: {_esc(diocese_head_name)} ({_esc(diocese_scope_title)})</div>"
         f"</div></div>"
         f"<div style='text-align:right;'>"
         f"{render_status_badge(scope_lbl, 'gold')}"
-        f"<div style='font-size:0.74rem;color:#34D399;font-weight:700;margin-top:5px;'>"
+        f"<div style='font-size:0.73rem;color:#34D399;font-weight:700;margin-top:4px;'>"
         f"● Sabbath Worship Day: Saturday</div>"
-        f"<div style='font-size:0.71rem;color:{t['muted_text']};margin-top:2px;'>{_esc(ph_datetime_str)}</div>"
+        f"<div style='font-size:0.69rem;color:{t['muted_text']};margin-top:2px;'>{_esc(ph_datetime_str)}</div>"
         f"</div></div>",
         unsafe_allow_html=True,
     )
 
     # 4, 5, 6, 9. Six Parish-Scoped KPI Cards
-    k1, k2, k3, k4, k5, k6 = st.columns(6)
-    with k1:
-        render_metric_card(
-            "Parish Families",
-            f"{d.get('tot_families', 0):,}",
-            "Registered Family Heads",
-            "gold",
-        )
-    with k2:
-        render_metric_card(
-            "Parish Members",
-            f"{d.get('tot_members', 0):,}",
-            f"Active: {d.get('active_members', 0):,}",
-            "info",
-        )
-    with k3:
-        render_metric_card(
-            "Adults & Seniors",
-            f"{d.get('active_adults_seniors', 0):,}",
-            "Active Adult/Senior Base",
-            "success",
-        )
-    with k4:
-        render_metric_card(
-            "Youth & Kids",
-            f"{d.get('active_youth_kids', 0):,}",
-            "Active Youth/Children",
-            "success",
-        )
-    with k5:
-        render_metric_card(
-            "Weekly Reports",
-            d.get("weekly_completed", 0),
-            "Completed Parish Reports",
-            "gold",
-        )
-    with k6:
-        render_metric_card(
-            "Pending Tasks",
-            d.get("pending_approvals", 0),
-            f"Notifications: {d.get('scoped_notif_count', 0)}",
-            "warning",
-        )
+    kpi_items = [
+        ("Parish Families", f"{d.get('tot_families', 0):,}", "Registered Family Heads", "gold"),
+        ("Parish Members", f"{d.get('tot_members', 0):,}", f"Active: {d.get('active_members', 0):,}", "info"),
+        ("Adults & Seniors", f"{d.get('active_adults_seniors', 0):,}", "Active Adult/Senior Base", "success"),
+        ("Youth & Kids", f"{d.get('active_youth_kids', 0):,}", "Active Youth/Children", "success"),
+        ("Weekly Reports", d.get("weekly_completed", 0), "Completed Parish Reports", "gold"),
+        ("Pending Tasks", d.get("pending_approvals", 0), f"Notifications: {d.get('scoped_notif_count', 0)}", "warning"),
+    ]
+    _render_responsive_metrics_grid(kpi_items, dev_mode)
 
-    # 8. Quick Access to Permitted Leader Modules (Strictly No Master Admin or Marriage Controls)
+    # 8. Quick Access to Permitted Leader Modules
     st.markdown("#### ⚡ Quick Access — Permitted Parish Modules")
-    qa_row1 = st.columns(4)
-    permitted_cards_1 = [
-        (qa_row1[0], "Weekly Report & Monitoring", "Submit or verify your parish Sabado attendance and passing ministry areas.", "Open Weekly Reports", "weekly_report", "Operations"),
-        (qa_row1[1], "Visitation, Mission & Remarks", "Record 10-family House Visitation, Missionary Work, and Indoctrination.", "Open Outreach & Remarks", "outreach_visitation", "Outreach"),
-        (qa_row1[2], "Parish Census & Family Search", "View and manage families, member statuses, and age categories in your parish.", "Open Parish Census", "census_manager", "Census"),
-        (qa_row1[3], "Add Member & Photo (2-Step)", "Encode new parish members via form photo OCR or Excel upload.", "Open Member Registration", "add_member", "Registration"),
+    permitted_cards = [
+        ("Weekly Report & Monitoring", "Submit or verify your parish Sabado attendance and passing ministry areas.", "Open Weekly Reports", "weekly_report", "Operations"),
+        ("Visitation, Mission & Remarks", "Record 10-family House Visitation, Missionary Work, and Indoctrination.", "Open Outreach & Remarks", "outreach_visitation", "Outreach"),
+        ("Parish Census & Family Search", "View and manage families, member statuses, and age categories in your parish.", "Open Parish Census", "census_manager", "Census"),
+        ("Add Member & Photo (2-Step)", "Encode new parish members via form photo OCR or Excel upload.", "Open Member Registration", "add_member", "Registration"),
+        ("Certificate of Baptism", "Submit new parish baptisms and request or print certified baptismal copies.", "Open Baptismal Portal", "baptismal_portal", "Sacraments"),
+        ("Parish Inbox & Action Hub", "Respond to prayer requests, church inquiries, and counselling assigned to your parish.", "Open Parish Inbox", "parish_inbox", "Tasks"),
+        ("Ministry Messenger", "Communicate directly with Master Admin and fellow parish leaders.", "Open Messenger", "ministry_messenger", "Chat"),
+        ("CTG Gabay AI Assistant", "Generate pastoral drafts, Bible study guides, and parish insights.", "Open Gabay AI", "ai_assistant", "AI Assistant"),
     ]
-    for col_q, q_t, q_d, q_btn, q_pid, q_b in permitted_cards_1:
-        with col_q:
-            render_quick_action_card(
-                title=q_t,
-                description=q_d,
-                button_label=q_btn,
-                key=f"ldr_dash_qa_{q_pid}",
-                on_click_page=PAGE_ID_TO_APP_MODE[q_pid],
-                badge_text=q_b,
-            )
-
-    qa_row2 = st.columns(4)
-    permitted_cards_2 = [
-        (qa_row2[0], "Certificate of Baptism", "Submit new parish baptisms and request or print certified baptismal copies.", "Open Baptismal Portal", "baptismal_portal", "Sacraments"),
-        (qa_row2[1], "Parish Inbox & Action Hub", "Respond to prayer requests, church inquiries, and counselling assigned to your parish.", "Open Parish Inbox", "parish_inbox", "Tasks"),
-        (qa_row2[2], "Ministry Messenger", "Communicate directly with Master Admin and fellow parish leaders.", "Open Messenger", "ministry_messenger", "Chat"),
-        (qa_row2[3], "CTG Gabay AI Assistant", "Generate pastoral drafts, Bible study guides, and parish insights.", "Open Gabay AI", "ai_assistant", "AI Assistant"),
-    ]
-    for col_q, q_t, q_d, q_btn, q_pid, q_b in permitted_cards_2:
-        with col_q:
-            render_quick_action_card(
-                title=q_t,
-                description=q_d,
-                button_label=q_btn,
-                key=f"ldr_dash_qa2_{q_pid}",
-                on_click_page=PAGE_ID_TO_APP_MODE[q_pid],
-                badge_text=q_b,
-            )
+    _render_responsive_quick_actions_grid(permitted_cards, dev_mode, "ldr_dash_qa")
 
     # 3, 7, 9, 10. Assigned Parish Summary, Important Announcements & Recent Parish Activities
-    c_left, c_right = st.columns([1.2, 1.0])
-    with c_left:
+    if dev_mode == "Mobile Phone Preview":
         st.markdown(f"#### 🏛️ Assigned Parish Summary ({_esc(scope_lbl)})")
         parish_rows = d.get("parish_breakdown_rows", [])
         if parish_rows:
@@ -1522,20 +1618,40 @@ def render_leaders_admin_dashboard(
             for ann in announcements[:4]:
                 st.markdown(
                     f"<div class='ctg-ui-card' style='border-left:4px solid {t['accent_gold']};margin-bottom:8px;'>"
-                    f"<div style='display:flex;justify-content:space-between;align-items:center;'>"
-                    f"<strong style='color:{t['soft_gold']};font-size:0.84rem;'>{_esc(ann.get('sender', 'MASTER ADMIN'))}</strong>"
-                    f"<span style='color:{t['muted_text']};font-size:0.71rem;'>{_esc(ann.get('timestamp', ''))}</span>"
-                    f"</div>"
-                    f"<div style='color:{t['text']};font-size:0.82rem;margin-top:4px;'>{_esc(ann.get('text', ''))}</div>"
-                    f"</div>",
+                    f"<strong style='color:{t['soft_gold']};font-size:0.82rem;'>{_esc(ann.get('sender', 'MASTER ADMIN'))}</strong> "
+                    f"<span style='color:{t['muted_text']};font-size:0.69rem;'>({_esc(ann.get('timestamp', ''))})</span>"
+                    f"<div style='color:{t['text']};font-size:0.80rem;margin-top:3px;'>{_esc(ann.get('text', ''))}</div></div>",
                     unsafe_allow_html=True,
                 )
         else:
             st.info("No new church-wide broadcast announcements at this time.")
-
-    with c_right:
         st.markdown("#### 🕒 Recent Parish Activities & Notifications")
-        render_activity_feed(
-            d.get("recent_feed", []),
-            empty_text="No recent activities or notifications for your assigned parish scope.",
-        )
+        render_activity_feed(d.get("recent_feed", []), empty_text="No recent activities or notifications for your assigned parish scope.")
+    else:
+        c_left, c_right = st.columns([1.2, 1.0])
+        with c_left:
+            st.markdown(f"#### 🏛️ Assigned Parish Summary ({_esc(scope_lbl)})")
+            parish_rows = d.get("parish_breakdown_rows", [])
+            if parish_rows:
+                st.dataframe(parish_rows, use_container_width=True, hide_index=True)
+            st.markdown("#### 📢 Important Church Announcements")
+            if announcements:
+                for ann in announcements[:4]:
+                    st.markdown(
+                        f"<div class='ctg-ui-card' style='border-left:4px solid {t['accent_gold']};margin-bottom:8px;'>"
+                        f"<div style='display:flex;justify-content:space-between;align-items:center;'>"
+                        f"<strong style='color:{t['soft_gold']};font-size:0.84rem;'>{_esc(ann.get('sender', 'MASTER ADMIN'))}</strong>"
+                        f"<span style='color:{t['muted_text']};font-size:0.71rem;'>{_esc(ann.get('timestamp', ''))}</span>"
+                        f"</div>"
+                        f"<div style='color:{t['text']};font-size:0.82rem;margin-top:4px;'>{_esc(ann.get('text', ''))}</div>"
+                        f"</div>",
+                        unsafe_allow_html=True,
+                    )
+            else:
+                st.info("No new church-wide broadcast announcements at this time.")
+        with c_right:
+            st.markdown("#### 🕒 Recent Parish Activities & Notifications")
+            render_activity_feed(
+                d.get("recent_feed", []),
+                empty_text="No recent activities or notifications for your assigned parish scope.",
+            )
