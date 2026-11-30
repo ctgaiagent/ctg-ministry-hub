@@ -45,6 +45,12 @@ DESIGN_TOKENS: Dict[str, str] = {
     "danger": "#EF4444",
 }
 
+DEVICE_PREVIEW_OPTIONS: List[str] = [
+    "Desktop Preview",
+    "Tablet Preview",
+    "Mobile Phone Preview",
+]
+
 # Stable internal page IDs mapped to legacy app_mode strings for 100% backward compatibility
 PAGE_ID_TO_APP_MODE: Dict[str, str] = {
     "home_overview": "🧭 Parish Leader Portal (Wizard & Summary)",
@@ -98,9 +104,11 @@ def toggle_sidebar_state() -> bool:
 def inject_enterprise_theme_css() -> None:
     """
     Applies unified enterprise Navy/Gold dark-mode styling across all panels, tables, forms,
-    tabs, and charts. Completely hides native Streamlit header and floating sidebar toggles,
-    styles the solid non-transparent #10213D global top bar, and enforces responsive layouts
-    for Desktop (>1024px), Tablet (641px–1024px), and Mobile (<=640px).
+    dropdowns/expanders, tabs, and charts. Enforces dedicated responsive strategies for:
+      - Desktop (>1024px): Full 20.5rem sidebar, single-row top bar, multi-column grids.
+      - Tablet (641px–1024px): Compact top bar, collapsible 17.5rem sidebar/drawer, 2-column card grids.
+      - Mobile Phone (<=640px): Mobile-first slide-out fixed navigation drawer, compact top header,
+        1-column stacked cards, full-width touch buttons (44px), and container-scoped table scrolling.
     """
     t = DESIGN_TOKENS
     sb_open = is_sidebar_expanded()
@@ -151,6 +159,32 @@ def inject_enterprise_theme_css() -> None:
         }
         """
 
+    mobile_drawer_css = (
+        f"""
+        section[data-testid="stSidebar"] {{
+            position: fixed !important;
+            top: 0 !important;
+            left: 0 !important;
+            height: 100vh !important;
+            z-index: 999995 !important;
+            width: 82vw !important;
+            min-width: 260px !important;
+            max-width: 310px !important;
+            box-shadow: 8px 0 28px rgba(0, 0, 0, 0.85) !important;
+            border-right: 1.5px solid {t["accent_gold"]} !important;
+        }}
+        section[data-testid="stSidebar"] > div {{
+            width: 100% !important;
+            min-width: 100% !important;
+            max-width: 100% !important;
+            height: 100vh !important;
+            overflow-y: auto !important;
+        }}
+        """
+        if sb_open
+        else ""
+    )
+
     st.markdown(
         f"""
         <style>
@@ -184,6 +218,7 @@ def inject_enterprise_theme_css() -> None:
             background-color: {t["background"]} !important;
             color: {t["text"]} !important;
             overflow-x: hidden !important;
+            max-width: 100vw !important;
         }}
         section.main,
         [data-testid="stMain"] {{
@@ -204,32 +239,52 @@ def inject_enterprise_theme_css() -> None:
             max-width: 100% !important;
         }}
 
-        /* 3. Sidebar state & compact enterprise formatting */
-        {sidebar_state_css}
-        section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"],
-        section[data-testid="stSidebar"] .block-container {{
-            padding-top: 0.60rem !important;
-            padding-left: 0.70rem !important;
-            padding-right: 0.70rem !important;
-            padding-bottom: 1.20rem !important;
-        }}
-        section[data-testid="stSidebar"] [data-testid="stExpander"] {{
+        /* 3. Standardized Dropdown / Expander Design Standard Across Entire Application */
+        [data-testid="stExpander"],
+        [data-testid="stExpander"] details {{
             background-color: {t["secondary"]} !important;
             border: 1px solid {t["border"]} !important;
-            border-radius: 8px !important;
-            margin-bottom: 6px !important;
+            border-radius: 9px !important;
+            margin-bottom: 8px !important;
+            overflow: hidden !important;
         }}
-        section[data-testid="stSidebar"] [data-testid="stExpander"] summary {{
+        [data-testid="stExpander"] summary {{
             background-color: {t["topbar_navy"]} !important;
             color: {t["text"]} !important;
             font-weight: 700 !important;
-            font-size: 0.80rem !important;
-            padding: 7px 10px !important;
+            font-size: 0.85rem !important;
+            padding: 9px 13px !important;
+            min-height: 42px !important;
+            display: flex !important;
+            align-items: center !important;
             border-radius: 8px !important;
         }}
-        section[data-testid="stSidebar"] [data-testid="stExpander"] summary:hover {{
+        [data-testid="stExpander"] summary:hover {{
             border-color: {t["accent_gold"]} !important;
             color: {t["soft_gold"]} !important;
+        }}
+        [data-testid="stExpander"] [data-testid="stExpanderDetails"] {{
+            background-color: {t["secondary"]} !important;
+            padding: 10px 12px !important;
+            border-top: 1px solid {t["border"]} !important;
+        }}
+
+        /* 4. Sidebar state & compact enterprise formatting */
+        {sidebar_state_css}
+        section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"],
+        section[data-testid="stSidebar"] .block-container {{
+            padding-top: 0.55rem !important;
+            padding-left: 0.68rem !important;
+            padding-right: 0.68rem !important;
+            padding-bottom: 1.15rem !important;
+        }}
+        section[data-testid="stSidebar"] [data-testid="stExpander"] {{
+            margin-bottom: 5px !important;
+        }}
+        section[data-testid="stSidebar"] [data-testid="stExpander"] summary {{
+            font-size: 0.79rem !important;
+            padding: 7px 10px !important;
+            min-height: 38px !important;
         }}
         section[data-testid="stSidebar"] .stButton > button {{
             font-size: 0.79rem !important;
@@ -251,7 +306,7 @@ def inject_enterprise_theme_css() -> None:
             font-weight: 800 !important;
         }}
 
-        /* 4. Solid, Opaque Global Top Navigation Bar (#10213D with Gold Border #D4A640) */
+        /* 5. Solid, Opaque Global Top Navigation Bar (#10213D with Gold Border #D4A640) */
         div[data-testid="stVerticalBlock"] > div:has(#ctg-sticky-top-header-marker) {{
             position: sticky !important;
             top: 0.25rem !important;
@@ -296,7 +351,7 @@ def inject_enterprise_theme_css() -> None:
             color: {t["soft_gold"]} !important;
         }}
 
-        /* 5. Enterprise Cards, Metrics, Module Headers & Breadcrumbs */
+        /* 6. Enterprise Cards, Metrics, Module Headers, Tables & Device Preview Grids */
         .ctg-ui-card {{
             background-color: {t["card_bg"]};
             border: 1px solid {t["border"]};
@@ -366,9 +421,22 @@ def inject_enterprise_theme_css() -> None:
             gap: 14px;
             flex-wrap: wrap;
         }}
+        [data-testid="stDataFrame"], .record-table-wrap {{
+            overflow-x: auto !important;
+            max-width: 100% !important;
+            -webkit-overflow-scrolling: touch !important;
+        }}
 
-        /* 6. Responsive Layout Rules: Desktop (>1024px), Tablet (641px-1024px), Mobile (<=640px) */
+        /* 7. TABLET RESPONSIVE STRATEGY (641px – 1024px: 1024x768, 768x1024) */
         @media (max-width: 1024px) {{
+            section.main > div.block-container,
+            div[data-testid="stAppViewBlockContainer"],
+            div[data-testid="stMainBlockContainer"],
+            .block-container {{
+                padding-left: 0.75rem !important;
+                padding-right: 0.75rem !important;
+                padding-top: 0.40rem !important;
+            }}
             div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) {{
                 padding: 6px 8px !important;
             }}
@@ -377,29 +445,82 @@ def inject_enterprise_theme_css() -> None:
                 gap: 6px !important;
             }}
             div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) [data-testid="column"] {{
-                min-width: 30% !important;
-                flex: 1 1 30% !important;
+                min-width: 31% !important;
+                flex: 1 1 31% !important;
+            }}
+            section.main [data-testid="stHorizontalBlock"] {{
+                flex-wrap: wrap !important;
+                gap: 0.60rem !important;
+            }}
+            section.main [data-testid="column"] {{
+                min-width: 47% !important;
+                flex: 1 1 47% !important;
             }}
             .ctg-metric-value {{
-                font-size: 1.30rem !important;
+                font-size: 1.28rem !important;
+            }}
+            .stButton > button, [data-baseweb="select"] > div {{
+                min-height: 42px !important;
             }}
         }}
+
+        /* 8. MOBILE PHONE RESPONSIVE STRATEGY (<= 640px: 430x932, 390x844, 375x812) */
         @media (max-width: 640px) {{
+            {mobile_drawer_css}
+            section.main > div.block-container,
+            div[data-testid="stAppViewBlockContainer"],
+            div[data-testid="stMainBlockContainer"],
+            .block-container {{
+                padding-left: 0.50rem !important;
+                padding-right: 0.50rem !important;
+                padding-top: 0.35rem !important;
+                padding-bottom: 3.5rem !important;
+            }}
             div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) {{
                 position: relative !important;
                 top: 0 !important;
                 padding: 6px 8px !important;
+                margin-bottom: 8px !important;
             }}
             div[data-testid="stVerticalBlock"] > div:has(#ctg-sticky-top-header-marker) {{
                 position: relative !important;
                 top: 0 !important;
+            }}
+            section.main [data-testid="column"] {{
+                min-width: 100% !important;
+                flex: 1 1 100% !important;
             }}
             div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) [data-testid="column"] {{
                 min-width: 46% !important;
                 flex: 1 1 46% !important;
             }}
             .ctg-module-header {{
-                padding: 12px 14px !important;
+                padding: 10px 12px !important;
+                gap: 8px !important;
+            }}
+            .ctg-metric-card {{
+                min-height: 76px !important;
+                padding: 10px 12px !important;
+                margin-bottom: 4px !important;
+            }}
+            .ctg-ui-card {{
+                padding: 11px 13px !important;
+                min-height: auto !important;
+            }}
+            .stButton > button, .stDownloadButton > button {{
+                min-height: 44px !important;
+                width: 100% !important;
+                font-size: 0.88rem !important;
+            }}
+            [data-baseweb="tab-list"] {{
+                overflow-x: auto !important;
+                flex-wrap: nowrap !important;
+                -webkit-overflow-scrolling: touch !important;
+            }}
+            button[data-baseweb="tab"] {{
+                white-space: nowrap !important;
+                padding: 7px 11px !important;
+                font-size: 0.80rem !important;
             }}
         }}
         </style>
@@ -449,32 +570,32 @@ def render_module_page_header(
     if logo_b64:
         logo_el = (
             f"<img src='data:{logo_mime};base64,{logo_b64}' alt='CTG Logo' "
-            f"style='width:52px;height:52px;min-width:52px;object-fit:cover;border-radius:50%;"
+            f"style='width:50px;height:50px;min-width:50px;object-fit:cover;border-radius:50%;"
             f"border:2px solid {t['accent_gold']};flex-shrink:0;' />"
         )
     else:
         logo_el = (
-            f"<div style='width:52px;height:52px;min-width:52px;border-radius:50%;background-color:{t['primary']};"
+            f"<div style='width:50px;height:50px;min-width:50px;border-radius:50%;background-color:{t['primary']};"
             f"border:2px solid {t['accent_gold']};display:flex;align-items:center;justify-content:center;"
-            f"font-weight:900;color:{t['soft_gold']};font-size:0.95rem;flex-shrink:0;'>CTG</div>"
+            f"font-weight:900;color:{t['soft_gold']};font-size:0.92rem;flex-shrink:0;'>CTG</div>"
         )
     sub_html = (
-        f"<div style='font-size:0.84rem;color:{t['muted_text']};margin-top:4px;line-height:1.35;'>{_esc(subtitle)}</div>"
+        f"<div style='font-size:0.83rem;color:{t['muted_text']};margin-top:3px;line-height:1.35;'>{_esc(subtitle)}</div>"
         if subtitle
         else ""
     )
     scope_html = (
         f"<div style='text-align:right;flex-shrink:0;'>"
         f"{render_status_badge(badge_label, 'gold')}"
-        + (f"<div style='font-size:0.74rem;color:{t['soft_gold']};font-weight:700;margin-top:4px;'>{_esc(scope_label)}</div>" if scope_label else "")
+        + (f"<div style='font-size:0.73rem;color:{t['soft_gold']};font-weight:700;margin-top:4px;'>{_esc(scope_label)}</div>" if scope_label else "")
         + "</div>"
     )
     st.markdown(
         f"<div class='ctg-module-header'>"
-        f"<div style='display:flex;align-items:center;gap:14px;flex:1;min-width:220px;'>"
+        f"<div style='display:flex;align-items:center;gap:12px;flex:1;min-width:200px;'>"
         f"{logo_el}"
         f"<div style='min-width:0;flex:1;'>"
-        f"<div style='font-size:1.18rem;font-weight:800;color:{t['text']};line-height:1.25;'>{_esc(title)}</div>"
+        f"<div style='font-size:1.14rem;font-weight:800;color:{t['text']};line-height:1.25;'>{_esc(title)}</div>"
         f"{sub_html}"
         f"</div></div>"
         f"{scope_html}"
@@ -500,13 +621,13 @@ def render_dashboard_header(
         f"border-radius:10px;padding:14px 18px;margin-bottom:14px;"
         f"display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;'>"
         f"<div>"
-        f"<div style='font-size:1.22rem;font-weight:800;color:{t['text']};line-height:1.25;'>{_esc(title)}</div>"
-        f"<div style='font-size:0.84rem;color:{t['muted_text']};margin-top:4px;'>{_esc(subtitle)}</div>"
+        f"<div style='font-size:1.20rem;font-weight:800;color:{t['text']};line-height:1.25;'>{_esc(title)}</div>"
+        f"<div style='font-size:0.83rem;color:{t['muted_text']};margin-top:4px;'>{_esc(subtitle)}</div>"
         f"</div>"
         f"<div style='text-align:right;'>"
         f"{badge_html}"
-        f"<div style='font-size:0.75rem;color:{t['soft_gold']};font-weight:700;margin-top:5px;'>Scope: {_esc(scope_label)}</div>"
-        f"<div style='font-size:0.71rem;color:{t['muted_text']};margin-top:2px;'>{_esc(ph_datetime_str)}</div>"
+        f"<div style='font-size:0.74rem;color:{t['soft_gold']};font-weight:700;margin-top:5px;'>Scope: {_esc(scope_label)}</div>"
+        f"<div style='font-size:0.70rem;color:{t['muted_text']};margin-top:2px;'>{_esc(ph_datetime_str)}</div>"
         f"</div></div>",
         unsafe_allow_html=True,
     )
@@ -546,10 +667,10 @@ def render_quick_action_card(
     t = DESIGN_TOKENS
     badge_html = f"<div style='margin-bottom:6px;'>{render_status_badge(badge_text, 'gold')}</div>" if badge_text else ""
     st.markdown(
-        f"<div class='ctg-ui-card' style='min-height:106px;margin-bottom:8px;'>"
+        f"<div class='ctg-ui-card' style='min-height:104px;margin-bottom:8px;'>"
         f"{badge_html}"
-        f"<div style='font-size:0.92rem;font-weight:800;color:{t['text']};'>{_esc(title)}</div>"
-        f"<div style='font-size:0.77rem;color:{t['muted_text']};margin-top:4px;line-height:1.35;'>{_esc(description)}</div>"
+        f"<div style='font-size:0.91rem;font-weight:800;color:{t['text']};'>{_esc(title)}</div>"
+        f"<div style='font-size:0.76rem;color:{t['muted_text']};margin-top:4px;line-height:1.35;'>{_esc(description)}</div>"
         f"</div>",
         unsafe_allow_html=True,
     )
@@ -587,6 +708,72 @@ def render_activity_feed(items: List[Dict[str, Any]], empty_text: str = "No rece
         )
 
 
+def render_parish_online_device_preview(
+    parish_monitor_items: List[Dict[str, Any]],
+    device_mode: str,
+    online_admin_count: int,
+) -> None:
+    """
+    Renders the Master Admin visual Device Preview of the Online Parish Monitor
+    using actual existing parish and online status data (no invented values).
+    - Desktop Preview: Organized multi-column cards (5 columns)
+    - Tablet Preview: Compact two-column cards (2 columns)
+    - Mobile Phone Preview: Clean single-column cards (1 column)
+    """
+    t = DESIGN_TOKENS
+    if device_mode == "Mobile Phone Preview":
+        grid_cols = "1fr"
+        max_w = "390px"
+        frame_label = "📱 Mobile Phone Preview (Single-Column Stack • 390px)"
+    elif device_mode == "Tablet Preview":
+        grid_cols = "repeat(2, minmax(0, 1fr))"
+        max_w = "768px"
+        frame_label = "📲 Tablet Preview (Two-Column Layout • 768px)"
+    else:
+        grid_cols = "repeat(5, minmax(0, 1fr))"
+        max_w = "100%"
+        frame_label = "🖥️ Desktop Preview (Multi-Column Executive Grid • 1440px)"
+
+    cards_html_parts: List[str] = []
+    for item in parish_monitor_items:
+        p_name = _esc(item.get("parish", "Parish"))
+        ldr_name = _esc(item.get("leader_name", "Parish Leader"))
+        role_title = _esc(item.get("role", "Parish Priest"))
+        is_on = bool(item.get("is_online", False))
+        last_seen = _esc(item.get("last_seen", ""))
+        bd_color = t["success"] if is_on else t["border"]
+        badge = render_status_badge("● Online" if is_on else "● Offline", "success" if is_on else "danger")
+        seen_line = (
+            f"<div style='font-size:0.68rem;color:{t['muted_text']};margin-top:4px;'>Last seen: {last_seen}</div>"
+            if last_seen
+            else f"<div style='font-size:0.68rem;color:{t['muted_text']};margin-top:4px;'>Status: {'Active session' if is_on else 'No recent login'}</div>"
+        )
+        cards_html_parts.append(
+            f"<div style='background-color:{t['card_bg']};border:1.5px solid {bd_color};border-radius:9px;padding:10px 12px;'>"
+            f"<div style='display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:5px;'>"
+            f"<span style='font-size:0.70rem;font-weight:800;color:{t['soft_gold']};text-transform:uppercase;'>{role_title}</span>"
+            f"{badge}</div>"
+            f"<div style='font-size:0.84rem;font-weight:800;color:{t['text']};line-height:1.25;'>{p_name}</div>"
+            f"<div style='font-size:0.76rem;color:#7DD3FC;font-weight:700;margin-top:3px;'>{ldr_name}</div>"
+            f"{seen_line}"
+            f"</div>"
+        )
+
+    all_cards_html = "".join(cards_html_parts)
+    st.markdown(
+        f"<div style='background-color:{t['primary']};border:1px solid {t['accent_gold']};border-radius:10px;"
+        f"padding:10px 12px;max-width:{max_w};margin:6px auto;'>"
+        f"<div style='display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px;'>"
+        f"<strong style='color:{t['soft_gold']};font-size:0.78rem;'>{_esc(frame_label)}</strong>"
+        f"{render_status_badge(f'{online_admin_count} Online Administrator(s)', 'success')}"
+        f"</div>"
+        f"<div style='display:grid;grid-template-columns:{grid_cols};gap:8px;'>"
+        f"{all_cards_html}"
+        f"</div></div>",
+        unsafe_allow_html=True,
+    )
+
+
 def render_global_topbar(
     username: str,
     display_name: str,
@@ -603,18 +790,11 @@ def render_global_topbar(
     on_logout: Callable[[], None],
     on_open_notifications_view: Optional[Callable[[], None]] = None,
     logo_b64: str = "",
+    parish_monitor_items: Optional[List[Dict[str, Any]]] = None,
 ) -> None:
     """
     Unified, Solid Dark Navy (#10213D), Non-Transparent Top Navigation Bar across all authenticated pages.
-    Strict left-to-right element order inside one unified bar:
-      1. Sidebar panel toggle button (far left: '◧ ❮' when open, '◧ ❯' when closed — no three-line hamburger)
-      2. CTG logo and 'Church of the Temple of God' name
-      3. Tagline: 'One Church • One Faith • One Family'
-      4. System Online/Offline status
-      5. Current Philippine date and time
-      6. Notification dropdown with unread count
-      7. Refresh button
-      8. Logged-in user profile and role dropdown
+    Includes the Master Admin Device Preview Dropdown inside the Administrator Online Status dropdown.
     """
     t = DESIGN_TOKENS
     sb_open = is_sidebar_expanded()
@@ -631,6 +811,7 @@ def render_global_topbar(
 
     initials = "".join(w[0] for w in (display_name or role or "U").split()[:2] if w).upper() or "CT"
     user_pill_lbl = f"{initials}  {role} ({len(online_leaders)} Online)"
+    is_master = (role == "Master Admin")
 
     if logo_b64:
         logo_html = (
@@ -649,7 +830,7 @@ def render_global_topbar(
         st.markdown('<div id="ctg-sticky-top-header-marker" style="display:none;"></div>', unsafe_allow_html=True)
         c_toggle, c_brand, c_status, c_bell, c_ref, c_user = st.columns([0.52, 2.35, 1.35, 0.65, 0.78, 1.45])
 
-        # 1. Far-left Sidebar Panel Toggle Button (Chevron + Panel icon, never 3-line hamburger)
+        # 1. Far-left Sidebar Panel Toggle Button
         with c_toggle:
             if st.button(
                 toggle_icon_lbl,
@@ -660,7 +841,7 @@ def render_global_topbar(
                 toggle_sidebar_state()
                 st.rerun()
 
-        # 2 & 3. CTG Logo + Church of the Temple of God + Tagline: One Church • One Faith • One Family
+        # 2 & 3. CTG Logo + Church of the Temple of God + Tagline
         with c_brand:
             st.markdown(
                 f"<div style='background-color:{t['topbar_cell_bg']};"
@@ -738,7 +919,7 @@ def render_global_topbar(
                 on_refresh()
                 st.rerun()
 
-        # 8. Logged-in User Profile & Role Dropdown
+        # 8. Logged-in User Profile, Online Parish Monitor & Master Admin Device Preview Dropdown
         with c_user:
             with st.popover(user_pill_lbl, use_container_width=True):
                 st.markdown(f"**{_esc(display_name or username)}**")
@@ -748,7 +929,7 @@ def render_global_topbar(
                     st.session_state["current_nav_page"] = PAGE_ID_TO_APP_MODE["home_overview"]
                     st.rerun()
                 st.divider()
-                st.markdown("**Online Leaders in System**")
+                st.markdown(f"**Online Leaders in System ({len(online_leaders)} Online)**")
                 for ol in online_leaders[:8]:
                     st.markdown(
                         f"<div style='background-color:{t['card_bg']};border:1px solid {t['border']};"
@@ -757,6 +938,18 @@ def render_global_topbar(
                         f"<span style='color:{t['muted_text']};font-size:0.69rem;'>{_esc(ol.get('role'))} • {_esc(ol.get('scope'))}</span>"
                         f"</div>",
                         unsafe_allow_html=True,
+                    )
+                if is_master and parish_monitor_items:
+                    st.divider()
+                    top_prev_mode = st.selectbox(
+                        "📱 Online Parish Monitor Device Preview:",
+                        DEVICE_PREVIEW_OPTIONS,
+                        key="topbar_master_device_preview_sel",
+                    )
+                    render_parish_online_device_preview(
+                        parish_monitor_items=parish_monitor_items,
+                        device_mode=top_prev_mode,
+                        online_admin_count=len(online_leaders),
                     )
                 st.divider()
                 p_c1, p_c2 = st.columns(2)
@@ -841,17 +1034,16 @@ def render_user_profile_card(
 def get_role_navigation_groups(user_role: str, login_role: str = "") -> List[Dict[str, Any]]:
     """
     Returns the 5 clean expandable sidebar navigation groups strictly scoped by user_role.
-    Note: No separate 'Home' or 'Home & Leadership Portal' shortcut is shown in the sidebar;
-    after login, the application opens directly to the role-based landing dashboard.
+    Per Section 3 (Remove the Overview Sections): Each group lists its actual functional modules
+    directly without redundant Overview menu items or duplicate Home shortcuts.
     """
     is_master = (user_role == "Master Admin")
     groups: List[Dict[str, Any]] = [
         {
             "group_id": "group_parish_operations",
             "title": "📁 1. PARISH OPERATIONS & REPORTS",
-            "dashboard_page_id": "group_parish_operations",
+            "dashboard_page_id": "weekly_report",
             "items": [
-                {"page_id": "group_parish_operations", "label": "Operations Overview"},
                 {"page_id": "weekly_report", "label": "Weekly Report & Monitoring"},
                 {"page_id": "outreach_visitation", "label": "Visitation, Mission & Remarks"},
             ],
@@ -859,9 +1051,8 @@ def get_role_navigation_groups(user_role: str, login_role: str = "") -> List[Dic
         {
             "group_id": "group_census_directory",
             "title": "📁 2. CENSUS & MEMBER DIRECTORY",
-            "dashboard_page_id": "group_census_directory",
+            "dashboard_page_id": "census_manager",
             "items": [
-                {"page_id": "group_census_directory", "label": "Census Overview"},
                 {"page_id": "census_manager", "label": "Parish Census & Family Search"},
                 {"page_id": "add_member", "label": "Add Member & Photo (2-Step)"},
             ] + ([{"page_id": "notion_crm", "label": "Visitors & Members CRM"}] if is_master else []),
@@ -869,26 +1060,23 @@ def get_role_navigation_groups(user_role: str, login_role: str = "") -> List[Dic
         {
             "group_id": "group_sacramental_certs",
             "title": "📁 3. SACRAMENTAL CERTIFICATES",
-            "dashboard_page_id": "group_sacramental_certs",
+            "dashboard_page_id": "baptismal_portal",
             "items": [
-                {"page_id": "group_sacramental_certs", "label": "Sacramental Overview"},
                 {"page_id": "baptismal_portal", "label": "Certificate of Baptism"},
             ] + ([{"page_id": "marriage_portal", "label": "Certificate of Marriage (Master)"}] if is_master else []),
         },
         {
             "group_id": "group_admin_control",
             "title": "📁 4. ADMIN CONTROL & QUEUE",
-            "dashboard_page_id": "group_admin_control",
+            "dashboard_page_id": "master_approval_queue" if is_master else "parish_inbox",
             "items": (
                 [
-                    {"page_id": "group_admin_control", "label": "Admin Control Overview"},
                     {"page_id": "live_activity", "label": "Live Activity & Update Monitor"},
                     {"page_id": "master_approval_queue", "label": "Master Admin Approval Queue"},
                     {"page_id": "announcement_broadcaster", "label": "Announcement Broadcaster"},
                 ]
                 if is_master
                 else [
-                    {"page_id": "group_admin_control", "label": "Parish Queue Overview"},
                     {"page_id": "parish_inbox", "label": "Parish Inbox & Action Hub"},
                 ]
             ),
@@ -896,9 +1084,8 @@ def get_role_navigation_groups(user_role: str, login_role: str = "") -> List[Dic
         {
             "group_id": "group_community_system",
             "title": "📁 5. COMMUNITY & SYSTEM",
-            "dashboard_page_id": "group_community_system",
+            "dashboard_page_id": "ministry_messenger",
             "items": [
-                {"page_id": "group_community_system", "label": "Community & System Overview"},
                 {"page_id": "prayer_wall", "label": "Prayer Wall & Categorizer"},
                 {"page_id": "ministry_messenger", "label": "Ministry Messenger"},
                 {"page_id": "ai_assistant", "label": "CTG Gabay AI"},
@@ -915,8 +1102,8 @@ def render_grouped_sidebar_navigation(
     current_app_mode: str,
 ) -> str:
     """
-    Renders the 5 clean expandable navigation groups (without any separate
-    Home menu button or duplicate Home & Leadership Portal entry).
+    Renders the 5 clean expandable navigation groups directly displaying the actual modules
+    (without redundant Overview items or duplicate Home shortcuts).
     Returns the active `app_mode` string.
     """
     groups = get_role_navigation_groups(user_role=user_role, login_role=login_role)
@@ -981,7 +1168,7 @@ def render_module_dashboard(
     recent_items: Optional[List[Dict[str, Any]]] = None,
     future_modules: Optional[List[str]] = None,
 ) -> None:
-    """Reusable landing dashboard for each of the 5 navigation groups."""
+    """Fallback direct module launcher for legacy group dashboard routes."""
     render_breadcrumbs(breadcrumbs)
     render_dashboard_header(
         title=title,
@@ -989,12 +1176,6 @@ def render_module_dashboard(
         scope_label=scope_label,
         ph_datetime_str=ph_datetime_str,
     )
-    if metrics:
-        m_cols = st.columns(min(4, len(metrics)))
-        for idx, (m_lbl, m_val, m_sub, m_tone) in enumerate(metrics):
-            with m_cols[idx % len(m_cols)]:
-                render_metric_card(m_lbl, m_val, m_sub, tone=m_tone)
-    st.markdown("#### Quick Modules")
     if actions:
         a_cols = st.columns(min(3, len(actions)))
         for idx, act in enumerate(actions):
@@ -1007,12 +1188,6 @@ def render_module_dashboard(
                     on_click_page=PAGE_ID_TO_APP_MODE.get(act["target_page_id"]),
                     badge_text=act.get("badge", ""),
                 )
-    if recent_items is not None:
-        st.markdown("#### Recent Updates")
-        render_activity_feed(recent_items)
-    if future_modules:
-        st.markdown("#### Planned Future Modules")
-        st.info(" • ".join(future_modules) + " — Planned for a future release (not yet active).")
 
 
 def render_master_admin_dashboard(
@@ -1025,20 +1200,10 @@ def render_master_admin_dashboard(
     backup_csv_bytes: Optional[bytes] = None,
 ) -> None:
     """
-    STAGE 5: Comprehensive Executive Master Admin Dashboard (All 10 Parishes Global Oversight).
-    Includes all 12 required executive sections:
-      1. Welcome and Master Administrator profile banner
-      2. Total registered members
-      3. Total families
-      4. Total parishes (10 Parishes + online leader count)
-      5. Weekly reports and submission status
-      6. Pending approvals
-      7. Unread notifications
-      8. Parish activity overview (10-parish breakdown table & visual progress)
-      9. Leadership and administrator monitoring (Executive Leadership + 10 Parish Leader Admins)
-     10. System health and backup status
-     11. Recent administrative activities
-     12. Quick Access cards for the five major application groups
+    Comprehensive Executive Master Admin Dashboard (All 10 Parishes Global Oversight).
+    Includes the Master Admin Online Parish Monitor Device Preview Dropdown
+    ('Desktop Preview', 'Tablet Preview', 'Mobile Phone Preview') and direct Quick Access
+    to the primary modules of the 5 sidebar groups.
     """
     t = DESIGN_TOKENS
     d = dashboard_data
@@ -1046,9 +1211,9 @@ def render_master_admin_dashboard(
 
     logo_html = (
         f"<img src='data:image/png;base64,{logo_b64}' alt='CTG Logo' "
-        f"style='width:62px;height:62px;border-radius:50%;object-fit:cover;border:2.5px solid {t['accent_gold']};flex-shrink:0;' />"
+        f"style='width:60px;height:60px;border-radius:50%;object-fit:cover;border:2.5px solid {t['accent_gold']};flex-shrink:0;' />"
         if logo_b64
-        else f"<div style='width:62px;height:62px;border-radius:50%;background-color:{t['primary']};"
+        else f"<div style='width:60px;height:60px;border-radius:50%;background-color:{t['primary']};"
              f"border:2.5px solid {t['accent_gold']};display:flex;align-items:center;justify-content:center;"
              f"font-weight:900;color:{t['soft_gold']};font-size:1.1rem;flex-shrink:0;'>CTG</div>"
     )
@@ -1058,12 +1223,12 @@ def render_master_admin_dashboard(
         f"<div style='background-color:{t['topbar_navy']};border:1.5px solid {t['accent_gold']};"
         f"border-radius:12px;padding:16px 20px;margin-bottom:14px;"
         f"display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:14px;'>"
-        f"<div style='display:flex;align-items:center;gap:14px;min-width:250px;flex:1;'>"
+        f"<div style='display:flex;align-items:center;gap:14px;min-width:240px;flex:1;'>"
         f"{logo_html}"
         f"<div>"
         f"<div style='font-size:0.74rem;font-weight:800;color:{t['soft_gold']};text-transform:uppercase;letter-spacing:0.06em;'>"
         f"Church of the Temple of God &bull; Executive Administration</div>"
-        f"<div style='font-size:1.30rem;font-weight:900;color:{t['text']};line-height:1.2;'>"
+        f"<div style='font-size:1.28rem;font-weight:900;color:{t['text']};line-height:1.2;'>"
         f"CTG Ministries Database — Master Admin Dashboard</div>"
         f"<div style='font-size:0.82rem;color:{t['muted_text']};margin-top:3px;'>"
         f"Building a Stronger Church Community &bull; Full Global Oversight Across All 10 Parishes</div>"
@@ -1122,26 +1287,47 @@ def render_master_admin_dashboard(
             "info",
         )
 
-    # 9. Leadership and Administrator Monitoring (Executive Leadership + 10 Parish Leader Admins)
+    # 9. Leadership and Administrator Monitoring + Master Admin Device Preview Dropdown
     st.markdown("#### 👑 CTG Executive Leadership & Our 10 Parishes — Parish Leader Admins")
     render_leadership_and_parishes_fn()
 
-    # 12. Quick Access Cards for the Five Major Application Groups
+    parish_monitor_items = d.get("parish_monitor_items", [])
+    if parish_monitor_items:
+        with st.expander("📱 Online Parish Monitor — Responsive Device Layout Preview (Desktop • Tablet • Mobile Phone)", expanded=False):
+            prev_c1, prev_c2 = st.columns([1.4, 2.6])
+            with prev_c1:
+                selected_device_preview = st.selectbox(
+                    "Select Device Preview Layout:",
+                    DEVICE_PREVIEW_OPTIONS,
+                    key="master_dash_device_preview_dropdown",
+                )
+            with prev_c2:
+                st.caption(
+                    "Visual preview tool showing live parish online status across Desktop (5-column), "
+                    "Tablet (2-column), and Mobile Phone (1-column) layouts without altering actual permissions or viewport."
+                )
+            render_parish_online_device_preview(
+                parish_monitor_items=parish_monitor_items,
+                device_mode=selected_device_preview,
+                online_admin_count=int(d.get("online_leaders_count", 1)),
+            )
+
+    # 12. Quick Access Cards for the Five Major Application Groups (opens primary module directly)
     st.markdown("#### ⚡ Quick Access — Five Ministry Module Groups")
     g1, g2, g3, g4, g5 = st.columns(5)
     group_cards = [
-        (g1, "1. Parish Operations & Reports", "Weekly reports, Sabbath attendance, visitation & mission.", "group_parish_operations", "Operations"),
-        (g2, "2. Census & Member Directory", "10-parish family directory, 2-step registration & CRM.", "group_census_directory", "Census"),
-        (g3, "3. Sacramental Certificates", "Baptismal & Master Marriage certificate registries.", "group_sacramental_certs", "Sacraments"),
-        (g4, "4. Admin Control & Queue", "Live activity monitor, approvals & announcements.", "group_admin_control", "Admin"),
-        (g5, "5. Community & System", "Prayer Wall, Messenger, CTG Gabay AI & Settings.", "group_community_system", "System"),
+        (g1, "1. Parish Operations & Reports", "Weekly reports, Sabbath attendance, visitation & mission.", "weekly_report", "Operations"),
+        (g2, "2. Census & Member Directory", "10-parish family directory, 2-step registration & CRM.", "census_manager", "Census"),
+        (g3, "3. Sacramental Certificates", "Baptismal & Master Marriage certificate registries.", "baptismal_portal", "Sacraments"),
+        (g4, "4. Admin Control & Queue", "Live activity monitor, approvals & announcements.", "master_approval_queue", "Admin"),
+        (g5, "5. Community & System", "Prayer Wall, Messenger, CTG Gabay AI & Settings.", "ministry_messenger", "System"),
     ]
     for col_g, g_t, g_d, g_pid, g_badge in group_cards:
         with col_g:
             render_quick_action_card(
                 title=g_t,
                 description=g_d,
-                button_label="Open Module Group",
+                button_label="Open Module",
                 key=f"master_dash_grp_{g_pid}",
                 on_click_page=PAGE_ID_TO_APP_MODE[g_pid],
                 badge_text=g_badge,
@@ -1197,20 +1383,9 @@ def render_leaders_admin_dashboard(
     announcements: List[Dict[str, Any]],
 ) -> None:
     """
-    STAGE 6: Dedicated Leaders Admin Dashboard for the 9 Parish Leader Admins, Hongkong Leader,
-    and Diocese Head Admins.
-    Strictly scoped to the leader's authorized parish/region coverage with zero Master Admin controls.
-    Includes all 10 required sections:
-      1. Welcome message with logged-in leader's name & title
-      2. Leader's assigned region or parish coverage
-      3. Assigned parish information card
-      4. Weekly report submission status
-      5. Pending tasks (Parish Inbox)
-      6. Notifications (parish-scoped)
-      7. Recent activities (parish-scoped)
-      8. Quick Access to permitted modules
-      9. Parish-specific census & age-category summaries
-     10. Important announcements from Church Leadership
+    Dedicated Leaders Admin Dashboard for the 9 Parish Leader Admins, Hongkong Leader,
+    and Diocese Head Admins. Strictly scoped to the leader's authorized parish/region coverage
+    with zero Master Admin controls.
     """
     t = DESIGN_TOKENS
     d = dashboard_data
@@ -1219,9 +1394,9 @@ def render_leaders_admin_dashboard(
 
     logo_html = (
         f"<img src='data:image/png;base64,{logo_b64}' alt='CTG Logo' "
-        f"style='width:58px;height:58px;border-radius:50%;object-fit:cover;border:2px solid {t['accent_gold']};flex-shrink:0;' />"
+        f"style='width:56px;height:56px;border-radius:50%;object-fit:cover;border:2px solid {t['accent_gold']};flex-shrink:0;' />"
         if logo_b64
-        else f"<div style='width:58px;height:58px;border-radius:50%;background-color:{t['primary']};"
+        else f"<div style='width:56px;height:56px;border-radius:50%;background-color:{t['primary']};"
              f"border:2px solid {t['accent_gold']};display:flex;align-items:center;justify-content:center;"
              f"font-weight:900;color:{t['soft_gold']};font-size:1.0rem;flex-shrink:0;'>CTG</div>"
     )
@@ -1231,14 +1406,14 @@ def render_leaders_admin_dashboard(
         f"<div style='background-color:{t['topbar_navy']};border:1.5px solid {t['accent_gold']};"
         f"border-radius:12px;padding:16px 20px;margin-bottom:14px;"
         f"display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:14px;'>"
-        f"<div style='display:flex;align-items:center;gap:14px;min-width:250px;flex:1;'>"
+        f"<div style='display:flex;align-items:center;gap:14px;min-width:240px;flex:1;'>"
         f"{logo_html}"
         f"<div>"
         f"<div style='font-size:0.74rem;font-weight:800;color:{t['soft_gold']};text-transform:uppercase;letter-spacing:0.06em;'>"
         f"Church of the Temple of God &bull; Parish Leadership Workspace</div>"
-        f"<div style='font-size:1.25rem;font-weight:900;color:{t['text']};line-height:1.2;'>"
+        f"<div style='font-size:1.22rem;font-weight:900;color:{t['text']};line-height:1.2;'>"
         f"Welcome, {_esc(leader_name)}</div>"
-        f"<div style='font-size:0.82rem;color:{t['muted_text']};margin-top:3px;'>"
+        f"<div style='font-size:0.81rem;color:{t['muted_text']};margin-top:3px;'>"
         f"Role: <strong style='color:{t['soft_gold']};'>{_esc(leader_title)}</strong> &bull; "
         f"Coverage: <strong style='color:{t['text']};'>{_esc(scope_lbl)}</strong> &bull; "
         f"Oversight: {_esc(diocese_head_name)} ({_esc(diocese_scope_title)})</div>"
