@@ -152,5 +152,18 @@ class TestUINavigationRedesign(unittest.TestCase):
         self.assertTrue(callable(render_module_page_header))
 
 
+
+    def test_mobile_tablet_week_dropdown_and_sidebar_popover(self):
+        with open("ui_components.py", "r", encoding="utf-8") as f:
+            ui_src = f.read()
+        self.assertIn("_render_sidebar_navigation_dropdown_popover_body", ui_src)
+        self.assertNotIn("exit_device_preview_top_btn", ui_src)
+        with open("app.py", "r", encoding="utf-8") as f:
+            app_src = f.read()
+        self.assertIn("mob_lit_officers_wk_sel_", app_src)
+        self.assertIn("mob_qwk_dropdown_", app_src)
+        self.assertIn("off_cols = st.columns(len(m_disp_weeks))", app_src)
+
+
 if __name__ == "__main__":
     unittest.main()

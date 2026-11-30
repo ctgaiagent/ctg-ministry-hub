@@ -1,3 +1,14 @@
+import logging as _st_logging
+for _st_lg in (
+    "streamlit",
+    "streamlit.runtime",
+    "streamlit.runtime.scriptrunner_utils",
+    "streamlit.runtime.scriptrunner_utils.script_run_context",
+    "streamlit.runtime.state",
+    "streamlit.runtime.state.session_state_proxy",
+):
+    _st_logging.getLogger(_st_lg).setLevel(_st_logging.ERROR)
+
 """
 baptismal/config.py — Configuration, Official 9 Parishes (Hong Kong Excluded) & Theme Palette
 =============================================================================================

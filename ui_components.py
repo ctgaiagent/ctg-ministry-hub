@@ -1,3 +1,14 @@
+import logging as _st_logging
+for _st_lg in (
+    "streamlit",
+    "streamlit.runtime",
+    "streamlit.runtime.scriptrunner_utils",
+    "streamlit.runtime.scriptrunner_utils.script_run_context",
+    "streamlit.runtime.state",
+    "streamlit.runtime.state.session_state_proxy",
+):
+    _st_logging.getLogger(_st_lg).setLevel(_st_logging.ERROR)
+
 """
 ui_components.py — Reusable Enterprise UI/UX Components for CTG Ministries Database
 =====================================================================================
@@ -79,15 +90,47 @@ PAGE_ID_TO_APP_MODE: Dict[str, str] = {
 APP_MODE_TO_PAGE_ID: Dict[str, str] = {v: k for k, v in PAGE_ID_TO_APP_MODE.items()}
 
 
+
+_BARE_SESSION_STATE: Dict[str, Any] = {}
+
+
+def _get_state_dict() -> Any:
+    """Returns st.session_state when running inside an active Streamlit ScriptRunContext, or _BARE_SESSION_STATE in unit-test bare mode."""
+    if st is None:
+        return _BARE_SESSION_STATE
+    try:
+        from streamlit.runtime.scriptrunner import get_script_run_ctx
+        if get_script_run_ctx(suppress_warning=True) is None:
+            return _BARE_SESSION_STATE
+    except Exception:
+        pass
+    return st.session_state
+
+
 def _esc(val: Any) -> str:
     return _html_esc(str(val or ""), quote=True)
 
 
 def get_active_device_view_mode() -> str:
     """Returns the current whole-app device view mode ('Desktop Preview', 'Tablet Preview', or 'Mobile Phone Preview')."""
-    if st is None:
-        return "Desktop Preview"
-    mode = str(st.session_state.get("ctg_device_view_mode", "Desktop Preview") or "Desktop Preview")
+    state = _get_state_dict()
+    if "ctg_device_view_mode" not in state:
+        detected_default = "Desktop Preview"
+        if st is not None and state is not _BARE_SESSION_STATE:
+            try:
+                ctx = getattr(st, "context", None)
+                hdrs = getattr(ctx, "headers", None) if ctx is not None else None
+                ua = str(hdrs.get("User-Agent", "") or hdrs.get("user-agent", "") if hdrs else "")
+                if ua:
+                    ua_low = ua.lower()
+                    if "ipad" in ua_low or "tablet" in ua_low:
+                        detected_default = "Tablet Preview"
+                    elif any(k in ua_low for k in ("iphone", "ipod", "windows phone")) or ("android" in ua_low and "mobile" in ua_low):
+                        detected_default = "Mobile Phone Preview"
+            except Exception:
+                pass
+        state["ctg_device_view_mode"] = detected_default
+    mode = str(state.get("ctg_device_view_mode", "Desktop Preview") or "Desktop Preview")
     if mode not in DEVICE_PREVIEW_OPTIONS:
         mode = "Desktop Preview"
     return mode
@@ -98,41 +141,39 @@ def set_active_device_view_mode(mode: str) -> None:
     Sets the whole-app device view mode in session_state and synchronizes all selector
     widget keys so Desktop, Tablet, and Mobile views never conflict or fight each other.
     """
-    if st is not None and mode in DEVICE_PREVIEW_OPTIONS:
-        st.session_state["ctg_device_view_mode"] = mode
-        st.session_state["ctg_device_view_selector_widget"] = mode
-        st.session_state.pop("top_master_device_preview_sel", None)
-        st.session_state.pop("mob_master_device_preview_sel", None)
+    if mode in DEVICE_PREVIEW_OPTIONS:
+        state = _get_state_dict()
+        state["ctg_device_view_mode"] = mode
+        state["ctg_device_view_selector_widget"] = mode
+        state.pop("top_master_device_preview_sel", None)
+        state.pop("mob_master_device_preview_sel", None)
 
 
 def _on_device_view_widget_change() -> None:
     """Callback fired only when the user changes the device view selectbox."""
-    if st is None:
-        return
-    picked = str(st.session_state.get("ctg_device_view_selector_widget", "Desktop Preview") or "Desktop Preview")
+    state = _get_state_dict()
+    picked = str(state.get("ctg_device_view_selector_widget", "Desktop Preview") or "Desktop Preview")
     if picked in DEVICE_PREVIEW_OPTIONS:
-        st.session_state["ctg_device_view_mode"] = picked
+        state["ctg_device_view_mode"] = picked
         if picked == "Mobile Phone Preview":
-            st.session_state["ctg_sidebar_expanded"] = False
+            state["ctg_sidebar_expanded"] = False
         elif picked == "Desktop Preview":
-            st.session_state["ctg_sidebar_expanded"] = True
+            state["ctg_sidebar_expanded"] = True
 
 
 def is_sidebar_expanded() -> bool:
     """Returns True when the application sidebar navigation panel is open."""
-    if st is None:
-        return True
-    if "ctg_sidebar_expanded" not in st.session_state:
-        st.session_state["ctg_sidebar_expanded"] = True
-    return bool(st.session_state.get("ctg_sidebar_expanded", True))
+    state = _get_state_dict()
+    if "ctg_sidebar_expanded" not in state:
+        state["ctg_sidebar_expanded"] = True
+    return bool(state.get("ctg_sidebar_expanded", True))
 
 
 def toggle_sidebar_state() -> bool:
     """Toggles the application sidebar open/closed state in Streamlit session_state."""
-    if st is None:
-        return True
+    state = _get_state_dict()
     cur = is_sidebar_expanded()
-    st.session_state["ctg_sidebar_expanded"] = not cur
+    state["ctg_sidebar_expanded"] = not cur
     return not cur
 
 
@@ -225,6 +266,9 @@ def inject_enterprise_theme_css() -> None:
     if dev_mode == "Mobile Phone Preview":
         simulated_viewport_css = f"""
         /* Whole-App Mobile Phone Viewport Simulation (430px Centered Phone Frame) */
+        section[data-testid="stSidebar"] {{
+            display: none !important;
+        }}
         section.main > div.block-container,
         div[data-testid="stAppViewBlockContainer"],
         div[data-testid="stMainBlockContainer"] {{
@@ -239,6 +283,14 @@ def inject_enterprise_theme_css() -> None:
             border-radius: 22px !important;
             box-shadow: 0 14px 44px rgba(0, 0, 0, 0.85) !important;
         }}
+        div[data-testid="stVerticalBlock"] > div:has(#ctg-sticky-top-header-marker),
+        div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) {{
+            position: relative !important;
+            top: 0 !important;
+            z-index: 10 !important;
+            margin-bottom: 10px !important;
+            padding: 6px 8px !important;
+        }}
         section.main [data-testid="stHorizontalBlock"] {{
             flex-wrap: wrap !important;
             gap: 6px !important;
@@ -247,14 +299,91 @@ def inject_enterprise_theme_css() -> None:
             min-width: 100% !important;
             flex: 1 1 100% !important;
         }}
+        div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) [data-testid="stHorizontalBlock"] {{
+            flex-wrap: nowrap !important;
+            gap: 5px !important;
+        }}
         div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) [data-testid="column"] {{
-            min-width: 30% !important;
-            flex: 1 1 30% !important;
+            min-width: 22% !important;
+            flex: 1 1 22% !important;
+        }}
+        section.main h1 {{
+            font-size: 1.12rem !important;
+            line-height: 1.35 !important;
+            margin-top: 0.35rem !important;
+            margin-bottom: 0.45rem !important;
+            padding-top: 2px !important;
+            word-break: break-word !important;
+            overflow-wrap: anywhere !important;
+        }}
+        section.main h2 {{
+            font-size: 1.02rem !important;
+            line-height: 1.35 !important;
+            margin-top: 0.35rem !important;
+            margin-bottom: 0.45rem !important;
+            padding-top: 2px !important;
+            word-break: break-word !important;
+            overflow-wrap: anywhere !important;
+        }}
+        section.main h3 {{
+            font-size: 0.94rem !important;
+            line-height: 1.38 !important;
+            margin-top: 0.35rem !important;
+            margin-bottom: 0.45rem !important;
+            padding-top: 2px !important;
+            word-break: break-word !important;
+            overflow-wrap: anywhere !important;
+        }}
+        section.main h4, section.main h5 {{
+            font-size: 0.87rem !important;
+            line-height: 1.36 !important;
+            margin-top: 0.30rem !important;
+            margin-bottom: 0.40rem !important;
+            word-break: break-word !important;
+            overflow-wrap: anywhere !important;
+        }}
+        .pmr-banner {{
+            font-size: 0.98rem !important;
+            padding: 8px 10px !important;
+            line-height: 1.3 !important;
+        }}
+        .pmr-subbanner {{
+            font-size: 0.80rem !important;
+            padding: 8px 10px !important;
+            line-height: 1.35 !important;
+        }}
+        .ph-time-badge {{
+            font-size: 0.72rem !important;
+            padding: 4px 8px !important;
+        }}
+        .ctg-section-banner {{
+            font-size: 0.90rem !important;
+            padding: 8px 11px !important;
+            line-height: 1.35 !important;
+        }}
+        .ctg-module-header {{
+            padding: 10px 12px !important;
+            gap: 8px !important;
+        }}
+        [data-baseweb="tab-list"] {{
+            overflow-x: auto !important;
+            flex-wrap: nowrap !important;
+            -webkit-overflow-scrolling: touch !important;
+            padding: 5px 6px !important;
+        }}
+        button[data-baseweb="tab"] {{
+            white-space: nowrap !important;
+            padding: 6px 10px !important;
+            font-size: 0.78rem !important;
+            flex-shrink: 0 !important;
         }}
         """
     elif dev_mode == "Tablet Preview":
         simulated_viewport_css = f"""
         /* Whole-App Tablet Viewport Simulation (820px Centered Tablet Frame) */
+        section[data-testid="stSidebar"] {{
+            display: none !important;
+        }}
         section.main > div.block-container,
         div[data-testid="stAppViewBlockContainer"],
         div[data-testid="stMainBlockContainer"] {{
@@ -269,6 +398,14 @@ def inject_enterprise_theme_css() -> None:
             border-radius: 18px !important;
             box-shadow: 0 14px 44px rgba(0, 0, 0, 0.80) !important;
         }}
+        div[data-testid="stVerticalBlock"] > div:has(#ctg-sticky-top-header-marker),
+        div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) {{
+            position: relative !important;
+            top: 0 !important;
+            z-index: 10 !important;
+            margin-bottom: 10px !important;
+            padding: 7px 10px !important;
+        }}
         section.main [data-testid="stHorizontalBlock"] {{
             flex-wrap: wrap !important;
             gap: 8px !important;
@@ -276,6 +413,64 @@ def inject_enterprise_theme_css() -> None:
         section.main [data-testid="column"] {{
             min-width: 47% !important;
             flex: 1 1 47% !important;
+        }}
+        div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) [data-testid="stHorizontalBlock"] {{
+            flex-wrap: nowrap !important;
+            gap: 6px !important;
+        }}
+        div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) [data-testid="column"] {{
+            min-width: 22% !important;
+            flex: 1 1 22% !important;
+        }}
+        section.main h1 {{
+            font-size: 1.24rem !important;
+            line-height: 1.35 !important;
+            margin-top: 0.35rem !important;
+            margin-bottom: 0.45rem !important;
+            word-break: break-word !important;
+            overflow-wrap: anywhere !important;
+        }}
+        section.main h2 {{
+            font-size: 1.12rem !important;
+            line-height: 1.35 !important;
+            margin-top: 0.35rem !important;
+            margin-bottom: 0.45rem !important;
+            word-break: break-word !important;
+            overflow-wrap: anywhere !important;
+        }}
+        section.main h3 {{
+            font-size: 1.02rem !important;
+            line-height: 1.36 !important;
+            margin-top: 0.35rem !important;
+            margin-bottom: 0.45rem !important;
+            word-break: break-word !important;
+            overflow-wrap: anywhere !important;
+        }}
+        section.main h4, section.main h5 {{
+            font-size: 0.94rem !important;
+            line-height: 1.36 !important;
+            word-break: break-word !important;
+        }}
+        .pmr-banner {{
+            font-size: 1.08rem !important;
+            padding: 10px 12px !important;
+            line-height: 1.3 !important;
+        }}
+        .pmr-subbanner {{
+            font-size: 0.88rem !important;
+            padding: 8px 10px !important;
+            line-height: 1.35 !important;
+        }}
+        [data-baseweb="tab-list"] {{
+            overflow-x: auto !important;
+            flex-wrap: nowrap !important;
+            -webkit-overflow-scrolling: touch !important;
+        }}
+        button[data-baseweb="tab"] {{
+            white-space: nowrap !important;
+            padding: 7px 11px !important;
+            font-size: 0.80rem !important;
+            flex-shrink: 0 !important;
         }}
         """
 
@@ -907,23 +1102,22 @@ def _render_user_profile_popover_body(
         st.session_state["current_nav_page"] = PAGE_ID_TO_APP_MODE["home_overview"]
         st.rerun()
 
-    if is_master:
-        st.divider()
-        cur_dev_mode = get_active_device_view_mode()
-        if st.session_state.get("ctg_device_view_selector_widget") != cur_dev_mode:
-            st.session_state["ctg_device_view_selector_widget"] = cur_dev_mode
-        st.selectbox(
-            "📱 Whole-App Device View Mode (Desktop / Tablet / Mobile Phone):",
-            DEVICE_PREVIEW_OPTIONS,
-            key="ctg_device_view_selector_widget",
-            on_change=_on_device_view_widget_change,
+    st.divider()
+    cur_dev_mode = get_active_device_view_mode()
+    if st.session_state.get("ctg_device_view_selector_widget") != cur_dev_mode:
+        st.session_state["ctg_device_view_selector_widget"] = cur_dev_mode
+    st.selectbox(
+        "📱 Whole-App Device View Mode (Desktop / Tablet / Mobile Phone):",
+        DEVICE_PREVIEW_OPTIONS,
+        key="ctg_device_view_selector_widget",
+        on_change=_on_device_view_widget_change,
+    )
+    if is_master and parish_monitor_items:
+        render_parish_online_device_preview(
+            parish_monitor_items=parish_monitor_items,
+            device_mode=cur_dev_mode,
+            online_admin_count=len(online_leaders),
         )
-        if parish_monitor_items:
-            render_parish_online_device_preview(
-                parish_monitor_items=parish_monitor_items,
-                device_mode=cur_dev_mode,
-                online_admin_count=len(online_leaders),
-            )
 
     st.divider()
     st.markdown(f"**Online Leaders in System ({len(online_leaders)} Online)**")
@@ -944,6 +1138,63 @@ def _render_user_profile_popover_body(
             st.rerun()
     with p_c2:
         if st.button("Logout", type="primary", use_container_width=True, key="top_pop_logout"):
+            on_logout()
+
+
+def _render_sidebar_navigation_dropdown_popover_body(
+    display_name: str,
+    role: str,
+    assigned_scope: str,
+    logo_b64: str,
+    on_refresh: Callable[[], None],
+    on_logout: Callable[[], None],
+) -> None:
+    """
+    Renders the complete Sidebar Navigation menu inside a clean top-bar Dropdown Popover
+    for Mobile Phone Preview and Tablet Preview so all 5 Sidebar Navigation Groups and
+    system controls are accessible directly inside the mobile/tablet header.
+    """
+    render_user_profile_card(
+        display_name=display_name,
+        role=role,
+        assigned_scope=assigned_scope,
+        logo_b64=logo_b64,
+        is_online=True,
+    )
+    current_app_mode = str(st.session_state.get("current_nav_page", PAGE_ID_TO_APP_MODE["home_overview"]))
+    login_role = str(st.session_state.get("login_role", "") or role)
+    groups = get_role_navigation_groups(user_role=role, login_role=login_role)
+    active_page_id = APP_MODE_TO_PAGE_ID.get(current_app_mode, "home_overview")
+
+    st.caption("📋 **Sidebar Navigation Menu**")
+    for grp in groups:
+        grp_page_ids = {it["page_id"] for it in grp["items"]}
+        is_grp_active = active_page_id in grp_page_ids
+        with st.expander(grp["title"], expanded=is_grp_active):
+            for it in grp["items"]:
+                pid = it["page_id"]
+                is_cur = (pid == active_page_id)
+                lbl = f"▸ {it['label']}" if is_cur else it["label"]
+                if st.button(
+                    lbl,
+                    key=f"mob_dd_nav_item_{grp['group_id']}_{pid}",
+                    use_container_width=True,
+                    type="primary" if is_cur else "secondary",
+                ):
+                    target_mode = PAGE_ID_TO_APP_MODE[pid]
+                    st.session_state["ctg_sidebar_expanded"] = False
+                    if target_mode != st.session_state.get("current_nav_page"):
+                        st.session_state["current_nav_page"] = target_mode
+                    st.rerun()
+
+    st.divider()
+    dd_c1, dd_c2 = st.columns(2)
+    with dd_c1:
+        if st.button("🔄 Sync Data", use_container_width=True, key="mob_dd_sync_btn"):
+            on_refresh()
+            st.rerun()
+    with dd_c2:
+        if st.button("🚪 Logout", type="primary", use_container_width=True, key="mob_dd_logout_btn"):
             on_logout()
 
 
@@ -985,7 +1236,7 @@ def render_global_topbar(
     status_bd = "#10B981" if system_online else "#F59E0B"
 
     initials = "".join(w[0] for w in (display_name or role or "U").split()[:2] if w).upper() or "CT"
-    user_pill_lbl = f"{initials} ({len(online_leaders)})" if dev_mode == "Mobile Phone Preview" else f"{initials}  {role} ({len(online_leaders)} Online)"
+    user_pill_lbl = f"{initials} ({len(online_leaders)})" if dev_mode in ("Mobile Phone Preview", "Tablet Preview") else f"{initials}  {role} ({len(online_leaders)} Online)"
 
     if logo_b64:
         logo_html = (
@@ -1000,48 +1251,36 @@ def render_global_topbar(
             f"font-size:0.72rem;font-weight:900;color:{t['soft_gold']};flex-shrink:0;'>CTG</div>"
         )
 
-    # When in Tablet Preview or Mobile Phone Preview, render a 1-click switcher bar at the top
-    if dev_mode != "Desktop Preview":
-        b_c1, b_c2, b_c3 = st.columns([1.2, 1.0, 1.0])
-        with b_c1:
-            if st.button("🖥️ Return to Desktop View", key="exit_device_preview_top_btn", type="primary", use_container_width=True):
-                set_active_device_view_mode("Desktop Preview")
-                st.session_state["ctg_sidebar_expanded"] = True
-                st.rerun()
-        with b_c2:
-            if st.button("📲 Tablet View", key="switch_tablet_preview_top_btn", use_container_width=True):
-                set_active_device_view_mode("Tablet Preview")
-                st.rerun()
-        with b_c3:
-            if st.button("📱 Mobile View", key="switch_mobile_preview_top_btn", use_container_width=True):
-                set_active_device_view_mode("Mobile Phone Preview")
-                st.session_state["ctg_sidebar_expanded"] = False
-                st.rerun()
-
     with st.container(border=True):
         st.markdown('<div id="ctg-sticky-top-header-marker" style="display:none;"></div>', unsafe_allow_html=True)
 
-        if dev_mode == "Mobile Phone Preview":
+        if dev_mode in ("Mobile Phone Preview", "Tablet Preview"):
             st.markdown(
                 f"<div style='background-color:{t['topbar_cell_bg']};border:1px solid {t['accent_gold']};"
-                f"border-radius:8px;padding:6px 10px;margin-bottom:6px;display:flex;align-items:center;justify-content:space-between;gap:8px;'>"
-                f"<div style='display:flex;align-items:center;gap:8px;min-width:0;'>"
+                f"border-radius:8px;padding:7px 10px;margin-bottom:6px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;'>"
+                f"<div style='display:flex;align-items:center;gap:8px;min-width:0;flex:1;'>"
                 f"{logo_html}"
-                f"<div style='min-width:0;line-height:1.15;'>"
-                f"<div style='font-size:0.88rem;font-weight:900;color:{t['text']};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'>Church of the Temple of God</div>"
-                f"<div style='font-size:0.65rem;color:{t['soft_gold']};font-weight:700;'>One Church &bull; One Faith &bull; One Family</div>"
+                f"<div style='min-width:0;line-height:1.2;'>"
+                f"<div style='font-size:0.90rem;font-weight:900;color:{t['text']};word-break:break-word;'>Church of the Temple of God</div>"
+                f"<div style='font-size:0.66rem;color:{t['soft_gold']};font-weight:700;'>One Church &bull; One Faith &bull; One Family</div>"
                 f"</div></div>"
-                f"<div style='text-align:right;flex-shrink:0;line-height:1.1;'>"
-                f"<div style='font-size:0.66rem;font-weight:800;color:{status_fg};'>● Online</div>"
-                f"<div style='font-size:0.58rem;color:{t['muted_text']};'>{_esc(ph_datetime_str)}</div>"
+                f"<div style='text-align:right;flex-shrink:0;line-height:1.15;'>"
+                f"<div style='font-size:0.68rem;font-weight:800;color:{status_fg};'>● Online</div>"
+                f"<div style='font-size:0.60rem;color:{t['muted_text']};'>{_esc(ph_datetime_str)}</div>"
                 f"</div></div>",
                 unsafe_allow_html=True,
             )
             mc1, mc2, mc3, mc4 = st.columns(4)
             with mc1:
-                if st.button(toggle_icon_lbl, key="top_navbar_sidebar_panel_toggle_btn", use_container_width=True, help=toggle_help):
-                    toggle_sidebar_state()
-                    st.rerun()
+                with st.popover("◧ ❯", use_container_width=True, help="Open sidebar navigation panel"):
+                    _render_sidebar_navigation_dropdown_popover_body(
+                        display_name=display_name,
+                        role=role,
+                        assigned_scope=assigned_scope,
+                        logo_b64=logo_b64,
+                        on_refresh=on_refresh,
+                        on_logout=on_logout,
+                    )
             with mc2:
                 with st.popover(f"🔔 {unread_count}", use_container_width=True):
                     _render_notifications_popover_body(
