@@ -10,6 +10,7 @@ marriage_app.py — CTG Marriage Records & Certification System (Master Admin On
 """
 
 import base64
+import io
 import os
 import re
 import time as _time_mod
