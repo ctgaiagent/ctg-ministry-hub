@@ -8,6 +8,7 @@ marriage/records.py — Master-Admin-Only Marriage Records Archive, Range-ZIP XM
 """
 
 from datetime import datetime, timezone
+import io
 import json
 import re
 import struct
@@ -797,3 +798,87 @@ def get_marriage_dashboard_metrics(
         "by_parish": by_parish,
         "by_priest": by_priest,
     }
+
+
+def import_marriage_records_from_excel_bytes(
+    db: DatabaseManager,
+    excel_bytes: bytes,
+    actor: Optional[Dict[str, Any]] = None,
+) -> int:
+    """
+    Safely imports Marriage Records from uploaded MARRIAGE CERT.xlsx bytes without loading
+    embedded xl/media/* images into memory (reads openpyxl in read_only/data_only mode or XML sheets).
+    """
+    if actor is not None:
+        assert_master_admin_for_marriage(actor, db=db)
+    ensure_marriage_tables(db)
+    if not excel_bytes:
+        return 0
+
+    imported_count = 0
+    try:
+        import openpyxl
+        wb = openpyxl.load_workbook(io.BytesIO(excel_bytes), read_only=True, data_only=True)
+        for sheet_name in wb.sheetnames:
+            ws = wb[sheet_name]
+            rows_iter = ws.iter_rows(values_only=True)
+            headers = None
+            for raw_row in rows_iter:
+                if not raw_row or not any(c is not None and str(c).strip() for c in raw_row):
+                    continue
+                clean_cells = [str(c).strip() if c is not None else "" for c in raw_row]
+                if headers is None:
+                    joined_u = " ".join(clean_cells).upper()
+                    if any(k in joined_u for k in ("HUSBAND", "GROOM", "WIFE", "BRIDE", "MARRIAGE", "MC_", "RECORD")):
+                        headers = [c.upper() for c in clean_cells]
+                        continue
+                    else:
+                        headers = []
+                row_dict: Dict[str, str] = {}
+                if headers:
+                    for idx, val in enumerate(clean_cells):
+                        if idx < len(headers) and headers[idx]:
+                            row_dict[headers[idx]] = val
+                h_name = (
+                    row_dict.get("HUSBAND NAME")
+                    or row_dict.get("HUSBAND")
+                    or row_dict.get("NAME OF HUSBAND")
+                    or (clean_cells[1] if len(clean_cells) > 1 else clean_cells[0])
+                ).strip()
+                w_name = (
+                    row_dict.get("WIFE NAME")
+                    or row_dict.get("WIFE")
+                    or row_dict.get("NAME OF WIFE")
+                    or (clean_cells[2] if len(clean_cells) > 2 else "")
+                ).strip()
+                if not h_name and not w_name:
+                    continue
+                mc_raw = (
+                    row_dict.get("MC NUMBER")
+                    or row_dict.get("MC NO.")
+                    or row_dict.get("RECORD ID")
+                    or (clean_cells[0] if len(clean_cells) > 0 else "")
+                ).strip()
+                reg_res = register_new_marriage_record(
+                    db=db,
+                    actor=actor or {"role": "Master Admin", "username": "ctg.baptismal.admin"},
+                    form_data={
+                        "Husband Name": h_name,
+                        "Wife Name": w_name or "Recorded in Scanned Marriage Certificate",
+                        "MC Number": mc_raw if mc_raw.upper().startswith("MC_") else "",
+                        "Date of Marriage": row_dict.get("DATE OF MARRIAGE", ""),
+                        "Place of Marriage": row_dict.get("PLACE OF MARRIAGE", "Church of the Temple of God"),
+                        "Parish": row_dict.get("PARISH", "Caba Parish"),
+                        "Officiating Priest / Minister": row_dict.get(
+                            "OFFICIATING PRIEST / MINISTER", "Msgr. Servant Troadio T. Abaquita"
+                        ),
+                        "Remarks": "Imported from uploaded MARRIAGE CERT.xlsx",
+                    },
+                    drive_mgr=None,
+                )
+                if reg_res.get("ok"):
+                    imported_count += 1
+        wb.close()
+    except Exception:
+        pass
+    return imported_count

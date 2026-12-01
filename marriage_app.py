@@ -21,6 +21,8 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 from baptismal.authentication import verify_password_pbkdf2
+from baptismal.image_archive import render_image_preview_bytes
+from baptismal.validation import escape_html_text
 from baptismal.config import (
     MASTER_ADMIN_BAPTISMAL_DISPLAY_USERNAME,
     MASTER_ADMIN_BAPTISMAL_PW_HASH,
@@ -49,6 +51,8 @@ from marriage.config import (
 )
 from marriage.records import (
     confirm_marriage_image_link,
+    import_marriage_records_from_excel_bytes,
+    parse_mc_filename,
     ensure_marriage_tables,
     get_marriage_dashboard_metrics,
     get_marriage_record_by_id,
@@ -125,45 +129,60 @@ def _inject_marriage_theme_css() -> None:
     )
 
 
+def _render_printable_marriage_certificate_or_image_modal(
+    pdf_bytes: bytes = b"",
+    image_bytes: bytes = b"",
+    title: str = "CTG Marriage Certificate Print",
+) -> None:
+    """Renders an inline PDF/Image viewer with a 1-click browser Print dialog button (matching Baptismal printing)."""
+    if pdf_bytes:
+        b64_pdf = base64.b64encode(pdf_bytes).decode("ascii")
+        components.html(
+            f"""
+            <div style="margin-bottom:8px;">
+                <button onclick="const w=window.open('');w.document.write('<iframe src=\'data:application/pdf;base64,{b64_pdf}\' style=\'width:100%;height:100vh;border:none;\'></iframe>');setTimeout(()=>w.print(),700);"
+                        style="background:#0F2C59;color:#FFFFFF;border:2px solid #D4AF37;padding:8px 18px;border-radius:8px;font-weight:700;cursor:pointer;width:100%;">
+                    🖨️ Print Official Certificate Now ({escape_html_text(title)})
+                </button>
+            </div>
+            <iframe src="data:application/pdf;base64,{b64_pdf}" width="100%" height="580" style="border:1px solid #CBD5E1;border-radius:8px;"></iframe>
+            """,
+            height=640,
+        )
+    elif image_bytes:
+        b64_img = base64.b64encode(image_bytes).decode("ascii")
+        components.html(
+            f"""
+            <div style="margin-bottom:8px;">
+                <button onclick="const w=window.open('');w.document.write('<img src=\'data:image/jpeg;base64,{b64_img}\' style=\'max-width:100%;\'/>');setTimeout(()=>w.print(),400);"
+                        style="background:#0F2C59;color:#FFFFFF;border:2px solid #D4AF37;padding:8px 18px;border-radius:8px;font-weight:700;cursor:pointer;width:100%;">
+                    🖨️ Print Marriage Certificate File Now ({escape_html_text(title)})
+                </button>
+            </div>
+            """,
+            height=55,
+        )
+
+
+def _render_marriage_drive_file_embed_fallback(drive_file_id: str, filename: str, record_id: str = "") -> None:
+    """Renders a live Google Drive Marriage Certificate file preview iframe + direct Print/Open button."""
+    if not drive_file_id:
+        return
+    preview_url = f"https://drive.google.com/file/d/{drive_file_id}/preview"
+    view_url = f"https://drive.google.com/file/d/{drive_file_id}/view"
+    lbl = f"{record_id} — {filename}" if record_id else filename
+    st.markdown(
+        f"🖼️ **Marriage Certificate File: `{escape_html_text(lbl)}`** — "
+        f"[🖨️ Buksan at I-print ang Marriage Certificate File sa Google Drive]({view_url})"
+    )
+    components.html(
+        f'<iframe src="{preview_url}" width="100%" height="540" style="border:2px solid #D4AF37;border-radius:10px;background:#0F2C59;" allow="autoplay"></iframe>',
+        height=555,
+    )
+
+
 def _render_inline_pdf_print_component(pdf_bytes: bytes, label: str = "Print Official Marriage Certificate") -> None:
-    b64_pdf = base64.b64encode(pdf_bytes).decode("ascii")
-    html_code = f"""
-    <div style="margin:6px 0;">
-      <button onclick="printMarPdf()" style="
-        background: linear-gradient(135deg, #0F2C59, #1E3A8A);
-        color: #FFFFFF;
-        border: 2px solid #D4AF37;
-        border-radius: 8px;
-        padding: 8px 16px;
-        font-weight: 700;
-        cursor: pointer;
-        width: 100%;
-        font-size: 14px;">
-        🖨️ {label}
-      </button>
-    </div>
-    <script>
-    function printMarPdf() {{
-      const b64 = "{b64_pdf}";
-      const byteChars = atob(b64);
-      const byteNumbers = new Array(byteChars.length);
-      for (let i = 0; i < byteChars.length; i++) {{
-        byteNumbers[i] = byteChars.charCodeAt(i);
-      }}
-      const byteArray = new Uint8Array(byteNumbers);
-      const blob = new Blob([byteArray], {{type: 'application/pdf'}});
-      const blobUrl = URL.createObjectURL(blob);
-      const win = window.open(blobUrl, '_blank');
-      if (win) {{
-        win.addEventListener('load', function() {{
-          win.focus();
-          win.print();
-        }});
-      }}
-    }}
-    </script>
-    """
-    components.html(html_code, height=52)
+    _render_printable_marriage_certificate_or_image_modal(pdf_bytes=pdf_bytes, title=label)
 
 
 def _normalize_valid_image_bytes(raw_bytes: Optional[bytes]) -> Optional[bytes]:
@@ -376,6 +395,126 @@ def render_marriage_portal(embedded_in_hub: bool = False) -> None:
             height=0,
         )
 
+    # ⚙️ COLLAPSIBLE MARRIAGE SYSTEM INFORMATION & STORAGE DROPDOWN (At the top above page/tab selection)
+    with st.expander("⚙️ Marriage System Information & Storage", expanded=False):
+        mar_metrics_info = get_marriage_dashboard_metrics(db, actor=user)
+        dyn_mar_total = int(mar_metrics_info.get("total_records", 0))
+        dyn_mar_jpegs = int(mar_metrics_info.get("with_scanned_images", 0))
+        last_mar_sync_str = st.session_state.get("mar_last_drive_sync_ts", "Active (Indexed from Google Drive & Local Vault)")
+
+        st.markdown("##### A. Account Information")
+        st.markdown(
+            f"- **Signed in as:** `{MASTER_ADMIN_BAPTISMAL_DISPLAY_USERNAME}` (`Master Admin`)"
+        )
+        st.divider()
+        from baptismal.config import save_sacramental_drive_links_config
+        from marriage.config import get_marriage_drive_config
+        cur_mar_drv = get_marriage_drive_config()
+
+        st.markdown("##### B. Google Drive Storage")
+        st.markdown(
+            f"- **CTG Marriage Certificate Root Folder:** [{cur_mar_drv['root_folder_url']}]({cur_mar_drv['root_folder_url']})\n"
+            f"- **Scanned Marriage Certificate Files Folder (`MARRIAGE CERTIFICATE JPEG`):** [{cur_mar_drv['images_folder_url']}]({cur_mar_drv['images_folder_url']})\n"
+            f"- **Generated Marriage Certificates Folder (Zero App Storage):** [{cur_mar_drv['certificates_folder_url']}]({cur_mar_drv['certificates_folder_url']})"
+        )
+        st.divider()
+        st.markdown("##### C. Master Marriage Excel & Direct Marriage Certificate Upload")
+        st.markdown(
+            f"- **Master Marriage Workbook (`MARRIAGE CERT.xlsx`):** [{cur_mar_drv['workbook_url']}]({cur_mar_drv['workbook_url']})"
+        )
+        mar_direct_up = st.file_uploader(
+            "O i-upload nang direkta ang MARRIAGE CERT.xlsx o Scanned Marriage Certificate File (JPEG/PNG/PDF):",
+            type=["xlsx", "jpg", "jpeg", "png", "pdf"],
+            accept_multiple_files=True,
+            key="mar_quick_xlsx_up",
+        )
+        if mar_direct_up and st.button("📥 I-load ang Marriage Records / Certificate Files Ngayon", type="primary", key="mar_info_load_xlsx_btn"):
+            xlsx_cnt = 0
+            img_cnt = 0
+            for uf in mar_direct_up:
+                raw_b = uf.getvalue()
+                fn_low = uf.name.lower()
+                if fn_low.endswith(".xlsx"):
+                    xlsx_cnt += import_marriage_records_from_excel_bytes(db, raw_b, actor=user)
+                else:
+                    mc_num_p, h_guess = parse_mc_filename(uf.name)
+                    rec_res = register_new_marriage_record(
+                        db=db,
+                        actor=user,
+                        form_data={
+                            "Husband Name": h_guess or os.path.splitext(uf.name)[0],
+                            "Wife Name": "Recorded in Scanned Marriage Certificate",
+                            "MC Number": f"MC_{mc_num_p:03d}" if mc_num_p is not None else "",
+                            "Page Number": str(mc_num_p) if mc_num_p is not None else "",
+                            "Scanned Image Filename": uf.name,
+                            "Remarks": "Uploaded via Marriage System Information & Storage",
+                        },
+                        drive_mgr=drive_mgr,
+                        uploaded_image_bytes=raw_b,
+                        uploaded_image_filename=uf.name,
+                        images_folder_id=cur_mar_drv["images_folder_id"],
+                    )
+                    if rec_res.get("ok"):
+                        img_cnt += 1
+                        norm_b = _normalize_valid_image_bytes(raw_b)
+                        if norm_b:
+                            st.session_state[f"_loaded_mar_rec_img_{rec_res['record_id']}"] = (
+                                uf.name,
+                                rec_res.get("drive_file_id", ""),
+                                norm_b,
+                            )
+            st.success(f"✅ Na-load ang {xlsx_cnt} Excel marriage record(s) at {img_cnt} scanned Marriage Certificate file(s)!")
+            st.rerun()
+
+        with st.form("mar_drive_storage_links_settings_form"):
+            st.markdown("###### 🔗 Configure Marriage Google Drive Upload Links (Para Hindi Mapuno ang App Storage)")
+            mc1, mc2 = st.columns(2)
+            with mc1:
+                in_mar_root = st.text_input("📁 Marriage Root Folder Link / ID:", value=cur_mar_drv["root_folder_url"])
+                in_mar_imgs = st.text_input("📸 Marriage Certificate JPEG Upload Folder Link / ID:", value=cur_mar_drv["images_folder_url"])
+            with mc2:
+                in_mar_wb = st.text_input("📙 Master Marriage Excel Link / ID:", value=cur_mar_drv["workbook_url"])
+                in_mar_cert = st.text_input("📜 Generated Marriage Certificates Folder Link / ID:", value=cur_mar_drv["certificates_folder_url"])
+            if st.form_submit_button("💾 Save Marriage Google Drive Upload Links", type="primary", use_container_width=True):
+                save_sacramental_drive_links_config({
+                    "MARRIAGE_ROOT_FOLDER_ID": in_mar_root,
+                    "MARRIAGE_WORKBOOK_FILE_ID": in_mar_wb,
+                    "MARRIAGE_IMAGES_FOLDER_ID": in_mar_imgs,
+                    "MARRIAGE_CERTIFICATES_FOLDER_ID": in_mar_cert,
+                })
+                st.cache_resource.clear()
+                st.success("✅ Na-save na ang Google Drive Upload Links para sa Marriage Certificates!")
+                st.rerun()
+        if st.button("🧹 Linisin ang Local App Storage (Clear Pushed File Blobs & Local Backups)", use_container_width=True, key="mar_clean_local_storage_btn"):
+            clean_res = svc["backup"].cleanup_local_sacramental_storage()
+            st.success(f"✅ Nalinis na ang local storage ({clean_res['pruned_backups']} backups pruned, {clean_res['removed_local_files']} temp files removed)!")
+        st.divider()
+        st.markdown("##### D. Record Synchronization")
+        st.markdown(
+            f"- **Sync Status:** Connected & Active | **Total Marriage Records Imported:** **{dyn_mar_total:,}** records (**{dyn_mar_jpegs:,}** linked Marriage Certificate files) | **Last Sync:** `{last_mar_sync_str}`"
+        )
+        if st.button(f"🔄 Manual Sync Marriage Records & JPEGs from Google Drive ({dyn_mar_total:,} Records)", use_container_width=True, type="primary", key="mar_top_sync_drive_btn"):
+            with st.spinner("Ini-index ang MARRIAGE CERTIFICATE JPEG folder at MARRIAGE CERT.xlsx nang ligtas sa RAM..."):
+                sync_res = inspect_or_sync_large_marriage_workbook(
+                    db=db,
+                    drive_mgr=drive_mgr,
+                    workbook_file_id=cur_mar_drv["workbook_file_id"],
+                    images_folder_id=cur_mar_drv["images_folder_id"],
+                    actor=user,
+                )
+                if sync_res.get("ok"):
+                    st.session_state["mar_last_drive_sync_ts"] = _time_mod.strftime("%Y-%m-%d %I:%M:%S %p")
+                    st.success(sync_res.get("message", "Drive sync complete!"))
+                else:
+                    st.warning(sync_res.get("message", "Drive sync skipped."))
+        st.divider()
+        st.markdown("##### E. Account Actions")
+        if st.button("🔒 Sign Out / Logout (CTG MARRIAGE CERTIFICATE)", use_container_width=True, key="mar_lock_vault_btn"):
+            auth_svc.logout(user)
+            st.session_state.pop("bap_master_authenticated", None)
+            st.session_state.pop("bap_auth_user", None)
+            st.rerun()
+
     tabs = st.tabs(
         [
             "📊 1. Dashboard",
@@ -434,24 +573,29 @@ def render_marriage_portal(embedded_in_hub: bool = False) -> None:
             st.dataframe(priest_df, use_container_width=True, hide_index=True)
 
     # =========================================================================
-    # TAB 2: SEARCH ID, MARRIAGE IMAGE & PRINT (WITH QUICK NUMBER JUMP)
+    # TAB 2: SEARCH ID, MARRIAGE IMAGE & PRINT (WITH QUICK NUMBER JUMP — SAME AS BAPTISMAL)
     # =========================================================================
     with tabs[1]:
-        st.markdown("#### 🔍 Quick Marriage Record ID Jump & Side-by-Side Scanned Marriage Contract Viewer")
+        st.markdown("#### 🔍 Search Marriage Record ID (Palitan Lang ang Huling Number), Verify & Print Marriage Certificate File")
         if "mar_quick_num" not in st.session_state:
             st.session_state["mar_quick_num"] = 5
 
-        q_col1, q_col2, q_col3, q_col4, q_col5 = st.columns([0.9, 1.3, 0.85, 0.85, 2.2])
+        # Apply pending filter updates BEFORE widgets are instantiated to avoid StreamlitWidgetAlreadyInstantiatedError
+        if st.session_state.pop("_mar_pending_clear_filters", False):
+            for _mfk in ("mar_keyword_search_box", "mar_rid_filter"):
+                st.session_state[_mfk] = ""
+            st.session_state["mar_parish_filter_sel"] = "ALL"
+        if "_mar_pending_quick_num" in st.session_state:
+            _mpqn = int(st.session_state.pop("_mar_pending_quick_num"))
+            st.session_state["mar_quick_num"] = _mpqn
+            st.session_state["mar_quick_num_input"] = _mpqn
+        if "_mar_pending_rid_filter" in st.session_state:
+            st.session_state["mar_rid_filter"] = str(st.session_state.pop("_mar_pending_rid_filter"))
+
+        q_col1, q_col2, q_col3, q_col4, q_col5 = st.columns([1.3, 0.55, 0.55, 1.4, 1.2])
         with q_col1:
-            st.markdown(
-                f"<div style='background:{THEME_NAVY};color:#FFF;padding:9px 12px;border-radius:8px;"
-                f"font-weight:800;text-align:center;margin-top:24px;border:1.5px solid {THEME_GOLD};'>"
-                f"Prefix: MAR-</div>",
-                unsafe_allow_html=True,
-            )
-        with q_col2:
             quick_num = st.number_input(
-                "Last Number Only (e.g. 5, 112, 154, 447):",
+                "🔢 Quick ID Number (Huling Number Lang — hal. 5, 112, 154, 447 → MAR-00XXX):",
                 min_value=1,
                 max_value=99999,
                 value=int(st.session_state.get("mar_quick_num", 5)),
@@ -459,123 +603,160 @@ def render_marriage_portal(embedded_in_hub: bool = False) -> None:
                 key="mar_quick_num_input",
             )
             st.session_state["mar_quick_num"] = int(quick_num)
-        with q_col3:
-            st.markdown("<div style='margin-top:24px;'></div>", unsafe_allow_html=True)
+        with q_col2:
+            st.write("")
             if st.button("⬅️ Prev ID", use_container_width=True, key="mar_prev_id_btn"):
-                st.session_state["mar_quick_num"] = max(1, int(st.session_state["mar_quick_num"]) - 1)
+                _m_prev = max(1, int(st.session_state["mar_quick_num"]) - 1)
+                st.session_state["_mar_pending_quick_num"] = _m_prev
+                st.session_state["_mar_pending_rid_filter"] = str(_m_prev)
+                st.rerun()
+        with q_col3:
+            st.write("")
+            if st.button("➡️ Next ID", use_container_width=True, key="mar_next_id_btn"):
+                _m_next = int(st.session_state["mar_quick_num"]) + 1
+                st.session_state["_mar_pending_quick_num"] = _m_next
+                st.session_state["_mar_pending_rid_filter"] = str(_m_next)
                 st.rerun()
         with q_col4:
-            st.markdown("<div style='margin-top:24px;'></div>", unsafe_allow_html=True)
-            if st.button("➡️ Next ID", use_container_width=True, key="mar_next_id_btn"):
-                st.session_state["mar_quick_num"] = int(st.session_state["mar_quick_num"]) + 1
-                st.rerun()
+            mar_rid_filter = st.text_input(
+                "🆔 Search by Record ID / Last Digits (hal. 154 o MAR-00154 o MC_154):",
+                key="mar_rid_filter",
+                placeholder="Type last digits e.g. 154",
+            )
         with q_col5:
+            st.write("")
+            if st.button(f"🎯 Buksan Agad ang MAR-{int(quick_num):05d}", type="primary", use_container_width=True, key="mar_open_quick_btn"):
+                st.session_state["_mar_pending_rid_filter"] = str(int(quick_num))
+                st.rerun()
+
+        fc1, fc2, fc3 = st.columns([2.2, 1.1, 0.8])
+        with fc1:
             kw_query = st.text_input(
-                "🔎 Or Search Husband, Wife, Parents, Witnesses, License No., or Date:",
-                value="",
-                placeholder="Halimbawa: Francisco Bautista, Leonida Yanguas, Dominador Ucol, 1993961...",
+                "🔎 Keyword Search (Husband, Wife, Parents, Witnesses, License No., Priest, o Filename):",
+                placeholder="Halimbawa: Francisco Bautista, Leonida Yanguas, Dominador Ucol, MC_154...",
                 key="mar_keyword_search_box",
             )
+        with fc2:
+            mar_p_filter = st.selectbox("Parish Filter:", ["ALL"] + OFFICIAL_NINE_PARISHES, key="mar_parish_filter_sel")
+        with fc3:
+            st.write("")
+            if st.button("🧹 Clear Filters", use_container_width=True, key="mar_clear_filters_btn"):
+                st.session_state["_mar_pending_clear_filters"] = True
+                st.rerun()
 
-        active_record_id = resolve_quick_marriage_id(str(st.session_state["mar_quick_num"]))
-        if kw_query.strip():
-            matched_rows = search_marriage_records(db, query=kw_query.strip(), limit=100, actor=user)
-            st.caption(f"Natagpuan: **{len(matched_rows)}** marriage record(s) para sa `{kw_query}`")
-            if matched_rows:
-                df_matches = pd.DataFrame(matched_rows)[
-                    [
-                        "Record ID",
-                        "MC Number",
-                        "Husband Name",
-                        "Wife Name",
-                        "Date of Marriage",
-                        "Place of Marriage",
-                        "Marriage License No.",
-                        "Officiating Priest / Minister",
-                        "Scanned Image Filename",
-                    ]
+        eff_query = mar_rid_filter.strip() or kw_query.strip()
+        matched_rows = search_marriage_records(
+            db,
+            query=eff_query,
+            parish_filter=mar_p_filter,
+            limit=250,
+            actor=user,
+        )
+        st.caption(f"Showing {len(matched_rows)} matching Marriage Record(s) (Record ID `MAR-00001`..`MAR-00450`).")
+
+        active_record_id = resolve_quick_marriage_id(
+            mar_rid_filter.strip() if mar_rid_filter.strip() else str(st.session_state["mar_quick_num"])
+        )
+        if matched_rows:
+            df_matches = pd.DataFrame(matched_rows)[
+                [
+                    "Record ID",
+                    "MC Number",
+                    "Husband Name",
+                    "Wife Name",
+                    "Date of Marriage",
+                    "Place of Marriage",
+                    "Marriage License No.",
+                    "Officiating Priest / Minister",
+                    "Scanned Image Filename",
                 ]
-                st.dataframe(df_matches, use_container_width=True, hide_index=True)
-                sel_opts = [
-                    f"{r['Record ID']} ({r['MC Number']}) — {r['Husband Name']} & {r['Wife Name']} [{r['Date of Marriage']}]"
-                    for r in matched_rows
-                ]
-                chosen_label = st.selectbox("Pumili ng Marriage Record para buksan:", sel_opts, key="mar_search_pick")
-                active_record_id = chosen_label.split(" ")[0].strip()
-        else:
-            all_brief = search_marriage_records(db, query="", limit=500, actor=user)
-            with st.expander(f"📋 Tingnan ang Listahan ng Lahat ng Marriage Records ({len(all_brief)} records)", expanded=False):
-                if all_brief:
-                    st.dataframe(
-                        pd.DataFrame(all_brief)[
-                            [
-                                "Record ID",
-                                "MC Number",
-                                "Husband Name",
-                                "Wife Name",
-                                "Date of Marriage",
-                                "Place of Marriage",
-                                "Scanned Image Filename",
-                            ]
-                        ],
-                        use_container_width=True,
-                        hide_index=True,
-                    )
+            ]
+            st.dataframe(df_matches, use_container_width=True, hide_index=True)
+            sel_opts = [
+                f"{r['Record ID']} ({r['MC Number']}) — {r['Husband Name']} & {r['Wife Name']} [{r['Date of Marriage'] or 'Scanned Certificate File: ' + str(r['Scanned Image Filename'])}]"
+                for r in matched_rows
+            ]
+            default_sel_idx = 0
+            for _idx_o, _r_o in enumerate(matched_rows):
+                if str(_r_o.get("Record ID", "")).upper() == active_record_id.upper():
+                    default_sel_idx = _idx_o
+                    break
+            chosen_label = st.selectbox(
+                "📌 Pumili ng Marriage Record para Makita ang Buong Details + Scanned Marriage Certificate File + Print:",
+                sel_opts,
+                index=default_sel_idx,
+                key="mar_search_pick",
+            )
+            active_record_id = chosen_label.split(" ")[0].strip()
 
         rec = get_marriage_record_by_id(db, active_record_id, actor=user)
         st.divider()
         if not rec:
             st.info(
                 f"ℹ️ Walang naka-save na record sa local index para sa **{active_record_id}** (`MC_{int(st.session_state['mar_quick_num']):03d}`). "
-                f"Pindutin ang **🔄 Sync 449+ JPEGs & Workbook (Drive)** sa itaas o i-encode ito sa Tab 4."
+                f"Buksan ang **'⚙️ Marriage System Information & Storage'** sa itaas upang mag-sync mula sa Google Drive o mag-encode sa Tab 4."
             )
         else:
-            left_col, right_col = st.columns([1.1, 1.15])
+            sel_id = rec["Record ID"]
+            left_col, right_col = st.columns([1.15, 1.15])
             with left_col:
                 st.markdown(
-                    f"""
-                    <div class="mar-card">
-                        <span class="mar-gold-badge">{rec['Record ID']} • {rec['MC Number']}</span>
-                        <h3 style="margin:0.35rem 0;color:{THEME_NAVY};">
-                            💍 {rec['Husband Name'] or 'Unspecified Groom'} &amp; {rec['Wife Name'] or 'Unspecified Bride'}
-                        </h3>
-                        <p style="margin:0 0 0.5rem 0;font-size:0.86rem;color:#475569;">
-                            <b>Date of Marriage:</b> {rec['Date of Marriage'] or '—'} &nbsp;|&nbsp;
-                            <b>Parish / Place:</b> {rec['Place of Marriage'] or rec['Parish']}
-                        </p>
-                        <hr style="margin:0.5rem 0;border-color:#E2E8F0;"/>
-                        <table style="width:100%;font-size:0.86rem;line-height:1.55;">
-                            <tr><td style="width:38%;color:#475569;font-weight:700;">Husband (Groom):</td><td><b>{rec['Husband Name'] or '—'}</b> ({rec['Husband Age / Birthdate'] or '—'}, {rec['Husband Single / Widowed'] or 'Single'})</td></tr>
-                            <tr><td style="color:#475569;font-weight:700;">Husband Residence:</td><td>{rec['Husband Residence'] or '—'} ({rec['Husband Nationality'] or 'Filipino'})</td></tr>
-                            <tr><td style="color:#475569;font-weight:700;">Husband's Parents:</td><td>Father: {rec['Husband Father'] or '—'} | Mother: {rec['Husband Mother'] or '—'}</td></tr>
-                            <tr><td style="color:#475569;font-weight:700;">Wife (Bride):</td><td><b>{rec['Wife Name'] or '—'}</b> ({rec['Wife Age / Birthdate'] or '—'}, {rec['Wife Single / Widowed'] or 'Single'})</td></tr>
-                            <tr><td style="color:#475569;font-weight:700;">Wife Residence:</td><td>{rec['Wife Residence'] or '—'} ({rec['Wife Nationality'] or 'Filipina'})</td></tr>
-                            <tr><td style="color:#475569;font-weight:700;">Wife's Parents:</td><td>Father: {rec['Wife Father'] or '—'} | Mother: {rec['Wife Mother'] or '—'}</td></tr>
-                            <tr><td style="color:#475569;font-weight:700;">Marriage License No.:</td><td>{rec['Marriage License No.'] or '—'} ({rec['License Issued At / Date'] or '—'})</td></tr>
-                            <tr><td style="color:#475569;font-weight:700;">Officiating Priest:</td><td>{rec['Officiating Priest / Minister'] or '—'} ({rec['Priest Position / Religion'] or '—'})</td></tr>
-                            <tr><td style="color:#475569;font-weight:700;">Witnesses / Sponsors:</td><td>{rec['Witnesses / Sponsors'] or '—'}</td></tr>
-                            <tr><td style="color:#475569;font-weight:700;">Book / Page / Registry:</td><td>Book: {rec['Book Number']} | Page: {rec['Page Number']} | LCR No.: {rec['Local Civil Registry No.'] or '—'}</td></tr>
-                            <tr><td style="color:#475569;font-weight:700;">Scanned Image File:</td><td><code>{rec['Scanned Image Filename'] or '—'}</code></td></tr>
-                        </table>
-                    </div>
-                    """,
-                    unsafe_allow_html=True,
+                    f"#### 📋 Marriage Record Details: `{sel_id}` (`{escape_html_text(rec.get('MC Number', ''))}`) — "
+                    f"**{escape_html_text(rec.get('Husband Name', ''))} & {escape_html_text(rec.get('Wife Name', ''))}**"
+                )
+                detail_fields = [
+                    "Record ID",
+                    "MC Number",
+                    "Husband Name",
+                    "Husband Age / Birthdate",
+                    "Husband Single / Widowed",
+                    "Husband Nationality",
+                    "Husband Residence",
+                    "Husband Father",
+                    "Husband Mother",
+                    "Wife Name",
+                    "Wife Age / Birthdate",
+                    "Wife Single / Widowed",
+                    "Wife Nationality",
+                    "Wife Residence",
+                    "Wife Father",
+                    "Wife Mother",
+                    "Date of Marriage",
+                    "Place of Marriage",
+                    "Parish",
+                    "Marriage License No.",
+                    "License Issued At / Date",
+                    "Officiating Priest / Minister",
+                    "Priest Position / Religion",
+                    "Witnesses / Sponsors",
+                    "Book Number",
+                    "Page Number",
+                    "Local Civil Registry No.",
+                    "Scanned Image Filename",
+                    "Scanned Image Drive ID",
+                    "Remarks",
+                ]
+                st.dataframe(
+                    [{"Field": k, "Value": str(rec.get(k, ""))} for k in detail_fields],
+                    use_container_width=True,
+                    hide_index=True,
+                    height=440,
                 )
 
                 act_c1, act_c2 = st.columns(2)
                 with act_c1:
-                    orient_quick = st.selectbox(
+                    orient_quick = st.radio(
                         "Certificate Layout:",
-                        ["Portrait", "Landscape"],
-                        key=f"mar_quick_orient_{rec['Record ID']}",
+                        ["portrait", "landscape"],
+                        horizontal=True,
+                        key=f"mar_quick_orient_{sel_id}",
                     )
                 with act_c2:
-                    st.markdown("<div style='margin-top:24px;'></div>", unsafe_allow_html=True)
                     if st.button(
-                        "📜 Generate & Print Official Certificate",
+                        f"🖨️ Generate & Print Certificate ({sel_id})",
                         use_container_width=True,
                         type="primary",
-                        key=f"mar_quick_gen_btn_{rec['Record ID']}",
+                        key=f"mar_quick_gen_btn_{sel_id}",
                     ):
                         cert_res = generate_and_archive_marriage_certificate(
                             db=db,
@@ -588,79 +769,131 @@ def render_marriage_portal(embedded_in_hub: bool = False) -> None:
                         st.session_state["mar_last_generated_cert"] = cert_res
 
                 last_cert = st.session_state.get("mar_last_generated_cert")
-                if last_cert and last_cert.get("ok"):
-                    st.success(f"✅ Generated Certificate `{last_cert['certificate_id']}`!")
-                    _render_inline_pdf_print_component(
-                        last_cert["pdf_bytes"],
-                        label=f"Print Official Marriage Certificate ({last_cert['certificate_id']})",
-                    )
+                if last_cert and last_cert.get("ok") and last_cert.get("record_id") == sel_id:
+                    st.success(f"✅ Generated Official Marriage Certificate `{last_cert['certificate_id']}`!")
                     st.download_button(
-                        "⬇️ Download Official Marriage Certificate PDF",
+                        f"⬇️ Download PDF Certificate ({last_cert['certificate_id']})",
                         data=last_cert["pdf_bytes"],
-                        file_name=f"{last_cert['certificate_id']}_{rec['Record ID']}.pdf",
+                        file_name=f"{last_cert['certificate_id']}_{sel_id}.pdf",
                         mime="application/pdf",
                         use_container_width=True,
-                        key=f"mar_dl_cert_{rec['Record ID']}",
+                        key=f"mar_dl_cert_{sel_id}",
+                    )
+                    _render_printable_marriage_certificate_or_image_modal(
+                        pdf_bytes=last_cert["pdf_bytes"],
+                        title=f"{sel_id} - {rec.get('Husband Name', '')} & {rec.get('Wife Name', '')}",
                     )
 
             with right_col:
-                st.markdown("##### 🖼️ Scanned Marriage Contract Image (`MARRIAGE CERTIFICATE JPEG`)")
+                st.markdown(
+                    f"#### 🖼️ Scanned Marriage Certificate File (`{escape_html_text(rec.get('MC Number', ''))}` • `MARRIAGE CERTIFICATE JPEG`)"
+                )
+                st.caption("Ang scanned image file mula sa `MARRIAGE CERTIFICATE JPEG` ay ang mismong Marriage Certificate file na pwedeng i-preview, i-rotate, i-zoom, at i-print.")
                 img_drive_id = str(rec.get("Scanned Image Drive ID") or "").strip()
                 img_filename = str(rec.get("Scanned Image Filename") or "").strip()
 
-                if img_drive_id:
-                    drive_view_url = f"https://drive.google.com/file/d/{img_drive_id}/view?usp=drivesdk"
-                    st.caption(
-                        f"📄 File: **`{img_filename}`** (`{img_drive_id}`) — "
-                        f"[Buksan sa Google Drive]({drive_view_url})"
-                    )
-                    raw_img_bytes = None
-                    try:
-                        raw_img_bytes = _normalize_valid_image_bytes(
-                            drive_mgr.download_file_bytes(img_drive_id)
-                        )
-                    except Exception:
-                        raw_img_bytes = None
+                from marriage.config import get_marriage_drive_config
+                mar_drv_cfg = get_marriage_drive_config()
+                mar_imgs_folder_id = mar_drv_cfg["images_folder_id"]
+                st.caption(
+                    f"📂 [Buksan ang `MARRIAGE CERTIFICATE JPEG` Folder sa Google Drive]({mar_drv_cfg['images_folder_url']})"
+                )
 
-                    rendered_direct_img = False
-                    if raw_img_bytes:
+                sc_m1, sc_m2 = st.columns(2)
+                with sc_m1:
+                    if st.button(f"🔍 Hanapin ang Marriage Certificate File ng {sel_id} sa Drive", key=f"btn_mfind_{sel_id}", use_container_width=True):
                         try:
-                            st.image(raw_img_bytes, caption=f"{img_filename} ({rec['Record ID']})", use_container_width=True)
-                            b64_img = base64.b64encode(raw_img_bytes).decode("ascii")
-                            _render_inline_image_print_button(b64_img, "image/jpeg", img_filename)
+                            s_terms = [str(rec.get("MC Number") or "").strip()]
+                            h_toks = [t for t in re.split(r"[^a-zA-Z0-9]+", str(rec.get("Husband Name") or "")) if len(t) >= 3]
+                            s_terms.extend(h_toks[:2])
+                            st.session_state[f"_drv_mar_search_{sel_id}"] = drive_mgr.search_files_in_folder(mar_imgs_folder_id, [t for t in s_terms if t], page_size=40)
+                            st.rerun()
+                        except Exception:
+                            st.info(f"📂 [Buksan ang MARRIAGE CERTIFICATE JPEG sa Google Drive]({mar_drv_cfg['images_folder_url']})")
+                with sc_m2:
+                    if st.button("📂 I-load Lahat ng Marriage Certificate Files sa Drive", key=f"btn_mscan_all_{sel_id}", use_container_width=True):
+                        try:
+                            st.session_state["_drv_mar_all_jpeg_files"] = drive_mgr.list_files_in_folder(mar_imgs_folder_id, page_size=1000)
+                            st.rerun()
+                        except Exception:
+                            st.info(f"📂 [Buksan ang MARRIAGE CERTIFICATE JPEG sa Google Drive]({mar_drv_cfg['images_folder_url']})")
+
+                cand_mar_files = []
+                if img_drive_id:
+                    cand_mar_files.append({"id": img_drive_id, "name": img_filename or f"{rec.get('MC Number', sel_id)}.jpeg"})
+                seen_m_ids = {c["id"] for c in cand_mar_files}
+                for mf in (st.session_state.get(f"_drv_mar_search_{sel_id}", []) + st.session_state.get("_drv_mar_all_jpeg_files", [])):
+                    if mf.get("id") and mf["id"] not in seen_m_ids:
+                        seen_m_ids.add(mf["id"])
+                        cand_mar_files.append({"id": str(mf["id"]), "name": str(mf.get("name") or mf["id"])})
+
+                if cand_mar_files:
+                    m_choices = [f"{it['name']} :: {it['id']}" for it in cand_mar_files]
+                    chosen_m_lbl = st.selectbox(
+                        "Piliin ang Scanned Marriage Certificate File para Makita at I-print:",
+                        m_choices,
+                        key=f"sel_mar_img_cmp_{sel_id}",
+                    )
+                    chosen_m_id = chosen_m_lbl.split(" :: ")[-1].strip()
+                    chosen_m_nm = chosen_m_lbl.split(" :: ")[0].strip()
+
+                    drive_view_url = f"https://drive.google.com/file/d/{chosen_m_id}/view?usp=drivesdk"
+                    st.caption(
+                        f"📄 Marriage Certificate File: **`{chosen_m_nm}`** (`{chosen_m_id}`) — "
+                        f"[🖨️ Buksan at I-print sa Google Drive]({drive_view_url})"
+                    )
+
+                    mv_c1, mv_c2 = st.columns(2)
+                    with mv_c1:
+                        if st.button("👁️ I-load at I-print ang Marriage Certificate File", type="primary", use_container_width=True, key=f"ld_mar_im_{sel_id}"):
+                            try:
+                                raw_mb = drive_mgr.download_file_bytes(chosen_m_id)
+                                _ = render_image_preview_bytes(raw_mb, rotation_degrees=0, max_width=400)
+                                st.session_state[f"_loaded_mar_rec_img_{sel_id}"] = (chosen_m_nm, chosen_m_id, raw_mb)
+                                st.session_state.pop(f"_embed_mar_rec_img_{sel_id}", None)
+                            except Exception:
+                                st.session_state.pop(f"_loaded_mar_rec_img_{sel_id}", None)
+                                st.session_state[f"_embed_mar_rec_img_{sel_id}"] = (chosen_m_nm, chosen_m_id)
+                    with mv_c2:
+                        if st.button("✅ Confirm Tama ang Image sa Record", use_container_width=True, key=f"mar_confirm_img_{sel_id}"):
+                            confirm_marriage_image_link(
+                                db=db,
+                                record_id=sel_id,
+                                drive_file_id=chosen_m_id,
+                                filename=chosen_m_nm,
+                                actor=user,
+                            )
+                            st.success(f"✅ Na-confirm na tugma ang Marriage Certificate File `{chosen_m_nm}` sa `{sel_id}`!")
+
+                    if st.session_state.get(f"_loaded_mar_rec_img_{sel_id}"):
+                        m_nm, m_id, m_bytes = st.session_state[f"_loaded_mar_rec_img_{sel_id}"]
+                        try:
+                            rot_mv = st.selectbox("Rotate Marriage Certificate Image:", [0, 90, 180, 270], key=f"mar_rot_s_{sel_id}")
+                            zoom_mv = st.slider("Zoom Width (px):", min_value=400, max_value=2200, value=1000, step=100, key=f"mar_zm_s_{sel_id}")
+                            disp_mb = render_image_preview_bytes(m_bytes, rotation_degrees=rot_mv, max_width=zoom_mv)
+                            st.image(disp_mb, caption=f"{m_nm} ({sel_id})", use_container_width=True)
                             st.download_button(
-                                f"⬇️ Download Scanned JPEG ({img_filename})",
-                                data=raw_img_bytes,
-                                file_name=img_filename or f"{rec['Record ID']}.jpeg",
+                                f"⬇️ Download Marriage Certificate File ({m_nm})",
+                                data=disp_mb,
+                                file_name=m_nm or f"{sel_id}.jpeg",
                                 mime="image/jpeg",
                                 use_container_width=True,
-                                key=f"mar_dl_raw_img_{rec['Record ID']}",
+                                key=f"mar_dl_raw_img_{sel_id}",
                             )
-                            rendered_direct_img = True
+                            _render_printable_marriage_certificate_or_image_modal(
+                                image_bytes=disp_mb,
+                                title=f"{sel_id} - {m_nm}",
+                            )
                         except Exception:
-                            rendered_direct_img = False
-                    if not rendered_direct_img:
-                        preview_url = f"https://drive.google.com/file/d/{img_drive_id}/preview"
-                        components.iframe(preview_url, height=540, scrolling=True)
-
-                    if st.button(
-                        "✅ Confirm Tama ang Image sa Record",
-                        use_container_width=True,
-                        key=f"mar_confirm_img_{rec['Record ID']}",
-                    ):
-                        confirm_marriage_image_link(
-                            db=db,
-                            record_id=rec["Record ID"],
-                            drive_file_id=img_drive_id,
-                            filename=img_filename,
-                            actor=user,
-                        )
-                        st.success(f"✅ Confirmed 1-to-1 image link for {rec['Record ID']} ({img_filename})!")
+                            st.session_state.pop(f"_loaded_mar_rec_img_{sel_id}", None)
+                            _render_marriage_drive_file_embed_fallback(m_id, m_nm, sel_id)
+                    else:
+                        _render_marriage_drive_file_embed_fallback(chosen_m_id, chosen_m_nm, sel_id)
                 else:
-                    st.warning("Walang naka-link na Scanned Marriage Certificate JPEG para sa record na ito.")
+                    st.warning("Walang naka-link na Scanned Marriage Certificate File para sa record na ito.")
 
     # =========================================================================
-    # TAB 3: MARRIAGE CERTIFICATE JPEG ARCHIVE
+    # TAB 3: MARRIAGE CERTIFICATE JPEG ARCHIVE (WITH ROTATE, ZOOM & PRINT LIKE BAPTISMAL)
     # =========================================================================
     with tabs[2]:
         st.markdown("#### 🖼️ Scanned Marriage Certificate JPEG Archive (`1TUDlzDi-LCjxmxYorg099cs-uJlyJPzq`)")
@@ -672,7 +905,7 @@ def render_marriage_portal(embedded_in_hub: bool = False) -> None:
             if str(r.get("Scanned Image Drive ID") or "").strip()
         ]
         filter_img_q = st.text_input(
-            "🔎 Filter Scanned Marriage Certificate JPEGs by Husband Name or MC Number:",
+            "🔎 Filter Scanned Marriage Certificate Files by Husband Name or MC Number:",
             value="",
             placeholder="Halimbawa: MC_005, MC_154, Bautista, De Guzman, Ordona...",
             key="mar_archive_img_filter",
@@ -688,60 +921,88 @@ def render_marriage_portal(embedded_in_hub: bool = False) -> None:
                 or fq in str(r.get("Record ID", "")).upper()
             ]
 
-        st.write(f"Showing **{len(all_recs_with_imgs)}** scanned marriage certificate image(s):")
+        st.write(f"Showing **{len(all_recs_with_imgs)}** scanned Marriage Certificate file(s):")
         if all_recs_with_imgs:
             img_labels = [
                 f"{r['MC Number']} | {r['Scanned Image Filename']} — {r['Husband Name']} & {r['Wife Name']} ({r['Record ID']})"
                 for r in all_recs_with_imgs
             ]
-            selected_img_lbl = st.selectbox("Pumili ng Scanned Marriage Certificate JPEG:", img_labels, key="mar_archive_pick")
+            selected_img_lbl = st.selectbox("Pumili ng Scanned Marriage Certificate File para I-preview / I-rotate / I-print:", img_labels, key="mar_archive_pick")
             sel_idx = img_labels.index(selected_img_lbl)
             sel_rec = all_recs_with_imgs[sel_idx]
             fid = sel_rec["Scanned Image Drive ID"]
             fname = sel_rec["Scanned Image Filename"]
+            arc_rec_id = sel_rec["Record ID"]
 
             v_col1, v_col2 = st.columns([1.35, 1])
             with v_col1:
-                raw_bytes = None
-                try:
-                    raw_bytes = _normalize_valid_image_bytes(
-                        drive_mgr.download_file_bytes(fid)
-                    )
-                except Exception:
-                    raw_bytes = None
-                rendered_archive_img = False
-                if raw_bytes:
+                if st.button("👁️ I-download at I-preview / I-rotate / I-print ang Marriage Certificate File na Ito", type="primary", use_container_width=True, key=f"btn_arc_prev_{arc_rec_id}"):
                     try:
-                        st.image(raw_bytes, caption=fname, use_container_width=True)
-                        _render_inline_image_print_button(
-                            base64.b64encode(raw_bytes).decode("ascii"),
-                            "image/jpeg",
-                            fname,
-                        )
-                        rendered_archive_img = True
+                        arc_b = drive_mgr.download_file_bytes(fid)
+                        _ = render_image_preview_bytes(arc_b, rotation_degrees=0, max_width=400)
+                        st.session_state["_active_mar_archive_preview_img"] = (fname, fid, arc_rec_id, arc_b)
                     except Exception:
-                        rendered_archive_img = False
-                if not rendered_archive_img:
-                    components.iframe(f"https://drive.google.com/file/d/{fid}/preview", height=540, scrolling=True)
+                        st.session_state.pop("_active_mar_archive_preview_img", None)
+
+                active_arc = st.session_state.get("_active_mar_archive_preview_img")
+                if active_arc and active_arc[1] == fid:
+                    p_nm, p_id, p_rid, p_bytes = active_arc
+                    try:
+                        rot_d = st.selectbox("Rotate Marriage Certificate Image (Degrees):", [0, 90, 180, 270], key="rot_mar_drv_preview")
+                        zw_d = st.slider("Zoom Width (px):", min_value=400, max_value=2200, value=1100, step=100, key="zoom_mar_drv_preview")
+                        rendered_b = render_image_preview_bytes(p_bytes, rotation_degrees=rot_d, max_width=zw_d)
+                        st.image(rendered_b, caption=f"{p_nm} ({p_rid})", use_container_width=True)
+                        st.download_button("⬇️ Download Marriage Certificate File (JPEG)", data=rendered_b, file_name=p_nm, mime="image/jpeg", use_container_width=True)
+                        _render_printable_marriage_certificate_or_image_modal(image_bytes=rendered_b, title=f"{p_rid} - {p_nm}")
+                    except Exception:
+                        st.session_state.pop("_active_mar_archive_preview_img", None)
+                        _render_marriage_drive_file_embed_fallback(fid, fname, arc_rec_id)
+                else:
+                    _render_marriage_drive_file_embed_fallback(fid, fname, arc_rec_id)
             with v_col2:
                 st.markdown(
                     f"""
                     <div class="mar-card">
-                        <h4 style="margin-top:0;color:{THEME_NAVY};">📄 {fname}</h4>
+                        <h4 style="margin-top:0;color:{THEME_GOLD};">📄 {escape_html_text(fname)}</h4>
                         <p style="font-size:0.88rem;line-height:1.6;">
-                            <b>Record ID:</b> {sel_rec['Record ID']}<br/>
-                            <b>MC Number:</b> {sel_rec['MC Number']}<br/>
-                            <b>Husband:</b> {sel_rec['Husband Name'] or '—'}<br/>
-                            <b>Wife:</b> {sel_rec['Wife Name'] or '—'}<br/>
-                            <b>Date of Marriage:</b> {sel_rec['Date of Marriage'] or '—'}<br/>
-                            <b>Place of Marriage:</b> {sel_rec['Place of Marriage'] or '—'}<br/>
-                            <b>Officiating Priest:</b> {sel_rec['Officiating Priest / Minister'] or '—'}<br/>
-                            <b>Drive Link:</b> <a href="https://drive.google.com/file/d/{fid}/view?usp=drivesdk" target="_blank">Open in Google Drive</a>
+                            <b>Record ID:</b> {escape_html_text(sel_rec['Record ID'])}<br/>
+                            <b>MC Number:</b> {escape_html_text(sel_rec['MC Number'])}<br/>
+                            <b>Husband:</b> {escape_html_text(sel_rec['Husband Name'] or '—')}<br/>
+                            <b>Wife:</b> {escape_html_text(sel_rec['Wife Name'] or '—')}<br/>
+                            <b>Date of Marriage:</b> {escape_html_text(sel_rec['Date of Marriage'] or '—')}<br/>
+                            <b>Place of Marriage:</b> {escape_html_text(sel_rec['Place of Marriage'] or '—')}<br/>
+                            <b>Officiating Priest:</b> {escape_html_text(sel_rec['Officiating Priest / Minister'] or '—')}<br/>
+                            <b>Drive Link:</b> <a href="https://drive.google.com/file/d/{fid}/view?usp=drivesdk" target="_blank">🖨️ Buksan at I-print sa Google Drive</a>
                         </p>
                     </div>
                     """,
                     unsafe_allow_html=True,
                 )
+                arc_orient = st.radio("Official Certificate Layout:", ["portrait", "landscape"], horizontal=True, key=f"arc_or_{arc_rec_id}")
+                if st.button(f"🖨️ Generate & Print Official Marriage Certificate ({arc_rec_id})", type="primary", use_container_width=True, key=f"arc_gen_cert_{arc_rec_id}"):
+                    arc_cert = generate_and_archive_marriage_certificate(
+                        db=db,
+                        actor=user,
+                        record=sel_rec,
+                        orientation=arc_orient,
+                        drive_mgr=drive_mgr,
+                        output_dir="",
+                    )
+                    st.session_state["_active_arc_mar_cert"] = arc_cert
+                if st.session_state.get("_active_arc_mar_cert") and st.session_state["_active_arc_mar_cert"].get("record_id") == arc_rec_id:
+                    ac_m = st.session_state["_active_arc_mar_cert"]
+                    st.download_button(
+                        f"⬇️ Download Official Marriage Certificate PDF ({ac_m['certificate_id']})",
+                        data=ac_m["pdf_bytes"],
+                        file_name=f"{ac_m['certificate_id']}_{arc_rec_id}.pdf",
+                        mime="application/pdf",
+                        use_container_width=True,
+                        key=f"arc_dl_cert_{arc_rec_id}",
+                    )
+                    _render_printable_marriage_certificate_or_image_modal(
+                        pdf_bytes=ac_m["pdf_bytes"],
+                        title=f"{arc_rec_id} - {sel_rec.get('Husband Name', '')}",
+                    )
 
     # =========================================================================
     # TAB 4: NEW MARRIAGE REGISTRATION (ENCODE TO DRIVE)
@@ -907,80 +1168,6 @@ def render_marriage_portal(embedded_in_hub: bool = False) -> None:
             st.dataframe(pd.DataFrame(issued_certs), use_container_width=True, hide_index=True)
         else:
             st.caption("Wala pang na-generate na Marriage Certificate sa session na ito.")
-
-    # ⚙️ COLLAPSIBLE MARRIAGE SYSTEM INFORMATION & STORAGE DROPDOWN (At the bottom of Marriage Portal)
-    st.divider()
-    with st.expander("⚙️ Marriage System Information & Storage", expanded=False):
-        mar_metrics_info = get_marriage_dashboard_metrics(db, actor=user)
-        dyn_mar_total = int(mar_metrics_info.get("total_records", 0))
-        dyn_mar_jpegs = int(mar_metrics_info.get("with_scanned_images", 0))
-        last_mar_sync_str = st.session_state.get("mar_last_drive_sync_ts", "Active (Indexed from Google Drive & Local Vault)")
-
-        st.markdown("##### A. Account Information")
-        st.markdown(
-            f"- **Signed in as:** `{MASTER_ADMIN_BAPTISMAL_DISPLAY_USERNAME}` (`Master Admin`)"
-        )
-        st.divider()
-        from baptismal.config import save_sacramental_drive_links_config
-        from marriage.config import get_marriage_drive_config
-        cur_mar_drv = get_marriage_drive_config()
-
-        st.markdown("##### B. Google Drive Storage")
-        st.markdown(
-            f"- **CTG Marriage Certificate Root Folder:** [{cur_mar_drv['root_folder_url']}]({cur_mar_drv['root_folder_url']})\n"
-            f"- **Scanned JPEGs Upload Folder (Zero App Storage):** [{cur_mar_drv['images_folder_url']}]({cur_mar_drv['images_folder_url']})\n"
-            f"- **Generated Marriage Certificates Folder (Zero App Storage):** [{cur_mar_drv['certificates_folder_url']}]({cur_mar_drv['certificates_folder_url']})"
-        )
-        st.divider()
-        st.markdown("##### C. Master Marriage Excel")
-        st.markdown(
-            f"- **Master Marriage Workbook (`MARRIAGE CERT.xlsx`):** [{cur_mar_drv['workbook_url']}]({cur_mar_drv['workbook_url']})"
-        )
-        with st.form("mar_drive_storage_links_settings_form"):
-            st.markdown("###### 🔗 Configure Marriage Google Drive Upload Links (Para Hindi Mapuno ang App Storage)")
-            mc1, mc2 = st.columns(2)
-            with mc1:
-                in_mar_root = st.text_input("📁 Marriage Root Folder Link / ID:", value=cur_mar_drv["root_folder_url"])
-                in_mar_imgs = st.text_input("📸 Marriage Certificate JPEG Upload Folder Link / ID:", value=cur_mar_drv["images_folder_url"])
-            with mc2:
-                in_mar_wb = st.text_input("📙 Master Marriage Excel Link / ID:", value=cur_mar_drv["workbook_url"])
-                in_mar_cert = st.text_input("📜 Generated Marriage Certificates Folder Link / ID:", value=cur_mar_drv["certificates_folder_url"])
-            if st.form_submit_button("💾 Save Marriage Google Drive Upload Links", type="primary", use_container_width=True):
-                save_sacramental_drive_links_config({
-                    "MARRIAGE_ROOT_FOLDER_ID": in_mar_root,
-                    "MARRIAGE_WORKBOOK_FILE_ID": in_mar_wb,
-                    "MARRIAGE_IMAGES_FOLDER_ID": in_mar_imgs,
-                    "MARRIAGE_CERTIFICATES_FOLDER_ID": in_mar_cert,
-                })
-                st.cache_resource.clear()
-                st.success("✅ Na-save na ang Google Drive Upload Links para sa Marriage Certificates!")
-                st.rerun()
-        st.divider()
-        st.markdown("##### D. Record Synchronization")
-        st.markdown(
-            f"- **Sync Status:** Connected & Active | **Total Marriage Records Imported:** **{dyn_mar_total:,}** records (**{dyn_mar_jpegs:,}** linked JPEG scans) | **Last Sync:** `{last_mar_sync_str}`"
-        )
-        if st.button(f"🔄 Manual Sync Marriage Records & JPEGs from Google Drive ({dyn_mar_total:,} Records)", use_container_width=True, type="primary", key="mar_top_sync_drive_btn"):
-            with st.spinner("Ini-index ang MARRIAGE CERTIFICATE JPEG folder at MARRIAGE CERT.xlsx nang ligtas sa RAM..."):
-                sync_res = inspect_or_sync_large_marriage_workbook(
-                    db=db,
-                    drive_mgr=drive_mgr,
-                    workbook_file_id=DEFAULT_MARRIAGE_WORKBOOK_FILE_ID,
-                    images_folder_id=DEFAULT_MARRIAGE_IMAGES_FOLDER_ID,
-                    actor=user,
-                )
-                if sync_res.get("ok"):
-                    st.session_state["mar_last_drive_sync_ts"] = _time_mod.strftime("%Y-%m-%d %I:%M:%S %p")
-                    st.success(sync_res.get("message", "Drive sync complete!"))
-                else:
-                    st.warning(sync_res.get("message", "Drive sync skipped."))
-        st.divider()
-        st.markdown("##### E. Account Actions")
-        if st.button("🔒 Sign Out / Logout (CTG MARRIAGE CERTIFICATE)", use_container_width=True, key="mar_lock_vault_btn"):
-            auth_svc.logout(user)
-            st.session_state.pop("bap_master_authenticated", None)
-            st.session_state.pop("bap_auth_user", None)
-            st.rerun()
 
 
 if __name__ == "__main__":

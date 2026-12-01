@@ -733,6 +733,90 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
 
     # Account details, Google Drive folder, Master Baptismal Excel, dynamic record sync, and Sign Out are organized in '⚙️ Baptismal System Information & Storage' at the bottom.
 
+    # ⚙️ COLLAPSIBLE BAPTISMAL SYSTEM INFORMATION & STORAGE DROPDOWN (At the top above page/tab selection)
+    with st.expander("⚙️ Baptismal System Information & Storage", expanded=False):
+        bap_stats_info = hist_svc.get_dashboard_statistics(actor_account_id=account_id)
+        dyn_imported_count = int(bap_stats_info.get("total_historical", 0))
+        last_bap_sync_str = st.session_state.get("bap_last_drive_sync_ts", "Active (Local & Google Drive Repository Ready)")
+
+        st.markdown("##### A. Account Information")
+        st.markdown(
+            f"- **Signed in as:** `ctg.Baptismal.admin` (`{escape_html_text(str(current_user.get('role', 'Master Admin')))}`)"
+        )
+        st.divider()
+        from baptismal.config import get_google_drive_config, save_sacramental_drive_links_config
+        cur_bap_drv = get_google_drive_config()
+        act_bap_root = cur_bap_drv.get("root_folder_id") or DEFAULT_BAPTISMAL_ROOT_FOLDER_ID
+        act_bap_wb = cur_bap_drv.get("workbook_file_id") or DEFAULT_BAPTISMAL_WORKBOOK_FILE_ID
+        act_bap_up = cur_bap_drv.get("upload_folder_id") or act_bap_root
+        act_bap_cert = cur_bap_drv.get("certificates_folder_id") or act_bap_root
+
+        st.markdown("##### B. Google Drive")
+        st.markdown(
+            f"- **CTG Baptismal Records Drive Folder:** [https://drive.google.com/drive/folders/{act_bap_root}](https://drive.google.com/drive/folders/{act_bap_root})\n"
+            f"- **New Baptism Uploads Folder (Zero App Storage):** [https://drive.google.com/drive/folders/{act_bap_up}](https://drive.google.com/drive/folders/{act_bap_up})\n"
+            f"- **Generated Certificates Folder (Zero App Storage):** [https://drive.google.com/drive/folders/{act_bap_cert}](https://drive.google.com/drive/folders/{act_bap_cert})"
+        )
+        st.divider()
+        st.markdown("##### C. Master Baptismal Excel & Direct Workbook Upload")
+        st.markdown(
+            f"- **Master Baptismal Excel:** [https://drive.google.com/file/d/{act_bap_wb}/view](https://drive.google.com/file/d/{act_bap_wb}/view)"
+        )
+        dash_up = st.file_uploader(
+            "O i-upload nang direkta ang OVERALL BAPTISMAL CERTIFICATE LIST.xlsx:",
+            type=["xlsx"],
+            key="dash_quick_xlsx_up",
+        )
+        if dash_up and st.button("📥 I-load ang Historical Records Ngayon", type="primary", key="bap_info_load_xlsx_btn"):
+            cnt = hist_svc.import_sheet1_from_excel_bytes(dash_up.read())
+            st.success(f"✅ Na-load ang {cnt} historical records!")
+            st.rerun()
+
+        if str(current_user.get("role", "")) == "Master Admin":
+            with st.form("bap_drive_storage_links_settings_form"):
+                st.markdown("###### 🔗 Configure Baptismal Google Drive Upload Links (Para Hindi Mapuno ang App Storage)")
+                bc1, bc2 = st.columns(2)
+                with bc1:
+                    in_bap_root = st.text_input("📁 Baptismal Root Folder Link / ID:", value=f"https://drive.google.com/drive/folders/{act_bap_root}")
+                    in_bap_up = st.text_input("📤 New Baptism Images Upload Folder Link / ID:", value=f"https://drive.google.com/drive/folders/{act_bap_up}")
+                with bc2:
+                    in_bap_wb = st.text_input("📗 Master Baptismal Excel Link / ID:", value=f"https://drive.google.com/file/d/{act_bap_wb}/view")
+                    in_bap_cert = st.text_input("📜 Generated Baptismal Certificates Folder Link / ID:", value=f"https://drive.google.com/drive/folders/{act_bap_cert}")
+                if st.form_submit_button("💾 Save Baptismal Google Drive Upload Links", type="primary", use_container_width=True):
+                    save_sacramental_drive_links_config({
+                        "BAPTISMAL_ROOT_FOLDER_ID": in_bap_root,
+                        "BAPTISMAL_WORKBOOK_FILE_ID": in_bap_wb,
+                        "BAPTISMAL_UPLOAD_FOLDER_ID": in_bap_up,
+                        "BAPTISMAL_CERTIFICATES_FOLDER_ID": in_bap_cert,
+                    })
+                    st.cache_resource.clear()
+                    st.success("✅ Na-save na ang Google Drive Upload Links para sa Baptismal Certificates!")
+                    st.rerun()
+            if st.button("🧹 Linisin ang Local App Storage (Clear Pushed File Blobs & Local Backups)", use_container_width=True, key="bap_clean_local_storage_btn"):
+                clean_res = svc["backup"].cleanup_local_sacramental_storage()
+                st.success(f"✅ Nalinis na ang local storage ({clean_res['pruned_backups']} backups pruned, {clean_res['removed_local_files']} temp files removed)!")
+        st.divider()
+        st.markdown("##### D. Record Synchronization")
+        st.markdown(
+            f"- **Sync Status:** Connected & Active | **Total Historical Records from Google Drive:** **{dyn_imported_count:,}** imported records | **Last Sync:** `{escape_html_text(str(last_bap_sync_str))}`"
+        )
+        if st.button(f"🔄 Manual Sync Historical Records from Google Drive ({dyn_imported_count:,} Records)", use_container_width=True, type="primary", key="bap_top_sync_drive_btn"):
+            with st.spinner("Binabasa ang OVERALL BAPTISMAL CERTIFICATE LIST.xlsx mula sa Google Drive..."):
+                ok_s, cnt_s, msg_s = hist_svc.auto_sync_from_drive_or_disk(drive_mgr, force=True)
+                if ok_s:
+                    st.session_state["bap_last_drive_sync_ts"] = datetime.now().strftime("%Y-%m-%d %I:%M:%S %p")
+                    st.success(f"✅ {msg_s}")
+                    st.rerun()
+                else:
+                    st.warning(redact_sensitive_text(msg_s))
+        st.divider()
+        st.markdown("##### E. Account Actions")
+        if st.button("🔒 Sign Out / Logout (CTG BAPTISMAL RECORDS)", use_container_width=True, key="bap_sign_out_btn"):
+            auth_svc.logout(current_user)
+            st.session_state.pop("bap_master_authenticated", None)
+            st.session_state.pop("bap_auth_user", None)
+            st.rerun()
+
     preview_options = ["👑 Master Admin Central Hub (All 9 Parishes & BOOK 1–9 Archive)"] + [
         f"⛪ {p} — Parish Leader Admin Dashboard (Leader View)" for p in OFFICIAL_NINE_PARISHES
     ]
@@ -811,15 +895,10 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
     with tab_dash:
         stats = hist_svc.get_dashboard_statistics(actor_account_id=account_id)
         if stats["total_historical"] == 0:
-            st.warning(
-                "📥 **Wala pang naka-load na Historical Records sa local database.** Buksan ang **'⚙️ Baptismal System Information & Storage'** sa ibaba upang mag-sync mula sa Google Drive "
-                "o i-upload ang `OVERALL BAPTISMAL CERTIFICATE LIST.xlsx` dito!"
+            st.info(
+                "📥 **Wala pang naka-load na Historical Records sa local database.** Buksan ang **'⚙️ Baptismal System Information & Storage'** sa itaas upang mag-sync mula sa Google Drive "
+                "o i-upload ang `OVERALL BAPTISMAL CERTIFICATE LIST.xlsx`."
             )
-            dash_up = st.file_uploader("O i-upload nang direkta ang OVERALL BAPTISMAL CERTIFICATE LIST.xlsx:", type=["xlsx"], key="dash_quick_xlsx_up")
-            if dash_up and st.button("📥 I-load ang Historical Records Ngayon", type="primary"):
-                cnt = hist_svc.import_sheet1_from_excel_bytes(dash_up.read())
-                st.success(f"✅ Na-load ang {cnt} historical records!")
-                st.rerun()
 
         c1, c2, c3, c4 = st.columns(4)
         c1.metric("Historical Records (9 Parishes Scope)", stats["total_historical"])
@@ -848,6 +927,19 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
         if "bap_quick_num" not in st.session_state:
             st.session_state["bap_quick_num"] = 1
 
+        # Apply pending filter updates BEFORE any search widgets are instantiated
+        # to prevent streamlit.errors.StreamlitWidgetAlreadyInstantiatedError
+        if st.session_state.pop("_bap_pending_clear_filters", False):
+            for _fk in ("hist_kw", "hist_f_parish", "hist_f_year", "hist_rid_filter"):
+                st.session_state[_fk] = ""
+            st.session_state["hist_f_book"] = "ALL"
+        if "_bap_pending_quick_num" in st.session_state:
+            _pqn = int(st.session_state.pop("_bap_pending_quick_num"))
+            st.session_state["bap_quick_num"] = _pqn
+            st.session_state["bap_quick_num_input"] = _pqn
+        if "_bap_pending_rid_filter" in st.session_state:
+            st.session_state["hist_rid_filter"] = str(st.session_state.pop("_bap_pending_rid_filter"))
+
         q_c1, q_c2, q_c3, q_c4, q_c5 = st.columns([1.3, 0.55, 0.55, 1.4, 1.2])
         with q_c1:
             quick_num_val = st.number_input(
@@ -862,14 +954,16 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
         with q_c2:
             st.write("")
             if st.button("⬅️ Prev ID", use_container_width=True):
-                st.session_state["bap_quick_num"] = max(1, int(st.session_state["bap_quick_num"]) - 1)
-                st.session_state["hist_rid_filter"] = str(st.session_state["bap_quick_num"])
+                _prev_q = max(1, int(st.session_state["bap_quick_num"]) - 1)
+                st.session_state["_bap_pending_quick_num"] = _prev_q
+                st.session_state["_bap_pending_rid_filter"] = str(_prev_q)
                 st.rerun()
         with q_c3:
             st.write("")
             if st.button("➡️ Next ID", use_container_width=True):
-                st.session_state["bap_quick_num"] = min(5000, int(st.session_state["bap_quick_num"]) + 1)
-                st.session_state["hist_rid_filter"] = str(st.session_state["bap_quick_num"])
+                _next_q = min(5000, int(st.session_state["bap_quick_num"]) + 1)
+                st.session_state["_bap_pending_quick_num"] = _next_q
+                st.session_state["_bap_pending_rid_filter"] = str(_next_q)
                 st.rerun()
         with q_c4:
             rid_filter = st.text_input(
@@ -880,7 +974,7 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
         with q_c5:
             st.write("")
             if st.button(f"🎯 Buksan Agad ang HIST-{int(quick_num_val):05d}", type="primary", use_container_width=True):
-                st.session_state["hist_rid_filter"] = str(int(quick_num_val))
+                st.session_state["_bap_pending_rid_filter"] = str(int(quick_num_val))
                 st.rerun()
 
         fc1, fc2, fc3, fc4, fc5 = st.columns([1.6, 1.0, 0.8, 0.8, 0.7])
@@ -891,9 +985,7 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
         with fc5:
             st.write("")
             if st.button("🧹 Clear Filters", use_container_width=True):
-                for k in ("hist_kw", "hist_f_parish", "hist_f_year", "hist_rid_filter"):
-                    st.session_state[k] = ""
-                st.session_state["hist_f_book"] = "ALL"
+                st.session_state["_bap_pending_clear_filters"] = True
                 st.rerun()
 
         page_num = int(st.number_input("Page (50 records per page):", min_value=1, value=1, step=1))
@@ -1413,81 +1505,6 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
                 "- **Google Drive Visibility:** Compatible with `Restricted` private folders & files via authenticated Drive credentials\n"
                 "- **Parish Isolation:** 9 Official Philippine Parishes strictly isolated server-side (Hong Kong Parish excluded)"
             )
-
-    # ⚙️ COLLAPSIBLE BAPTISMAL SYSTEM INFORMATION & STORAGE DROPDOWN (At the bottom of Baptismal Records)
-    st.divider()
-    with st.expander("⚙️ Baptismal System Information & Storage", expanded=False):
-        bap_stats_info = hist_svc.get_dashboard_statistics(actor_account_id=account_id)
-        dyn_imported_count = int(bap_stats_info.get("total_historical", 0))
-        last_bap_sync_str = st.session_state.get("bap_last_drive_sync_ts", "Active (Local & Google Drive Repository Ready)")
-
-        st.markdown("##### A. Account Information")
-        st.markdown(
-            f"- **Signed in as:** `ctg.Baptismal.admin` (`{escape_html_text(str(current_user.get('role', 'Master Admin')))}`)"
-        )
-        st.divider()
-        from baptismal.config import get_google_drive_config, save_sacramental_drive_links_config
-        cur_bap_drv = get_google_drive_config()
-        act_bap_root = cur_bap_drv.get("root_folder_id") or DEFAULT_BAPTISMAL_ROOT_FOLDER_ID
-        act_bap_wb = cur_bap_drv.get("workbook_file_id") or DEFAULT_BAPTISMAL_WORKBOOK_FILE_ID
-        act_bap_up = cur_bap_drv.get("upload_folder_id") or act_bap_root
-        act_bap_cert = cur_bap_drv.get("certificates_folder_id") or act_bap_root
-
-        st.markdown("##### B. Google Drive")
-        st.markdown(
-            f"- **CTG Baptismal Records Drive Folder:** [https://drive.google.com/drive/folders/{act_bap_root}](https://drive.google.com/drive/folders/{act_bap_root})\n"
-            f"- **New Baptism Uploads Folder (Zero App Storage):** [https://drive.google.com/drive/folders/{act_bap_up}](https://drive.google.com/drive/folders/{act_bap_up})\n"
-            f"- **Generated Certificates Folder (Zero App Storage):** [https://drive.google.com/drive/folders/{act_bap_cert}](https://drive.google.com/drive/folders/{act_bap_cert})"
-        )
-        st.divider()
-        st.markdown("##### C. Master Baptismal Excel")
-        st.markdown(
-            f"- **Master Baptismal Excel:** [https://drive.google.com/file/d/{act_bap_wb}/view](https://drive.google.com/file/d/{act_bap_wb}/view)"
-        )
-        if str(current_user.get("role", "")) == "Master Admin":
-            with st.form("bap_drive_storage_links_settings_form"):
-                st.markdown("###### 🔗 Configure Baptismal Google Drive Upload Links (Para Hindi Mapuno ang App Storage)")
-                bc1, bc2 = st.columns(2)
-                with bc1:
-                    in_bap_root = st.text_input("📁 Baptismal Root Folder Link / ID:", value=f"https://drive.google.com/drive/folders/{act_bap_root}")
-                    in_bap_up = st.text_input("📤 New Baptism Images Upload Folder Link / ID:", value=f"https://drive.google.com/drive/folders/{act_bap_up}")
-                with bc2:
-                    in_bap_wb = st.text_input("📗 Master Baptismal Excel Link / ID:", value=f"https://drive.google.com/file/d/{act_bap_wb}/view")
-                    in_bap_cert = st.text_input("📜 Generated Baptismal Certificates Folder Link / ID:", value=f"https://drive.google.com/drive/folders/{act_bap_cert}")
-                if st.form_submit_button("💾 Save Baptismal Google Drive Upload Links", type="primary", use_container_width=True):
-                    save_sacramental_drive_links_config({
-                        "BAPTISMAL_ROOT_FOLDER_ID": in_bap_root,
-                        "BAPTISMAL_WORKBOOK_FILE_ID": in_bap_wb,
-                        "BAPTISMAL_UPLOAD_FOLDER_ID": in_bap_up,
-                        "BAPTISMAL_CERTIFICATES_FOLDER_ID": in_bap_cert,
-                    })
-                    st.cache_resource.clear()
-                    st.success("✅ Na-save na ang Google Drive Upload Links para sa Baptismal Certificates!")
-                    st.rerun()
-            if st.button("🧹 Linisin ang Local App Storage (Clear Pushed File Blobs & Local Backups)", use_container_width=True, key="bap_clean_local_storage_btn"):
-                clean_res = svc["backup"].cleanup_local_sacramental_storage()
-                st.success(f"✅ Nalinis na ang local storage ({clean_res['pruned_backups']} backups pruned, {clean_res['removed_local_files']} temp files removed)!")
-        st.divider()
-        st.markdown("##### D. Record Synchronization")
-        st.markdown(
-            f"- **Sync Status:** Connected & Active | **Total Historical Records from Google Drive:** **{dyn_imported_count:,}** imported records | **Last Sync:** `{escape_html_text(str(last_bap_sync_str))}`"
-        )
-        if st.button(f"🔄 Manual Sync Historical Records from Google Drive ({dyn_imported_count:,} Records)", use_container_width=True, type="primary", key="bap_bottom_sync_drive_btn"):
-            with st.spinner("Binabasa ang OVERALL BAPTISMAL CERTIFICATE LIST.xlsx mula sa Google Drive..."):
-                ok_s, cnt_s, msg_s = hist_svc.auto_sync_from_drive_or_disk(drive_mgr, force=True)
-                if ok_s:
-                    st.session_state["bap_last_drive_sync_ts"] = datetime.now().strftime("%Y-%m-%d %I:%M:%S %p")
-                    st.success(f"✅ {msg_s}")
-                    st.rerun()
-                else:
-                    st.warning(redact_sensitive_text(msg_s))
-        st.divider()
-        st.markdown("##### E. Account Actions")
-        if st.button("🔒 Sign Out / Logout (CTG BAPTISMAL RECORDS)", use_container_width=True, key="bap_sign_out_btn"):
-            auth_svc.logout(current_user)
-            st.session_state.pop("bap_master_authenticated", None)
-            st.session_state.pop("bap_auth_user", None)
-            st.rerun()
 
 
 if __name__ == "__main__":
