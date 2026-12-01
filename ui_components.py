@@ -56,6 +56,20 @@ DESIGN_TOKENS: Dict[str, str] = {
     "danger": "#EF4444",
 }
 
+
+# Centralized Parish Census Google Drive Configuration (Unconfigured / empty until new replacement IDs are provided)
+CENSUS_DRIVE_FOLDER_ID: str = ""
+CENSUS_MASTER_WORKBOOK_ID: str = ""
+CENSUS_EXPORT_FOLDER_ID: str = ""
+
+MOBILE_MODULE_NAMES: List[str] = [
+    "Parish Operations & Reports",
+    "Census & Member Directory",
+    "Sacramental Certificates",
+    "Admin Control & Queue",
+    "Community & System",
+]
+
 DEVICE_PREVIEW_OPTIONS: List[str] = [
     "Desktop Preview",
     "Tablet Preview",
@@ -307,8 +321,36 @@ def inject_enterprise_theme_css() -> None:
             min-width: 22% !important;
             flex: 1 1 22% !important;
         }}
+        .ctg-mobile-hide-artwork {{
+            display: none !important;
+        }}
+        .ctg-ui-card, .ctg-metric-card, .full-text-card {{
+            padding: 8px 10px !important;
+            border-width: 1px !important;
+            border-radius: 8px !important;
+            min-height: auto !important;
+        }}
+        .ctg-metric-value {{
+            font-size: 15px !important;
+            line-height: 1.3 !important;
+        }}
+        .ctg-metric-label {{
+            font-size: 11.5px !important;
+        }}
+        .ctg-metric-sub, .stCaption {{
+            font-size: 12.5px !important;
+        }}
+        .stSelectbox label, .stTextInput label {{
+            font-size: 13.5px !important;
+        }}
+        .stButton > button, .stDownloadButton > button {{
+            min-height: 40px !important;
+            font-size: 13.5px !important;
+            border-radius: 8px !important;
+            padding: 6px 10px !important;
+        }}
         section.main h1 {{
-            font-size: 1.12rem !important;
+            font-size: 20px !important;
             line-height: 1.35 !important;
             margin-top: 0.35rem !important;
             margin-bottom: 0.45rem !important;
@@ -719,6 +761,77 @@ def inject_enterprise_theme_css() -> None:
         /* 7. Whole-App Simulated Device View CSS (when Tablet Preview or Mobile Phone Preview is selected) */
         {simulated_viewport_css}
 
+        /* 7b. Exact Mobile Typography & Compact Card Rules (Mobile <= 767px and Tablet 768px–1023px) */
+        @media (max-width: 767px) {{
+            section[data-testid="stSidebar"] {{
+                display: none !important;
+            }}
+            .ctg-mobile-hide-artwork {{
+                display: none !important;
+            }}
+            section.main h1 {{
+                font-size: 20px !important;
+                line-height: 1.32 !important;
+                text-transform: none !important;
+                word-break: break-word !important;
+                overflow-wrap: anywhere !important;
+            }}
+            section.main h2, section.main h3, .ctg-section-banner {{
+                font-size: 16px !important;
+                line-height: 1.35 !important;
+                text-transform: none !important;
+                word-break: break-word !important;
+                overflow-wrap: anywhere !important;
+            }}
+            section.main h4, section.main h5, .ctg-metric-value {{
+                font-size: 15px !important;
+                line-height: 1.34 !important;
+                word-break: break-word !important;
+            }}
+            section.main p, section.main li, .full-text-card {{
+                font-size: 14px !important;
+                line-height: 1.42 !important;
+            }}
+            .stCaption, .ctg-metric-sub, small {{
+                font-size: 12.5px !important;
+                line-height: 1.35 !important;
+            }}
+            .stSelectbox label, .stTextInput label, .stNumberInput label {{
+                font-size: 13.5px !important;
+                line-height: 1.32 !important;
+            }}
+            .ctg-metric-label {{
+                font-size: 11.5px !important;
+                line-height: 1.28 !important;
+            }}
+            .ctg-ui-card, .ctg-metric-card, .full-text-card {{
+                padding: 8px 10px !important;
+                border-width: 1px !important;
+                border-radius: 8px !important;
+                min-height: auto !important;
+            }}
+            .stButton > button, .stDownloadButton > button {{
+                min-height: 40px !important;
+                font-size: 13.5px !important;
+                border-radius: 8px !important;
+                padding: 6px 10px !important;
+            }}
+        }}
+        @media (min-width: 768px) and (max-width: 1023px) {{
+            section.main [data-testid="stHorizontalBlock"] {{
+                flex-wrap: wrap !important;
+                gap: 8px !important;
+            }}
+            section.main [data-testid="column"] {{
+                min-width: 47% !important;
+                flex: 1 1 47% !important;
+            }}
+            .ctg-ui-card, .ctg-metric-card {{
+                padding: 10px 12px !important;
+                border-radius: 8px !important;
+            }}
+        }}
+
         /* 8. TABLET RESPONSIVE STRATEGY (Real Tablet Screen 641px – 1024px) */
         @media (max-width: 1024px) {{
             section.main > div.block-container,
@@ -868,11 +981,33 @@ def render_module_page_header(
     scope_label: str = "",
     badge_label: str = "Active Module",
 ) -> None:
-    """Renders a unified enterprise header card across all application modules and panels."""
+    """Renders a unified enterprise header card across all application modules and panels (compact text-only on mobile without large decorative logo image)."""
     t = DESIGN_TOKENS
+    dev_mode = get_active_device_view_mode()
+    if dev_mode == "Mobile Phone Preview":
+        sub_m = (
+            f"<div style='font-size:12.5px;color:{t['muted_text']};margin-top:2px;line-height:1.35;'>{_esc(subtitle)}</div>"
+            if subtitle
+            else ""
+        )
+        scope_m = (
+            f"<span style='font-size:11.5px;color:{t['soft_gold']};font-weight:700;'>{_esc(scope_label)}</span>"
+            if scope_label
+            else ""
+        )
+        st.markdown(
+            f"<div style='background-color:{t['topbar_navy']};border:1px solid {t['border']};border-left:3px solid {t['accent_gold']};"
+            f"border-radius:8px;padding:8px 10px;margin-bottom:8px;'>"
+            f"<div style='display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;'>"
+            f"<div style='font-size:18px;font-weight:800;color:{t['text']};line-height:1.28;word-break:break-word;'>{_esc(title)}</div>"
+            f"{scope_m}</div>"
+            f"{sub_m}</div>",
+            unsafe_allow_html=True,
+        )
+        return
     if logo_b64:
         logo_el = (
-            f"<img src='data:{logo_mime};base64,{logo_b64}' alt='CTG Logo' "
+            f"<img class='ctg-mobile-hide-artwork' src='data:{logo_mime};base64,{logo_b64}' alt='CTG Logo' "
             f"style='width:46px;height:46px;min-width:46px;object-fit:cover;border-radius:50%;"
             f"border:2px solid {t['accent_gold']};flex-shrink:0;' />"
         )
@@ -1141,6 +1276,216 @@ def _render_user_profile_popover_body(
             on_logout()
 
 
+
+def render_census_drive_configuration(
+    census_drive_folder_id: str = "",
+    census_master_workbook_id: str = "",
+    census_export_folder_id: str = "",
+    is_admin: bool = True,
+) -> bool:
+    """
+    Renders the centralized Parish Census Google Drive configuration status.
+    Returns True only when CENSUS_MASTER_WORKBOOK_ID or CENSUS_DRIVE_FOLDER_ID is configured.
+    When unconfigured, shows a clear 'Google Drive file not yet configured' message to authorized
+    administrators without crashing the application or attempting sync with old IDs.
+    """
+    t = DESIGN_TOKENS
+    eff_folder = str(census_drive_folder_id or CENSUS_DRIVE_FOLDER_ID or "").strip()
+    eff_workbook = str(census_master_workbook_id or CENSUS_MASTER_WORKBOOK_ID or "").strip()
+    eff_export = str(census_export_folder_id or CENSUS_EXPORT_FOLDER_ID or "").strip()
+    is_configured = bool(eff_workbook or eff_folder)
+
+    if not is_configured:
+        if is_admin and st is not None:
+            st.markdown(
+                f"<div style='background-color:{t['card_bg']};border:1px solid {t['warning']};"
+                f"border-left:4px solid {t['warning']};border-radius:8px;padding:8px 12px;margin-bottom:8px;font-size:13px;'>"
+                f"<strong style='color:#FBBF24;'>⚠️ Google Drive file not yet configured</strong><br>"
+                f"<span style='color:{t['muted_text']};font-size:12px;'>"
+                f"Parish Census &amp; Member Directory Google Drive links have been cleared for replacement. "
+                f"Local Census search, family records, and Excel export remain 100% active. "
+                f"Configure <code>CENSUS_DRIVE_FOLDER_ID</code>, <code>CENSUS_MASTER_WORKBOOK_ID</code>, and "
+                f"<code>CENSUS_EXPORT_FOLDER_ID</code> when replacement Drive files are ready.</span>"
+                f"</div>",
+                unsafe_allow_html=True,
+            )
+        return False
+    return True
+
+
+def render_mobile_navigation(
+    user_role: str = "Master Admin",
+    login_role: str = "",
+    current_app_mode: str = "",
+) -> str:
+    """
+    MOBILE PHONE ONLY: Replaces the long vertical sidebar with TWO compact dropdowns:
+    - DROPDOWN 1 — SELECT MODULE (Parish Operations & Reports, Census & Member Directory,
+      Sacramental Certificates, Admin Control & Queue, Community & System)
+    - DROPDOWN 2 — SELECT PAGE (Dynamically displays only the available pages belonging to the selected module)
+    Selecting a page opens its actual existing application route and preserves active page selection.
+    """
+    state = _get_state_dict()
+    eff_role = str(user_role or state.get("user_role", "Master Admin") or "Master Admin")
+    eff_login = str(login_role or state.get("login_role", eff_role) or eff_role)
+    eff_mode = str(current_app_mode or state.get("current_nav_page", PAGE_ID_TO_APP_MODE["weekly_report"]))
+
+    groups = get_role_navigation_groups(user_role=eff_role, login_role=eff_login)
+    module_names: List[str] = []
+    module_to_items: Dict[str, List[Dict[str, str]]] = {}
+    page_id_to_module: Dict[str, str] = {}
+
+    for idx, grp in enumerate(groups):
+        clean_mod_name = MOBILE_MODULE_NAMES[idx] if idx < len(MOBILE_MODULE_NAMES) else grp["title"]
+        module_names.append(clean_mod_name)
+        module_to_items[clean_mod_name] = grp["items"]
+        for it in grp["items"]:
+            page_id_to_module[it["page_id"]] = clean_mod_name
+
+    active_page_id = APP_MODE_TO_PAGE_ID.get(eff_mode, "weekly_report")
+    active_mod_name = page_id_to_module.get(active_page_id, module_names[0])
+
+    last_synced_mode = state.get("_ctg_mob_nav_last_synced_mode")
+    if last_synced_mode != eff_mode:
+        state["ctg_mobile_nav_module_select"] = active_mod_name
+        active_items = module_to_items.get(active_mod_name, [])
+        matched_lbl = next((it["label"] for it in active_items if it["page_id"] == active_page_id), None)
+        if matched_lbl:
+            state["ctg_mobile_nav_page_select"] = matched_lbl
+        elif active_items:
+            state["ctg_mobile_nav_page_select"] = active_items[0]["label"]
+        state["_ctg_mob_nav_last_synced_mode"] = eff_mode
+
+    if state.get("ctg_mobile_nav_module_select") not in module_names:
+        state["ctg_mobile_nav_module_select"] = active_mod_name
+
+    if st is None:
+        return eff_mode
+
+    def _on_mob_module_change() -> None:
+        st_d = _get_state_dict()
+        picked_mod = str(st_d.get("ctg_mobile_nav_module_select", module_names[0]))
+        mod_items = module_to_items.get(picked_mod, [])
+        if mod_items:
+            first_item = mod_items[0]
+            st_d["ctg_mobile_nav_page_select"] = first_item["label"]
+            target_route = PAGE_ID_TO_APP_MODE[first_item["page_id"]]
+            st_d["current_nav_page"] = target_route
+            st_d["_ctg_mob_nav_last_synced_mode"] = target_route
+
+    def _on_mob_page_change() -> None:
+        st_d = _get_state_dict()
+        picked_mod = str(st_d.get("ctg_mobile_nav_module_select", module_names[0]))
+        picked_lbl = str(st_d.get("ctg_mobile_nav_page_select", ""))
+        mod_items = module_to_items.get(picked_mod, [])
+        for it in mod_items:
+            if it["label"] == picked_lbl:
+                target_route = PAGE_ID_TO_APP_MODE[it["page_id"]]
+                st_d["current_nav_page"] = target_route
+                st_d["_ctg_mob_nav_last_synced_mode"] = target_route
+                break
+
+    nav_c1, nav_c2 = st.columns(2)
+    with nav_c1:
+        selected_module = st.selectbox(
+            "1. Select Module:",
+            module_names,
+            key="ctg_mobile_nav_module_select",
+            on_change=_on_mob_module_change,
+        )
+    avail_pages = module_to_items.get(selected_module, [])
+    avail_page_labels = [it["label"] for it in avail_pages]
+    if avail_page_labels and state.get("ctg_mobile_nav_page_select") not in avail_page_labels:
+        state["ctg_mobile_nav_page_select"] = avail_page_labels[0]
+
+    with nav_c2:
+        selected_page_lbl = st.selectbox(
+            "2. Select Page:",
+            avail_page_labels if avail_page_labels else ["Weekly Report & Monitoring"],
+            key="ctg_mobile_nav_page_select",
+            on_change=_on_mob_page_change,
+        )
+
+    for it in avail_pages:
+        if it["label"] == selected_page_lbl:
+            target_mode = PAGE_ID_TO_APP_MODE[it["page_id"]]
+            if target_mode != state.get("current_nav_page") and eff_mode != PAGE_ID_TO_APP_MODE["home_overview"]:
+                state["current_nav_page"] = target_mode
+                state["_ctg_mob_nav_last_synced_mode"] = target_mode
+                st.rerun()
+            break
+
+    return str(state.get("current_nav_page", eff_mode))
+
+
+def render_tablet_navigation(
+    user_role: str = "Master Admin",
+    login_role: str = "",
+    current_app_mode: str = "",
+) -> str:
+    """
+    TABLET VIEW (768px–1023px / Tablet Preview): Renders a compact collapsible navigation
+    drawer/popover so tablet screens have their own dedicated compact navigation layout.
+    """
+    state = _get_state_dict()
+    eff_role = str(user_role or state.get("user_role", "Master Admin") or "Master Admin")
+    eff_login = str(login_role or state.get("login_role", eff_role) or eff_role)
+    eff_mode = str(current_app_mode or state.get("current_nav_page", PAGE_ID_TO_APP_MODE["weekly_report"]))
+    groups = get_role_navigation_groups(user_role=eff_role, login_role=eff_login)
+    active_page_id = APP_MODE_TO_PAGE_ID.get(eff_mode, "home_overview")
+
+    if st is None:
+        return eff_mode
+
+    for grp in groups:
+        grp_page_ids = {it["page_id"] for it in grp["items"]}
+        is_grp_active = active_page_id in grp_page_ids
+        with st.expander(grp["title"], expanded=is_grp_active):
+            t_cols = st.columns(2)
+            for idx, it in enumerate(grp["items"]):
+                pid = it["page_id"]
+                is_cur = (pid == active_page_id)
+                lbl = f"▸ {it['label']}" if is_cur else it["label"]
+                with t_cols[idx % 2]:
+                    if st.button(
+                        lbl,
+                        key=f"tab_nav_item_{grp['group_id']}_{pid}",
+                        use_container_width=True,
+                        type="primary" if is_cur else "secondary",
+                    ):
+                        target_mode = PAGE_ID_TO_APP_MODE[pid]
+                        if target_mode != state.get("current_nav_page"):
+                            state["current_nav_page"] = target_mode
+                        st.rerun()
+    return str(state.get("current_nav_page", eff_mode))
+
+
+def render_mobile_profile(
+    username: str,
+    display_name: str,
+    role: str,
+    assigned_scope: str,
+    online_leaders: List[Dict[str, Any]],
+    parish_monitor_items: Optional[List[Dict[str, Any]]],
+    on_open_profile: Callable[[], None],
+    on_logout: Callable[[], None],
+) -> None:
+    """
+    Renders a compact mobile profile dropdown containing user name, role, parish information,
+    and authorized Master Admin device preview controls without any oversized profile-image block.
+    """
+    _render_user_profile_popover_body(
+        username=username,
+        display_name=display_name,
+        role=role,
+        assigned_scope=assigned_scope,
+        online_leaders=online_leaders,
+        parish_monitor_items=parish_monitor_items,
+        on_open_profile=on_open_profile,
+        on_logout=on_logout,
+    )
+
+
 def _render_sidebar_navigation_dropdown_popover_body(
     display_name: str,
     role: str,
@@ -1254,33 +1599,33 @@ def render_global_topbar(
     with st.container(border=True):
         st.markdown('<div id="ctg-sticky-top-header-marker" style="display:none;"></div>', unsafe_allow_html=True)
 
-        if dev_mode in ("Mobile Phone Preview", "Tablet Preview"):
+        if dev_mode == "Mobile Phone Preview":
+            small_logo_html = (
+                f"<img src='data:image/png;base64,{logo_b64}' alt='CTG' "
+                f"style='width:24px;height:24px;border-radius:50%;object-fit:cover;border:1px solid {t['accent_gold']};flex-shrink:0;' />"
+                if logo_b64
+                else f"<div style='width:24px;height:24px;border-radius:50%;background-color:{t['primary']};border:1px solid {t['accent_gold']};"
+                     f"display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:900;color:{t['soft_gold']};flex-shrink:0;'>CTG</div>"
+            )
             st.markdown(
                 f"<div style='background-color:{t['topbar_cell_bg']};border:1px solid {t['accent_gold']};"
-                f"border-radius:8px;padding:7px 10px;margin-bottom:6px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;'>"
-                f"<div style='display:flex;align-items:center;gap:8px;min-width:0;flex:1;'>"
-                f"{logo_html}"
-                f"<div style='min-width:0;line-height:1.2;'>"
-                f"<div style='font-size:0.90rem;font-weight:900;color:{t['text']};word-break:break-word;'>Church of the Temple of God</div>"
-                f"<div style='font-size:0.66rem;color:{t['soft_gold']};font-weight:700;'>One Church &bull; One Faith &bull; One Family</div>"
+                f"border-radius:8px;padding:6px 8px;margin-bottom:6px;display:flex;align-items:center;justify-content:space-between;gap:6px;'>"
+                f"<div style='display:flex;align-items:center;gap:6px;min-width:0;flex:1;'>"
+                f"{small_logo_html}"
+                f"<div style='min-width:0;line-height:1.15;'>"
+                f"<div style='font-size:14px;font-weight:800;color:{t['text']};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'>CTG Ministries</div>"
+                f"<div style='font-size:11px;color:{t['soft_gold']};font-weight:700;'>{_esc(assigned_scope)}</div>"
                 f"</div></div>"
                 f"<div style='text-align:right;flex-shrink:0;line-height:1.15;'>"
-                f"<div style='font-size:0.68rem;font-weight:800;color:{status_fg};'>● Online</div>"
-                f"<div style='font-size:0.60rem;color:{t['muted_text']};'>{_esc(ph_datetime_str)}</div>"
+                f"<div style='font-size:11.5px;font-weight:800;color:{status_fg};'>● Online</div>"
                 f"</div></div>",
                 unsafe_allow_html=True,
             )
             mc1, mc2, mc3, mc4 = st.columns(4)
             with mc1:
-                with st.popover("◧ ❯", use_container_width=True, help="Open sidebar navigation panel"):
-                    _render_sidebar_navigation_dropdown_popover_body(
-                        display_name=display_name,
-                        role=role,
-                        assigned_scope=assigned_scope,
-                        logo_b64=logo_b64,
-                        on_refresh=on_refresh,
-                        on_logout=on_logout,
-                    )
+                if st.button("🏠", key="top_navbar_mobile_home_btn", use_container_width=True, help="Role Overview Dashboard"):
+                    _get_state_dict()["current_nav_page"] = PAGE_ID_TO_APP_MODE["home_overview"]
+                    st.rerun()
             with mc2:
                 with st.popover(f"🔔 {unread_count}", use_container_width=True):
                     _render_notifications_popover_body(
@@ -1291,6 +1636,49 @@ def render_global_topbar(
                     on_refresh()
                     st.rerun()
             with mc4:
+                with st.popover(user_pill_lbl, use_container_width=True):
+                    render_mobile_profile(
+                        username, display_name, role, assigned_scope, online_leaders, parish_monitor_items, on_open_profile, on_logout
+                    )
+            render_mobile_navigation(
+                user_role=role,
+                login_role=str(_get_state_dict().get("login_role", role) or role),
+                current_app_mode=str(_get_state_dict().get("current_nav_page", PAGE_ID_TO_APP_MODE["weekly_report"])),
+            )
+        elif dev_mode == "Tablet Preview":
+            st.markdown(
+                f"<div style='background-color:{t['topbar_cell_bg']};border:1px solid {t['accent_gold']};"
+                f"border-radius:8px;padding:7px 10px;margin-bottom:6px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;'>"
+                f"<div style='display:flex;align-items:center;gap:8px;min-width:0;flex:1;'>"
+                f"{logo_html}"
+                f"<div style='min-width:0;line-height:1.2;'>"
+                f"<div style='font-size:0.92rem;font-weight:900;color:{t['text']};'>Church of the Temple of God</div>"
+                f"<div style='font-size:0.68rem;color:{t['soft_gold']};font-weight:700;'>One Church &bull; One Faith &bull; One Family</div>"
+                f"</div></div>"
+                f"<div style='text-align:right;flex-shrink:0;line-height:1.15;'>"
+                f"<div style='font-size:0.70rem;font-weight:800;color:{status_fg};'>{status_dot}</div>"
+                f"<div style='font-size:0.62rem;color:{t['muted_text']};'>{_esc(ph_datetime_str)}</div>"
+                f"</div></div>",
+                unsafe_allow_html=True,
+            )
+            tc1, tc2, tc3, tc4 = st.columns(4)
+            with tc1:
+                with st.popover("◧ Navigation ▾", use_container_width=True, help="Open compact tablet navigation"):
+                    render_tablet_navigation(
+                        user_role=role,
+                        login_role=str(_get_state_dict().get("login_role", role) or role),
+                        current_app_mode=str(_get_state_dict().get("current_nav_page", PAGE_ID_TO_APP_MODE["weekly_report"])),
+                    )
+            with tc2:
+                with st.popover(f"🔔 {unread_count}", use_container_width=True):
+                    _render_notifications_popover_body(
+                        notifications, unread_count, read_ids, on_mark_all_read, on_delete_notif, on_open_notifications_view
+                    )
+            with tc3:
+                if st.button("🔄 Refresh", key="top_navbar_global_refresh_btn", use_container_width=True, help="Refresh live data"):
+                    on_refresh()
+                    st.rerun()
+            with tc4:
                 with st.popover(user_pill_lbl, use_container_width=True):
                     _render_user_profile_popover_body(
                         username, display_name, role, assigned_scope, online_leaders, parish_monitor_items, on_open_profile, on_logout
@@ -1376,6 +1764,13 @@ def render_global_topbar(
             """,
             height=0,
         )
+
+
+
+
+def render_responsive_header(*args: Any, **kwargs: Any) -> None:
+    """Renders the responsive solid navy top header across Desktop, Tablet, and Mobile views."""
+    render_global_topbar(*args, **kwargs)
 
 
 def render_user_profile_card(

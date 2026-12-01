@@ -37,8 +37,52 @@ class BackupManager:
         with open(path, "w", encoding="utf-8") as f:
             f.write(enc_token)
         harden_file_permissions(path)
+        self._prune_old_local_backups(keep_latest=1)
         self.audit.log_event(actor_id, "ENCRYPTED_BACKUP_CREATED", "SUCCESS", metadata={"backup_path": os.path.basename(path)})
         return path
+
+    def _prune_old_local_backups(self, keep_latest: int = 1) -> int:
+        """Removes older local backup files so app storage never fills up."""
+        removed = 0
+        if not os.path.exists(self.backup_dir):
+            return removed
+        try:
+            files = sorted(
+                [os.path.join(self.backup_dir, fn) for fn in os.listdir(self.backup_dir) if fn.endswith((".enc.xlsx", ".enc.json", ".pdf"))],
+                key=lambda p: os.path.getmtime(p) if os.path.exists(p) else 0,
+                reverse=True,
+            )
+            for old_p in files[max(0, keep_latest):]:
+                try:
+                    os.remove(old_p)
+                    removed += 1
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        return removed
+
+    def cleanup_local_sacramental_storage(self, clear_all_backups: bool = False) -> Dict[str, int]:
+        """Purges already-pushed staged file blobs from SQLite and removes temporary local certificate PDFs/backups."""
+        pruned_backups = self._prune_old_local_backups(keep_latest=0 if clear_all_backups else 1)
+        removed_pdfs = 0
+        for d_cand in ("downloads", "generated_certificates", "marriage_certificates"):
+            if os.path.exists(d_cand):
+                try:
+                    for fn in os.listdir(d_cand):
+                        if fn.lower().endswith((".pdf", ".jpg", ".jpeg", ".png")):
+                            try:
+                                os.remove(os.path.join(d_cand, fn))
+                                removed_pdfs += 1
+                            except Exception:
+                                pass
+                except Exception:
+                    pass
+        try:
+            self.db.execute("UPDATE staged_registration_files SET file_b64 = '' WHERE is_pushed_to_drive = 1")
+        except Exception:
+            pass
+        return {"pruned_backups": pruned_backups, "removed_local_files": removed_pdfs}
 
     @staticmethod
     def read_local_workbook_backup(path: str) -> bytes:

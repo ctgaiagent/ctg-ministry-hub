@@ -1412,15 +1412,47 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
             f"- **Signed in as:** `ctg.Baptismal.admin` (`{escape_html_text(str(current_user.get('role', 'Master Admin')))}`)"
         )
         st.divider()
+        from baptismal.config import get_google_drive_config, save_sacramental_drive_links_config
+        cur_bap_drv = get_google_drive_config()
+        act_bap_root = cur_bap_drv.get("root_folder_id") or DEFAULT_BAPTISMAL_ROOT_FOLDER_ID
+        act_bap_wb = cur_bap_drv.get("workbook_file_id") or DEFAULT_BAPTISMAL_WORKBOOK_FILE_ID
+        act_bap_up = cur_bap_drv.get("upload_folder_id") or act_bap_root
+        act_bap_cert = cur_bap_drv.get("certificates_folder_id") or act_bap_root
+
         st.markdown("##### B. Google Drive")
         st.markdown(
-            f"- **CTG Baptismal Records Drive Folder:** [https://drive.google.com/drive/folders/{DEFAULT_BAPTISMAL_ROOT_FOLDER_ID}](https://drive.google.com/drive/folders/{DEFAULT_BAPTISMAL_ROOT_FOLDER_ID})"
+            f"- **CTG Baptismal Records Drive Folder:** [https://drive.google.com/drive/folders/{act_bap_root}](https://drive.google.com/drive/folders/{act_bap_root})\n"
+            f"- **New Baptism Uploads Folder (Zero App Storage):** [https://drive.google.com/drive/folders/{act_bap_up}](https://drive.google.com/drive/folders/{act_bap_up})\n"
+            f"- **Generated Certificates Folder (Zero App Storage):** [https://drive.google.com/drive/folders/{act_bap_cert}](https://drive.google.com/drive/folders/{act_bap_cert})"
         )
         st.divider()
         st.markdown("##### C. Master Baptismal Excel")
         st.markdown(
-            f"- **Master Baptismal Excel:** [https://drive.google.com/file/d/{DEFAULT_BAPTISMAL_WORKBOOK_FILE_ID}/view](https://drive.google.com/file/d/{DEFAULT_BAPTISMAL_WORKBOOK_FILE_ID}/view)"
+            f"- **Master Baptismal Excel:** [https://drive.google.com/file/d/{act_bap_wb}/view](https://drive.google.com/file/d/{act_bap_wb}/view)"
         )
+        if str(current_user.get("role", "")) == "Master Admin":
+            with st.form("bap_drive_storage_links_settings_form"):
+                st.markdown("###### 🔗 Configure Baptismal Google Drive Upload Links (Para Hindi Mapuno ang App Storage)")
+                bc1, bc2 = st.columns(2)
+                with bc1:
+                    in_bap_root = st.text_input("📁 Baptismal Root Folder Link / ID:", value=f"https://drive.google.com/drive/folders/{act_bap_root}")
+                    in_bap_up = st.text_input("📤 New Baptism Images Upload Folder Link / ID:", value=f"https://drive.google.com/drive/folders/{act_bap_up}")
+                with bc2:
+                    in_bap_wb = st.text_input("📗 Master Baptismal Excel Link / ID:", value=f"https://drive.google.com/file/d/{act_bap_wb}/view")
+                    in_bap_cert = st.text_input("📜 Generated Baptismal Certificates Folder Link / ID:", value=f"https://drive.google.com/drive/folders/{act_bap_cert}")
+                if st.form_submit_button("💾 Save Baptismal Google Drive Upload Links", type="primary", use_container_width=True):
+                    save_sacramental_drive_links_config({
+                        "BAPTISMAL_ROOT_FOLDER_ID": in_bap_root,
+                        "BAPTISMAL_WORKBOOK_FILE_ID": in_bap_wb,
+                        "BAPTISMAL_UPLOAD_FOLDER_ID": in_bap_up,
+                        "BAPTISMAL_CERTIFICATES_FOLDER_ID": in_bap_cert,
+                    })
+                    st.cache_resource.clear()
+                    st.success("✅ Na-save na ang Google Drive Upload Links para sa Baptismal Certificates!")
+                    st.rerun()
+            if st.button("🧹 Linisin ang Local App Storage (Clear Pushed File Blobs & Local Backups)", use_container_width=True, key="bap_clean_local_storage_btn"):
+                clean_res = svc["backup"].cleanup_local_sacramental_storage()
+                st.success(f"✅ Nalinis na ang local storage ({clean_res['pruned_backups']} backups pruned, {clean_res['removed_local_files']} temp files removed)!")
         st.divider()
         st.markdown("##### D. Record Synchronization")
         st.markdown(

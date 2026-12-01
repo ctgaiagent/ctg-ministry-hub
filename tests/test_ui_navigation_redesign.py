@@ -16,6 +16,7 @@ Verifies:
 """
 
 import inspect
+import re
 import unittest
 
 import ui_components
@@ -163,6 +164,188 @@ class TestUINavigationRedesign(unittest.TestCase):
         self.assertIn("mob_lit_officers_wk_sel_", app_src)
         self.assertIn("mob_qwk_dropdown_", app_src)
         self.assertIn("off_cols = st.columns(len(m_disp_weeks))", app_src)
+
+
+
+    def test_two_dropdown_mobile_navigation_and_reusable_functions(self) -> None:
+        self.assertTrue(callable(ui_components.render_mobile_navigation))
+        self.assertTrue(callable(ui_components.render_tablet_navigation))
+        self.assertTrue(callable(ui_components.render_responsive_header))
+        self.assertTrue(callable(ui_components.render_mobile_profile))
+        self.assertTrue(callable(ui_components.render_census_drive_configuration))
+        self.assertEqual(
+            ui_components.MOBILE_MODULE_NAMES,
+            [
+                "Parish Operations & Reports",
+                "Census & Member Directory",
+                "Sacramental Certificates",
+                "Admin Control & Queue",
+                "Community & System",
+            ],
+        )
+        with open("ui_components.py", "r", encoding="utf-8") as f:
+            ui_src = f.read()
+        self.assertIn("ctg_mobile_nav_module_select", ui_src)
+        self.assertIn("ctg_mobile_nav_page_select", ui_src)
+        self.assertIn("1. Select Module:", ui_src)
+        self.assertIn("2. Select Page:", ui_src)
+
+    def test_mobile_typography_and_tablet_desktop_breakpoints(self) -> None:
+        with open("ui_components.py", "r", encoding="utf-8") as f:
+            ui_src = f.read()
+        self.assertIn("@media (max-width: 767px)", ui_src)
+        self.assertIn("@media (min-width: 768px) and (max-width: 1023px)", ui_src)
+        self.assertIn("font-size: 20px !important;", ui_src)
+        self.assertIn("font-size: 16px !important;", ui_src)
+        self.assertIn("font-size: 15px !important;", ui_src)
+        self.assertIn("font-size: 14px !important;", ui_src)
+        self.assertIn("font-size: 12.5px !important;", ui_src)
+        self.assertIn("font-size: 13.5px !important;", ui_src)
+        self.assertIn("font-size: 11.5px !important;", ui_src)
+
+    def test_old_census_drive_links_removed_and_centralized_config(self) -> None:
+        self.assertEqual(ui_components.CENSUS_DRIVE_FOLDER_ID, "")
+        self.assertEqual(ui_components.CENSUS_MASTER_WORKBOOK_ID, "")
+        self.assertEqual(ui_components.CENSUS_EXPORT_FOLDER_ID, "")
+        self.assertFalse(ui_components.render_census_drive_configuration(is_admin=False))
+
+        with open("app.py", "r", encoding="utf-8") as f:
+            app_src = f.read()
+        app_src_no_bundle = re.sub(r'_BAPTISMAL_BUNDLE_B64\s*=\s*"[^"]+"', '_BAPTISMAL_BUNDLE_B64 = ""', app_src)
+        for old_census_id in (
+            "1s-HWF_IxwAq2mIXe5Hs6sqJMrcZPPolj",
+            "1MDIZBfdIGgM9gBZvG04xj2m3zJ5TCfJg",
+            "1RXOTB6iA0jgcsOf1kE8wn3V8DHVduvH0",
+            "1yjxkDNgbyLhfjALMDLr7hQ4dmYOyWr4b",
+        ):
+            self.assertNotIn(old_census_id, app_src_no_bundle, f"Old Census Drive ID {old_census_id} must be removed")
+        self.assertIn("CENSUS_DRIVE_FOLDER_ID", app_src_no_bundle)
+        self.assertIn("CENSUS_MASTER_WORKBOOK_ID", app_src_no_bundle)
+        self.assertIn("CENSUS_EXPORT_FOLDER_ID", app_src_no_bundle)
+        self.assertIn("Google Drive file not yet configured", app_src_no_bundle)
+
+        with open("baptismal/config.py", "r", encoding="utf-8") as fb:
+            bap_cfg_src = fb.read()
+        with open("marriage/config.py", "r", encoding="utf-8") as fm:
+            mar_cfg_src = fm.read()
+        self.assertIn("1A_KW6rioDjckR_b9eU5A4eFVJAMx6o7e", bap_cfg_src)
+        self.assertIn("1GrO8Vpolg8KiHHWRoU1jlLv1iVtFR5Ic", bap_cfg_src)
+        self.assertIn("1QTvhE_zJ52TBAgdgVlybVH5UODbdAA2A", mar_cfg_src)
+        self.assertIn("1cG0_neGpx89MGYK4iGKhoFJ240R_SGRy", mar_cfg_src)
+
+    def test_add_member_to_existing_family_grouped_row_insertion_and_formula_preservation(self) -> None:
+        import openpyxl
+        import pandas as pd
+        with open("app.py", "r", encoding="utf-8") as f:
+            app_src = f.read()
+        self.assertIn("def insert_member_row_into_existing_family_in_workbook(", app_src)
+        self.assertIn("Add to Existing Family", app_src)
+
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "LIPAY NORTE PARISH"
+        headers = [
+            "Family ID", "Head of Family", "No.", "Full Name", "Relationship",
+            "Sex", "Birthdate", "Age", "Category", "Civil Status", "Student/Working",
+            "Contact No.", "Church Member", "Status", "Baptized", "Baptism Date",
+            "Current Address (If living separately)", "Remarks", "Col19", "Col20", "StatusCounter"
+        ]
+        for c_i, h_txt in enumerate(headers, 1):
+            ws.cell(row=4, column=c_i, value=h_txt)
+
+        for idx_m in range(1, 6):
+            r_num = 4 + idx_m
+            ws.cell(row=r_num, column=1, value="CTG-LN-FAM-0003")
+            ws.cell(row=r_num, column=2, value=f"=INDEX('HEAD OF FAMILY MASTER'!E:E,MATCH(A{r_num},'HEAD OF FAMILY MASTER'!A:A,0))")
+            ws.cell(row=r_num, column=3, value=idx_m)
+            ws.cell(row=r_num, column=4, value=f"Member {idx_m} Claro")
+            ws.cell(row=r_num, column=5, value="HEAD OF FAMILY" if idx_m == 1 else "DEPENDENT")
+            ws.cell(row=r_num, column=6, value="MALE")
+            ws.cell(row=r_num, column=7, value="1990-01-01")
+            ws.cell(row=r_num, column=8, value=f'=DATEDIF(G{r_num},TODAY(),"Y")')
+            ws.cell(row=r_num, column=9, value=f'=IF(H{r_num}>=60,"SENIOR CITIZEN","ADULT")')
+            ws.cell(row=r_num, column=14, value="ACTIVE")
+            ws.cell(row=r_num, column=17, value=f"=INDEX('HEAD OF FAMILY MASTER'!G:G,MATCH(A{r_num},'HEAD OF FAMILY MASTER'!A:A,0))")
+            ws.cell(row=r_num, column=21, value=f'=IF(N{r_num}="ACTIVE",1,0)')
+
+        ws.cell(row=10, column=1, value="CTG-LN-FAM-0004")
+        ws.cell(row=10, column=2, value="=INDEX('HEAD OF FAMILY MASTER'!E:E,MATCH(A10,'HEAD OF FAMILY MASTER'!A:A,0))")
+        ws.cell(row=10, column=3, value=1)
+        ws.cell(row=10, column=4, value="Next Family Head")
+        ws.cell(row=10, column=8, value='=DATEDIF(G10,TODAY(),"Y")')
+        ws.cell(row=10, column=17, value="=INDEX('HEAD OF FAMILY MASTER'!G:G,MATCH(A10,'HEAD OF FAMILY MASTER'!A:A,0))")
+
+        ns = {
+            "re": re,
+            "pd": pd,
+            "PARISH_ORDER": ["LIPAY NORTE PARISH"],
+            "MASTER_PROTECTED_FORMULA_COLS": {7, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 28, 29, 37, 38, 39},
+            "PARISH_PROTECTED_FORMULA_COLS": {2, 8, 9, 17, 21, 45, 46},
+            "_clean_cell_str": lambda v: str(v if v is not None else "").strip(),
+            "sanitize_user_input_for_excel_cell": lambda v: v,
+        }
+        m_safe = re.search(r"(def _safe_write_cell_preserving_formulas\(.*?)(?=\ndef _ensure_row_formulas_intact\()", app_src, flags=re.S)
+        m_ens = re.search(r"(def _ensure_row_formulas_intact\(.*?)(?=\ndef )", app_src, flags=re.S)
+        m_ins = re.search(r"(def insert_member_row_into_existing_family_in_workbook\(.*?)(?=\ndef insert_member_into_existing_family_grouped\()", app_src, flags=re.S)
+        self.assertIsNotNone(m_safe)
+        self.assertIsNotNone(m_ens)
+        self.assertIsNotNone(m_ins)
+        exec(m_safe.group(1), ns)
+        exec(m_ens.group(1), ns)
+        exec(m_ins.group(1), ns)
+
+        res_meta = ns["insert_member_row_into_existing_family_in_workbook"](
+            wb=wb,
+            parish_name="LIPAY NORTE PARISH",
+            family_id="CTG-LN-FAM-0003",
+            new_member_data={
+                "Full Name": "Forgotten Child Claro",
+                "Relationship": "SON",
+                "Sex": "MALE",
+                "Birthdate": "2015-04-10",
+                "Status": "ACTIVE",
+            },
+        )
+        self.assertEqual(res_meta["last_member_index"], 9)
+        self.assertEqual(res_meta["inserted_row_index"], 10)
+        self.assertEqual(res_meta["assigned_no"], 6)
+        self.assertEqual(ws.cell(row=10, column=1).value, "CTG-LN-FAM-0003")
+        self.assertEqual(ws.cell(row=10, column=3).value, 6)
+        self.assertEqual(ws.cell(row=10, column=4).value, "Forgotten Child Claro")
+        self.assertIn("A10", str(ws.cell(row=10, column=2).value))
+        self.assertIn("G10", str(ws.cell(row=10, column=8).value))
+        self.assertIn("H10", str(ws.cell(row=10, column=9).value))
+        self.assertIn("A10", str(ws.cell(row=10, column=17).value))
+        self.assertIn("N10", str(ws.cell(row=10, column=21).value))
+        self.assertEqual(ws.cell(row=11, column=1).value, "CTG-LN-FAM-0004")
+        self.assertIn("A11", str(ws.cell(row=11, column=2).value))
+
+
+
+    def test_baptismal_and_marriage_drive_upload_settings_and_zero_storage_bloat(self) -> None:
+        from baptismal.config import extract_drive_id_from_url_or_id, get_google_drive_config
+        from marriage.config import get_marriage_drive_config
+
+        self.assertEqual(
+            extract_drive_id_from_url_or_id("https://drive.google.com/drive/folders/1A_KW6rioDjckR_b9eU5A4eFVJAMx6o7e?usp=sharing"),
+            "1A_KW6rioDjckR_b9eU5A4eFVJAMx6o7e",
+        )
+        self.assertEqual(
+            extract_drive_id_from_url_or_id("https://docs.google.com/spreadsheets/d/1cG0_neGpx89MGYK4iGKhoFJ240R_SGRy/edit"),
+            "1cG0_neGpx89MGYK4iGKhoFJ240R_SGRy",
+        )
+        b_cfg = get_google_drive_config()
+        self.assertIn("upload_folder_id", b_cfg)
+        self.assertIn("certificates_folder_id", b_cfg)
+        m_cfg = get_marriage_drive_config()
+        self.assertIn("images_folder_id", m_cfg)
+        self.assertIn("certificates_folder_id", m_cfg)
+
+        with open("app.py", "r", encoding="utf-8") as f:
+            app_src = f.read()
+        self.assertIn("⛪💍 5. Baptismal & Marriage Certificate Drive Links & Cloud Upload", app_src)
+        self.assertIn("settings_sacramental_drive_links_form", app_src)
+        self.assertIn("settings_sacramental_direct_files_uploader", app_src)
 
 
 if __name__ == "__main__":

@@ -836,3 +836,36 @@ VERIFIED_MARRIAGE_RECORDS_SEED: List[Dict[str, Any]] = [
         "remarks": "Municipal Form No. 97 — Scanned Marriage Certificate",
     },
 ]
+
+
+
+def get_marriage_drive_config() -> Dict[str, str]:
+    """Returns dynamic Google Drive folder and workbook IDs for Marriage Records & Certificates (configurable in App Settings)."""
+    from baptismal.config import extract_drive_id_from_url_or_id, get_config_value
+
+    root_id = extract_drive_id_from_url_or_id(
+        get_config_value("MARRIAGE_ROOT_FOLDER_ID", DEFAULT_MARRIAGE_ROOT_FOLDER_ID),
+        DEFAULT_MARRIAGE_ROOT_FOLDER_ID,
+    )
+    wb_id = extract_drive_id_from_url_or_id(
+        get_config_value("MARRIAGE_WORKBOOK_FILE_ID", DEFAULT_MARRIAGE_WORKBOOK_FILE_ID),
+        DEFAULT_MARRIAGE_WORKBOOK_FILE_ID,
+    )
+    img_id = extract_drive_id_from_url_or_id(
+        get_config_value("MARRIAGE_IMAGES_FOLDER_ID", DEFAULT_MARRIAGE_IMAGES_FOLDER_ID),
+        DEFAULT_MARRIAGE_IMAGES_FOLDER_ID,
+    )
+    cert_id = extract_drive_id_from_url_or_id(
+        get_config_value("MARRIAGE_CERTIFICATES_FOLDER_ID", root_id),
+        root_id,
+    )
+    return {
+        "root_folder_id": root_id,
+        "workbook_file_id": wb_id,
+        "images_folder_id": img_id,
+        "certificates_folder_id": cert_id,
+        "root_folder_url": f"https://drive.google.com/drive/folders/{root_id}",
+        "workbook_url": f"https://docs.google.com/spreadsheets/d/{wb_id}/edit",
+        "images_folder_url": f"https://drive.google.com/drive/folders/{img_id}",
+        "certificates_folder_url": f"https://drive.google.com/drive/folders/{cert_id}",
+    }

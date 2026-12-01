@@ -274,6 +274,70 @@ def _read_local_hub_config() -> Dict[str, Any]:
     return {}
 
 
+
+
+def extract_drive_id_from_url_or_id(raw_value: str, fallback: str = "") -> str:
+    """Extracts a clean Google Drive File/Folder ID from a full URL or raw ID string."""
+    s = str(raw_value or "").strip()
+    if not s:
+        return fallback
+    for pat in (
+        r"/folders/([a-zA-Z0-9_-]{15,})",
+        r"/d/([a-zA-Z0-9_-]{15,})",
+        r"[?&]id=([a-zA-Z0-9_-]{15,})",
+    ):
+        m = re.search(pat, s)
+        if m:
+            return m.group(1)
+    if re.match(r"^[a-zA-Z0-9_-]{15,}$", s):
+        return s
+    return fallback
+
+
+def save_sacramental_drive_links_config(updates: Dict[str, str]) -> Dict[str, str]:
+    """
+    Persists Baptismal & Marriage Google Drive folder/workbook links into ctg_app_cloud_config.json
+    and active Streamlit session_state so uploaded certificate files go straight to Google Drive
+    without filling up app storage.
+    """
+    cfg_path = "ctg_app_cloud_config.json"
+    existing: Dict[str, Any] = {}
+    if os.path.exists(cfg_path):
+        try:
+            with open(cfg_path, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+            if isinstance(loaded, dict):
+                existing = loaded
+        except Exception:
+            existing = {}
+
+    cleaned_updates: Dict[str, str] = {}
+    for k, v in (updates or {}).items():
+        val_s = str(v or "").strip()
+        if val_s:
+            existing[k] = val_s
+            cleaned_updates[k] = val_s
+
+    try:
+        with open(cfg_path, "w", encoding="utf-8") as f:
+            json.dump(existing, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+
+    try:
+        import streamlit as st  # type: ignore
+        from streamlit.runtime.scriptrunner import get_script_run_ctx  # type: ignore
+        if get_script_run_ctx(suppress_warning=True) is not None:
+            if "custom_secrets" not in st.session_state or not isinstance(st.session_state.custom_secrets, dict):
+                st.session_state.custom_secrets = {}
+            for k, v in cleaned_updates.items():
+                st.session_state.custom_secrets[k] = v
+    except Exception:
+        pass
+
+    return cleaned_updates
+
+
 def get_config_value(key: str, default: str = "") -> str:
     """Safely reads configuration from os.environ, st.secrets, st.session_state.custom_secrets, or local hub config."""
     env_val = os.environ.get(key)
@@ -281,13 +345,15 @@ def get_config_value(key: str, default: str = "") -> str:
         return str(env_val).strip()
     try:
         import streamlit as st  # type: ignore
-        custom_s = st.session_state.get("custom_secrets", {})
-        if isinstance(custom_s, dict) and str(custom_s.get(key, "")).strip():
-            return str(custom_s[key]).strip()
-        if key in st.secrets:
-            val = st.secrets[key]
-            if val is not None and str(val).strip() != "":
-                return str(val).strip()
+        from streamlit.runtime.scriptrunner import get_script_run_ctx  # type: ignore
+        if get_script_run_ctx(suppress_warning=True) is not None:
+            custom_s = st.session_state.get("custom_secrets", {})
+            if isinstance(custom_s, dict) and str(custom_s.get(key, "")).strip():
+                return str(custom_s[key]).strip()
+            if key in st.secrets:
+                val = st.secrets[key]
+                if val is not None and str(val).strip() != "":
+                    return str(val).strip()
     except Exception:
         pass
     local_cfg = _read_local_hub_config()
@@ -314,10 +380,12 @@ def get_google_drive_config() -> Dict[str, Any]:
     if not sa_json:
         try:
             import streamlit as st  # type: ignore
-            for sec_k in ("baptismal_service_account", "gcp_service_account", "google_service_account", "service_account"):
-                if sec_k in st.secrets:
-                    sa_json = dict(st.secrets[sec_k])
-                    break
+            from streamlit.runtime.scriptrunner import get_script_run_ctx  # type: ignore
+            if get_script_run_ctx(suppress_warning=True) is not None:
+                for sec_k in ("baptismal_service_account", "gcp_service_account", "google_service_account", "service_account"):
+                    if sec_k in st.secrets:
+                        sa_json = dict(st.secrets[sec_k])
+                        break
         except Exception:
             pass
 
@@ -338,7 +406,24 @@ def get_google_drive_config() -> Dict[str, Any]:
             or get_config_value("GOOGLE_DRIVE_REFRESH_TOKEN")
             or get_config_value("GMAIL_REFRESH_TOKEN")
         ),
-        "root_folder_id": get_config_value("BAPTISMAL_ROOT_FOLDER_ID", DEFAULT_BAPTISMAL_ROOT_FOLDER_ID),
-        "source_files_folder_id": get_config_value("BAPTISMAL_SOURCE_FOLDER_ID", DEFAULT_BAPTISMAL_ROOT_FOLDER_ID),
-        "workbook_file_id": get_config_value("BAPTISMAL_WORKBOOK_FILE_ID", DEFAULT_BAPTISMAL_WORKBOOK_FILE_ID),
+        "root_folder_id": extract_drive_id_from_url_or_id(
+            get_config_value("BAPTISMAL_ROOT_FOLDER_ID", DEFAULT_BAPTISMAL_ROOT_FOLDER_ID),
+            DEFAULT_BAPTISMAL_ROOT_FOLDER_ID,
+        ),
+        "source_files_folder_id": extract_drive_id_from_url_or_id(
+            get_config_value("BAPTISMAL_SOURCE_FOLDER_ID", DEFAULT_BAPTISMAL_ROOT_FOLDER_ID),
+            DEFAULT_BAPTISMAL_ROOT_FOLDER_ID,
+        ),
+        "workbook_file_id": extract_drive_id_from_url_or_id(
+            get_config_value("BAPTISMAL_WORKBOOK_FILE_ID", DEFAULT_BAPTISMAL_WORKBOOK_FILE_ID),
+            DEFAULT_BAPTISMAL_WORKBOOK_FILE_ID,
+        ),
+        "upload_folder_id": extract_drive_id_from_url_or_id(
+            get_config_value("BAPTISMAL_UPLOAD_FOLDER_ID", KNOWN_BAPTISMAL_SUBFOLDER_IDS.get("NEW BAPTISM IMAGES", "")),
+            KNOWN_BAPTISMAL_SUBFOLDER_IDS.get("NEW BAPTISM IMAGES", ""),
+        ),
+        "certificates_folder_id": extract_drive_id_from_url_or_id(
+            get_config_value("BAPTISMAL_CERTIFICATES_FOLDER_ID", KNOWN_BAPTISMAL_SUBFOLDER_IDS.get("GENERATED CERTIFICATES", "")),
+            KNOWN_BAPTISMAL_SUBFOLDER_IDS.get("GENERATED CERTIFICATES", ""),
+        ),
     }

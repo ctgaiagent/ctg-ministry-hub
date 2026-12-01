@@ -125,7 +125,8 @@ class RegistrationService:
         now_iso = datetime.now(timezone.utc).isoformat()
         try:
             folder_tree = self.drive.ensure_baptismal_folder_tree()
-            img_folder_id = folder_tree.get(f"NEW BAPTISM IMAGES/{bap_year}") or folder_tree.get("NEW BAPTISM IMAGES", "")
+            custom_up_fid = str(self.drive.config.get("upload_folder_id") or "").strip()
+            img_folder_id = custom_up_fid or folder_tree.get(f"NEW BAPTISM IMAGES/{bap_year}") or folder_tree.get("NEW BAPTISM IMAGES", "")
             for v_img in validated_imgs:
                 created_f = self.drive.upload_private_file(
                     v_img["bytes"],
@@ -441,7 +442,7 @@ class RegistrationService:
             )
             if uploaded_ids:
                 self.db.execute(
-                    "UPDATE staged_registration_files SET is_pushed_to_drive = 1 WHERE record_id = %s",
+                    "UPDATE staged_registration_files SET is_pushed_to_drive = 1, file_b64 = '' WHERE record_id = %s",
                     (record_id,),
                 )
 

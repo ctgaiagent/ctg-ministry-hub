@@ -559,7 +559,7 @@ def render_marriage_portal(embedded_in_hub: bool = False) -> None:
                             record=rec,
                             orientation=orient_quick,
                             drive_mgr=drive_mgr,
-                            output_dir=certificates_dir,
+                            output_dir="",
                         )
                         st.session_state["mar_last_generated_cert"] = cert_res
 
@@ -837,7 +837,7 @@ def render_marriage_portal(embedded_in_hub: bool = False) -> None:
                     orientation=cert_orient,
                     custom_heading=custom_heading,
                     drive_mgr=drive_mgr,
-                    output_dir=certificates_dir,
+                    output_dir="",
                 )
                 st.session_state["mar_tab5_cert"] = gen_out
                 st.session_state["mar_tab5_rec"] = picked_rec
@@ -883,15 +883,40 @@ def render_marriage_portal(embedded_in_hub: bool = False) -> None:
             f"- **Signed in as:** `{MASTER_ADMIN_BAPTISMAL_DISPLAY_USERNAME}` (`Master Admin`)"
         )
         st.divider()
+        from baptismal.config import save_sacramental_drive_links_config
+        from marriage.config import get_marriage_drive_config
+        cur_mar_drv = get_marriage_drive_config()
+
         st.markdown("##### B. Google Drive Storage")
         st.markdown(
-            f"- **CTG Marriage Certificate Root Folder:** [{DEFAULT_MARRIAGE_FOLDER_URL}]({DEFAULT_MARRIAGE_FOLDER_URL}) | **Scanned JPEGs Folder:** [{DEFAULT_MARRIAGE_IMAGES_FOLDER_URL}]({DEFAULT_MARRIAGE_IMAGES_FOLDER_URL})"
+            f"- **CTG Marriage Certificate Root Folder:** [{cur_mar_drv['root_folder_url']}]({cur_mar_drv['root_folder_url']})\n"
+            f"- **Scanned JPEGs Upload Folder (Zero App Storage):** [{cur_mar_drv['images_folder_url']}]({cur_mar_drv['images_folder_url']})\n"
+            f"- **Generated Marriage Certificates Folder (Zero App Storage):** [{cur_mar_drv['certificates_folder_url']}]({cur_mar_drv['certificates_folder_url']})"
         )
         st.divider()
         st.markdown("##### C. Master Marriage Excel")
         st.markdown(
-            f"- **Master Marriage Workbook (`MARRIAGE CERT.xlsx`):** [{DEFAULT_MARRIAGE_WORKBOOK_URL}]({DEFAULT_MARRIAGE_WORKBOOK_URL})"
+            f"- **Master Marriage Workbook (`MARRIAGE CERT.xlsx`):** [{cur_mar_drv['workbook_url']}]({cur_mar_drv['workbook_url']})"
         )
+        with st.form("mar_drive_storage_links_settings_form"):
+            st.markdown("###### 🔗 Configure Marriage Google Drive Upload Links (Para Hindi Mapuno ang App Storage)")
+            mc1, mc2 = st.columns(2)
+            with mc1:
+                in_mar_root = st.text_input("📁 Marriage Root Folder Link / ID:", value=cur_mar_drv["root_folder_url"])
+                in_mar_imgs = st.text_input("📸 Marriage Certificate JPEG Upload Folder Link / ID:", value=cur_mar_drv["images_folder_url"])
+            with mc2:
+                in_mar_wb = st.text_input("📙 Master Marriage Excel Link / ID:", value=cur_mar_drv["workbook_url"])
+                in_mar_cert = st.text_input("📜 Generated Marriage Certificates Folder Link / ID:", value=cur_mar_drv["certificates_folder_url"])
+            if st.form_submit_button("💾 Save Marriage Google Drive Upload Links", type="primary", use_container_width=True):
+                save_sacramental_drive_links_config({
+                    "MARRIAGE_ROOT_FOLDER_ID": in_mar_root,
+                    "MARRIAGE_WORKBOOK_FILE_ID": in_mar_wb,
+                    "MARRIAGE_IMAGES_FOLDER_ID": in_mar_imgs,
+                    "MARRIAGE_CERTIFICATES_FOLDER_ID": in_mar_cert,
+                })
+                st.cache_resource.clear()
+                st.success("✅ Na-save na ang Google Drive Upload Links para sa Marriage Certificates!")
+                st.rerun()
         st.divider()
         st.markdown("##### D. Record Synchronization")
         st.markdown(

@@ -52,16 +52,9 @@ def generate_and_archive_marriage_certificate(
     parish = str(record.get("Parish") or "Caba Parish").strip()
     dom = str(record.get("Date of Marriage") or "").strip()
 
-    local_pdf_path = ""
-    if output_dir:
-        os.makedirs(output_dir, exist_ok=True)
-        safe_fn = f"{cert_id}_{rec_id}.pdf".replace(" ", "_")
-        local_pdf_path = os.path.join(output_dir, safe_fn)
-        try:
-            with open(local_pdf_path, "wb") as fp:
-                fp.write(pdf_bytes)
-        except Exception:
-            local_pdf_path = ""
+    from marriage.config import get_marriage_drive_config
+    mar_drv_cfg = get_marriage_drive_config()
+    target_mar_cert_folder = mar_drv_cfg.get("certificates_folder_id") or DEFAULT_MARRIAGE_ROOT_FOLDER_ID
 
     drive_file_id = ""
     if drive_mgr and hasattr(drive_mgr, "upload_private_file"):
@@ -70,12 +63,14 @@ def generate_and_archive_marriage_certificate(
                 file_bytes=pdf_bytes,
                 filename=f"{cert_id}_{husband}_{wife}.pdf",
                 mime_type="application/pdf",
-                folder_id=DEFAULT_MARRIAGE_ROOT_FOLDER_ID,
+                folder_id=target_mar_cert_folder,
             )
             if isinstance(up_res, dict) and up_res.get("id"):
                 drive_file_id = str(up_res["id"])
         except Exception:
             drive_file_id = ""
+
+    local_pdf_path = f"gdrive://{drive_file_id}" if drive_file_id else "in_memory_stream"
 
     db.execute(
         """

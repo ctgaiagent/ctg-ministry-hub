@@ -99,7 +99,8 @@ class CertificateService:
             if yr not in ("2026", "2027", "2028"):
                 yr = str(now.year) if str(now.year) in ("2026", "2027", "2028") else "2026"
             folder_tree = self.drive.ensure_baptismal_folder_tree()
-            cert_folder_id = folder_tree.get(f"GENERATED CERTIFICATES/{yr}") or folder_tree.get("GENERATED CERTIFICATES", "")
+            custom_cert_fid = str(self.drive.config.get("certificates_folder_id") or "").strip()
+            cert_folder_id = custom_cert_fid or folder_tree.get(f"GENERATED CERTIFICATES/{yr}") or folder_tree.get("GENERATED CERTIFICATES", "")
             if cert_folder_id:
                 up_res = self.drive.upload_private_file(
                     pdf_bytes,
