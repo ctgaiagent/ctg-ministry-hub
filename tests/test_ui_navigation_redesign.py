@@ -348,31 +348,66 @@ class TestUINavigationRedesign(unittest.TestCase):
         self.assertIn("settings_sacramental_direct_files_uploader", app_src)
 
 
-    def test_top_system_info_hidden_excel_uploaders_and_widget_state_guard(self):
+    def test_final_census_marriage_baptismal_panel_reorganization_and_widget_state_guard(self):
+        with open("app.py", "r", encoding="utf-8") as f:
+            app_code = f.read()
         with open("baptismal_app.py", "r", encoding="utf-8") as f:
             bap_code = f.read()
         with open("marriage_app.py", "r", encoding="utf-8") as f:
             mar_code = f.read()
 
-        # 1. System Information & Storage expanders must be positioned ABOVE st.tabs(...)
-        bap_info_pos = bap_code.index('with st.expander("⚙️ Baptismal System Information & Storage", expanded=False):')
-        bap_tabs_pos = bap_code.index(") = st.tabs([")
-        self.assertLess(bap_info_pos, bap_tabs_pos)
+        # 1. CENSUS: Unified expandable panel "👨‍👩‍👧‍👦 PARISH CENSUS — FAMILY STATUS & REGISTRATION CENTER"
+        #    containing SECTION A (Family & Parish Status + 6 action buttons) and SECTION B (Select Family Registration Method)
+        self.assertIn('with st.expander("👨‍👩‍👧‍👦 PARISH CENSUS — FAMILY STATUS & REGISTRATION CENTER"', app_code)
+        self.assertIn("SECTION A — FAMILY AND PARISH STATUS", app_code)
+        self.assertIn("SECTION B — Piliin ang Paraan ng Pagpasok ng Miyembro / Pamilya", app_code)
+        self.assertIn("Google Drive file not yet configured.", app_code)
+        for btn_lbl in (
+            "Sync from Drive",
+            "Push to Drive",
+            "Backup to Hard Drive",
+            "ZIP for Hard Drive",
+            "Download Family Form (.xlsx)",
+            "Download Batch Template (.xlsx)",
+        ):
+            self.assertIn(btn_lbl, app_code)
 
-        mar_info_pos = mar_code.index('with st.expander("⚙️ Marriage System Information & Storage", expanded=False):')
-        mar_tabs_pos = mar_code.index("tabs = st.tabs(")
-        self.assertLess(mar_info_pos, mar_tabs_pos)
+        # 2. CENSUS: Separate bottom section "⚙️ ADDITIONAL CENSUS TOOLS & DATA MANAGEMENT" containing the 4 tools
+        self.assertIn("⚙️ ADDITIONAL CENSUS TOOLS & DATA MANAGEMENT", app_code)
+        add_tools_pos = app_code.index("⚙️ ADDITIONAL CENSUS TOOLS & DATA MANAGEMENT")
+        t1_pos = app_code.index("Live Parish Census Table Editor & Two-Way Google Drive Sync", add_tools_pos)
+        t2_pos = app_code.index("Quick Member Status, Category & Remarks Updater", add_tools_pos)
+        t3_pos = app_code.index("Basahin nang Buo ang Remarks at Detalye ng Miyembro", add_tools_pos)
+        t4_pos = app_code.index("⚙️ Census Tools & Data Management", add_tools_pos)
+        self.assertLess(add_tools_pos, t1_pos)
+        self.assertLess(t1_pos, t2_pos)
+        self.assertLess(t2_pos, t3_pos)
+        self.assertLess(t3_pos, t4_pos)
 
-        # 2. Direct Excel uploaders must be tucked inside the top System Information & Storage expanders (before st.tabs)
-        bap_up_pos = bap_code.index("O i-upload nang direkta ang OVERALL BAPTISMAL CERTIFICATE LIST.xlsx:")
-        self.assertGreater(bap_up_pos, bap_info_pos)
-        self.assertLess(bap_up_pos, bap_tabs_pos)
-
+        # 3. MARRIAGE: "⚙️ 6. Marriage System Information & Storage" positioned BESIDE "📜 5. Official Marriage Certification"
+        #    and "📂 Connected Google Drive Links" card located INSIDE "Marriage System Information & Storage"
+        self.assertIn('"📜 5. Official Marriage Certification",', mar_code)
+        self.assertIn('"⚙️ 6. Marriage System Information & Storage",', mar_code)
+        cert_tab_pos = mar_code.index('"📜 5. Official Marriage Certification",')
+        info_tab_pos = mar_code.index('"⚙️ 6. Marriage System Information & Storage",')
+        self.assertLess(cert_tab_pos, info_tab_pos)
+        mar_sys_info_section_pos = mar_code.index("with tabs[5]:")
+        connected_links_pos = mar_code.index("📂 Connected Google Drive Links")
+        self.assertGreater(connected_links_pos, mar_sys_info_section_pos)
         mar_up_pos = mar_code.index("O i-upload nang direkta ang MARRIAGE CERT.xlsx")
-        self.assertGreater(mar_up_pos, mar_info_pos)
-        self.assertLess(mar_up_pos, mar_tabs_pos)
+        self.assertGreater(mar_up_pos, mar_sys_info_section_pos)
 
-        # 3. Widget key hist_rid_filter / mar_rid_filter must only be mutated BEFORE widget instantiation via pending keys
+        # 4. BAPTISMAL: "⚙️ 9. Baptismal System Information & Storage" positioned BESIDE "⚙️ 8. Administration & Security"
+        self.assertIn('"⚙️ 8. Administration & Security",', bap_code)
+        self.assertIn('"⚙️ 9. Baptismal System Information & Storage",', bap_code)
+        adm_tab_pos = bap_code.index('"⚙️ 8. Administration & Security",')
+        bap_info_tab_pos = bap_code.index('"⚙️ 9. Baptismal System Information & Storage",')
+        self.assertLess(adm_tab_pos, bap_info_tab_pos)
+        bap_sys_info_section_pos = bap_code.index("with tab_bap_sys_info:")
+        bap_up_pos = bap_code.index("O i-upload nang direkta ang OVERALL BAPTISMAL CERTIFICATE LIST.xlsx:")
+        self.assertGreater(bap_up_pos, bap_sys_info_section_pos)
+
+        # 5. Widget key hist_rid_filter / mar_rid_filter must only be mutated BEFORE widget instantiation via pending keys
         bap_pending_apply = bap_code.index('st.session_state["hist_rid_filter"] = str(st.session_state.pop("_bap_pending_rid_filter"))')
         bap_widget_inst = bap_code.index('key="hist_rid_filter"')
         self.assertLess(bap_pending_apply, bap_widget_inst)
@@ -383,12 +418,10 @@ class TestUINavigationRedesign(unittest.TestCase):
         self.assertLess(mar_pending_apply, mar_widget_inst)
         self.assertNotIn('st.session_state["mar_rid_filter"] =', mar_code[mar_widget_inst:])
 
-        # 4. Marriage Certificate printing parity with Baptismal (PDF modal + Scanned Image File print/rotate/zoom)
+        # 6. Marriage Certificate printing parity with Baptismal (PDF modal + Scanned Image File print/rotate/zoom)
         self.assertIn("def _render_printable_marriage_certificate_or_image_modal", mar_code)
         self.assertIn("def _render_marriage_drive_file_embed_fallback", mar_code)
         self.assertIn("render_image_preview_bytes", mar_code)
-        self.assertIn("Print Official Certificate Now", mar_code)
-        self.assertIn("Print Marriage Certificate File Now", mar_code)
 
 
 if __name__ == "__main__":

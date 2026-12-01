@@ -324,14 +324,12 @@ def render_marriage_portal(embedded_in_hub: bool = False) -> None:
                             st.error("Invalid Master Admin User Name or Password.")
         with col_r:
             st.markdown(
-                f"""
+                """
                 <div class="mar-card">
-                    <h4 style="margin-top:0;color:{THEME_NAVY};">📂 Connected Google Drive Links</h4>
-                    <ul style="font-size:0.88rem;line-height:1.65;padding-left:1.1rem;margin-bottom:0;">
-                        <li><b>Marriage Root Folder:</b> <a href="{DEFAULT_MARRIAGE_FOLDER_URL}" target="_blank">CTG MARRIAGE CERTIFICATE</a></li>
-                        <li><b>Marriage Excel List:</b> <a href="{DEFAULT_MARRIAGE_WORKBOOK_URL}" target="_blank">MARRIAGE CERT.xlsx</a></li>
-                        <li><b>Scanned Images Folder:</b> <a href="{DEFAULT_MARRIAGE_IMAGES_FOLDER_URL}" target="_blank">MARRIAGE CERTIFICATE JPEG</a></li>
-                    </ul>
+                    <h4 style="margin-top:0;color:#F2D58A;">🔒 Protected Sacramental Registry</h4>
+                    <p style="font-size:0.86rem;line-height:1.6;margin-bottom:0;color:#AAB7CA;">
+                        Connected Google Drive storage links, master workbook controls, and synchronization status are strictly protected and accessible inside <b>⚙️ Marriage System Information &amp; Storage</b> after Master Admin sign-in.
+                    </p>
                 </div>
                 """,
                 unsafe_allow_html=True,
@@ -375,8 +373,10 @@ def render_marriage_portal(embedded_in_hub: bool = False) -> None:
         "MARRIAGE JPEG Archive": 2,
         "New Marriage Registration": 3,
         "Certificate Generator": 4,
+        "Official Marriage Certification": 4,
         "Generated Certificates": 4,
-        "Google Drive Storage": 0,
+        "Marriage System Information & Storage": 5,
+        "Google Drive Storage": 5,
     }
     _mar_t_idx = _mar_tab_map.get(_mar_side_sel, 0)
     if st.session_state.get("_mar_force_tab_jump"):
@@ -395,133 +395,14 @@ def render_marriage_portal(embedded_in_hub: bool = False) -> None:
             height=0,
         )
 
-    # ⚙️ COLLAPSIBLE MARRIAGE SYSTEM INFORMATION & STORAGE DROPDOWN (At the top above page/tab selection)
-    with st.expander("⚙️ Marriage System Information & Storage", expanded=False):
-        mar_metrics_info = get_marriage_dashboard_metrics(db, actor=user)
-        dyn_mar_total = int(mar_metrics_info.get("total_records", 0))
-        dyn_mar_jpegs = int(mar_metrics_info.get("with_scanned_images", 0))
-        last_mar_sync_str = st.session_state.get("mar_last_drive_sync_ts", "Active (Indexed from Google Drive & Local Vault)")
-
-        st.markdown("##### A. Account Information")
-        st.markdown(
-            f"- **Signed in as:** `{MASTER_ADMIN_BAPTISMAL_DISPLAY_USERNAME}` (`Master Admin`)"
-        )
-        st.divider()
-        from baptismal.config import save_sacramental_drive_links_config
-        from marriage.config import get_marriage_drive_config
-        cur_mar_drv = get_marriage_drive_config()
-
-        st.markdown("##### B. Google Drive Storage")
-        st.markdown(
-            f"- **CTG Marriage Certificate Root Folder:** [{cur_mar_drv['root_folder_url']}]({cur_mar_drv['root_folder_url']})\n"
-            f"- **Scanned Marriage Certificate Files Folder (`MARRIAGE CERTIFICATE JPEG`):** [{cur_mar_drv['images_folder_url']}]({cur_mar_drv['images_folder_url']})\n"
-            f"- **Generated Marriage Certificates Folder (Zero App Storage):** [{cur_mar_drv['certificates_folder_url']}]({cur_mar_drv['certificates_folder_url']})"
-        )
-        st.divider()
-        st.markdown("##### C. Master Marriage Excel & Direct Marriage Certificate Upload")
-        st.markdown(
-            f"- **Master Marriage Workbook (`MARRIAGE CERT.xlsx`):** [{cur_mar_drv['workbook_url']}]({cur_mar_drv['workbook_url']})"
-        )
-        mar_direct_up = st.file_uploader(
-            "O i-upload nang direkta ang MARRIAGE CERT.xlsx o Scanned Marriage Certificate File (JPEG/PNG/PDF):",
-            type=["xlsx", "jpg", "jpeg", "png", "pdf"],
-            accept_multiple_files=True,
-            key="mar_quick_xlsx_up",
-        )
-        if mar_direct_up and st.button("📥 I-load ang Marriage Records / Certificate Files Ngayon", type="primary", key="mar_info_load_xlsx_btn"):
-            xlsx_cnt = 0
-            img_cnt = 0
-            for uf in mar_direct_up:
-                raw_b = uf.getvalue()
-                fn_low = uf.name.lower()
-                if fn_low.endswith(".xlsx"):
-                    xlsx_cnt += import_marriage_records_from_excel_bytes(db, raw_b, actor=user)
-                else:
-                    mc_num_p, h_guess = parse_mc_filename(uf.name)
-                    rec_res = register_new_marriage_record(
-                        db=db,
-                        actor=user,
-                        form_data={
-                            "Husband Name": h_guess or os.path.splitext(uf.name)[0],
-                            "Wife Name": "Recorded in Scanned Marriage Certificate",
-                            "MC Number": f"MC_{mc_num_p:03d}" if mc_num_p is not None else "",
-                            "Page Number": str(mc_num_p) if mc_num_p is not None else "",
-                            "Scanned Image Filename": uf.name,
-                            "Remarks": "Uploaded via Marriage System Information & Storage",
-                        },
-                        drive_mgr=drive_mgr,
-                        uploaded_image_bytes=raw_b,
-                        uploaded_image_filename=uf.name,
-                        images_folder_id=cur_mar_drv["images_folder_id"],
-                    )
-                    if rec_res.get("ok"):
-                        img_cnt += 1
-                        norm_b = _normalize_valid_image_bytes(raw_b)
-                        if norm_b:
-                            st.session_state[f"_loaded_mar_rec_img_{rec_res['record_id']}"] = (
-                                uf.name,
-                                rec_res.get("drive_file_id", ""),
-                                norm_b,
-                            )
-            st.success(f"✅ Na-load ang {xlsx_cnt} Excel marriage record(s) at {img_cnt} scanned Marriage Certificate file(s)!")
-            st.rerun()
-
-        with st.form("mar_drive_storage_links_settings_form"):
-            st.markdown("###### 🔗 Configure Marriage Google Drive Upload Links (Para Hindi Mapuno ang App Storage)")
-            mc1, mc2 = st.columns(2)
-            with mc1:
-                in_mar_root = st.text_input("📁 Marriage Root Folder Link / ID:", value=cur_mar_drv["root_folder_url"])
-                in_mar_imgs = st.text_input("📸 Marriage Certificate JPEG Upload Folder Link / ID:", value=cur_mar_drv["images_folder_url"])
-            with mc2:
-                in_mar_wb = st.text_input("📙 Master Marriage Excel Link / ID:", value=cur_mar_drv["workbook_url"])
-                in_mar_cert = st.text_input("📜 Generated Marriage Certificates Folder Link / ID:", value=cur_mar_drv["certificates_folder_url"])
-            if st.form_submit_button("💾 Save Marriage Google Drive Upload Links", type="primary", use_container_width=True):
-                save_sacramental_drive_links_config({
-                    "MARRIAGE_ROOT_FOLDER_ID": in_mar_root,
-                    "MARRIAGE_WORKBOOK_FILE_ID": in_mar_wb,
-                    "MARRIAGE_IMAGES_FOLDER_ID": in_mar_imgs,
-                    "MARRIAGE_CERTIFICATES_FOLDER_ID": in_mar_cert,
-                })
-                st.cache_resource.clear()
-                st.success("✅ Na-save na ang Google Drive Upload Links para sa Marriage Certificates!")
-                st.rerun()
-        if st.button("🧹 Linisin ang Local App Storage (Clear Pushed File Blobs & Local Backups)", use_container_width=True, key="mar_clean_local_storage_btn"):
-            clean_res = svc["backup"].cleanup_local_sacramental_storage()
-            st.success(f"✅ Nalinis na ang local storage ({clean_res['pruned_backups']} backups pruned, {clean_res['removed_local_files']} temp files removed)!")
-        st.divider()
-        st.markdown("##### D. Record Synchronization")
-        st.markdown(
-            f"- **Sync Status:** Connected & Active | **Total Marriage Records Imported:** **{dyn_mar_total:,}** records (**{dyn_mar_jpegs:,}** linked Marriage Certificate files) | **Last Sync:** `{last_mar_sync_str}`"
-        )
-        if st.button(f"🔄 Manual Sync Marriage Records & JPEGs from Google Drive ({dyn_mar_total:,} Records)", use_container_width=True, type="primary", key="mar_top_sync_drive_btn"):
-            with st.spinner("Ini-index ang MARRIAGE CERTIFICATE JPEG folder at MARRIAGE CERT.xlsx nang ligtas sa RAM..."):
-                sync_res = inspect_or_sync_large_marriage_workbook(
-                    db=db,
-                    drive_mgr=drive_mgr,
-                    workbook_file_id=cur_mar_drv["workbook_file_id"],
-                    images_folder_id=cur_mar_drv["images_folder_id"],
-                    actor=user,
-                )
-                if sync_res.get("ok"):
-                    st.session_state["mar_last_drive_sync_ts"] = _time_mod.strftime("%Y-%m-%d %I:%M:%S %p")
-                    st.success(sync_res.get("message", "Drive sync complete!"))
-                else:
-                    st.warning(sync_res.get("message", "Drive sync skipped."))
-        st.divider()
-        st.markdown("##### E. Account Actions")
-        if st.button("🔒 Sign Out / Logout (CTG MARRIAGE CERTIFICATE)", use_container_width=True, key="mar_lock_vault_btn"):
-            auth_svc.logout(user)
-            st.session_state.pop("bap_master_authenticated", None)
-            st.session_state.pop("bap_auth_user", None)
-            st.rerun()
-
     tabs = st.tabs(
         [
             "📊 1. Dashboard",
             "🔍 2. Search ID, Marriage Image & Print",
             "🖼️ 3. MARRIAGE CERTIFICATE JPEG Archive",
             "✍️ 4. New Marriage Registration (Encode to Drive)",
-            "📜 5. Official Marriage Certificate Generator & Archive",
+            "📜 5. Official Marriage Certification",
+            "⚙️ 6. Marriage System Information & Storage",
         ]
     )
 
@@ -897,9 +778,7 @@ def render_marriage_portal(embedded_in_hub: bool = False) -> None:
     # =========================================================================
     with tabs[2]:
         st.markdown("#### 🖼️ Scanned Marriage Certificate JPEG Archive (`1TUDlzDi-LCjxmxYorg099cs-uJlyJPzq`)")
-        st.caption(
-            f"Direct Google Drive Folder: [MARRIAGE CERTIFICATE JPEG]({DEFAULT_MARRIAGE_IMAGES_FOLDER_URL})"
-        )
+        st.caption("Scanned Marriage Certificate files indexed from the protected Master Admin Google Drive archive (links managed in ⚙️ Marriage System Information & Storage).")
         all_recs_with_imgs = [
             r for r in search_marriage_records(db, query="", limit=600, actor=user)
             if str(r.get("Scanned Image Drive ID") or "").strip()
@@ -1168,6 +1047,153 @@ def render_marriage_portal(embedded_in_hub: bool = False) -> None:
             st.dataframe(pd.DataFrame(issued_certs), use_container_width=True, hide_index=True)
         else:
             st.caption("Wala pang na-generate na Marriage Certificate sa session na ito.")
+
+    # =========================================================================
+    # TAB 6: MARRIAGE SYSTEM INFORMATION & STORAGE (PEER BESIDE OFFICIAL MARRIAGE CERTIFICATION)
+    # =========================================================================
+    with tabs[5]:
+        st.markdown("#### ⚙️ Marriage System Information & Storage")
+        st.caption("Peer navigation panel beside **📜 Official Marriage Certification** — Master Admin account info, Connected Google Drive Links, Master Excel upload, and synchronization controls.")
+        with st.expander("⚙️ Marriage System Information & Storage", expanded=True):
+            mar_metrics_info = get_marriage_dashboard_metrics(db, actor=user)
+            dyn_mar_total = int(mar_metrics_info.get("total_records", 0))
+            dyn_mar_jpegs = int(mar_metrics_info.get("with_scanned_images", 0))
+            last_mar_sync_str = st.session_state.get("mar_last_drive_sync_ts", "Active (Indexed from Google Drive & Local Vault)")
+
+            from baptismal.config import save_sacramental_drive_links_config
+            from marriage.config import get_marriage_drive_config
+            cur_mar_drv = get_marriage_drive_config()
+            _mar_drv_connected = bool(
+                cur_mar_drv.get("root_folder_id")
+                and cur_mar_drv.get("workbook_file_id")
+                and cur_mar_drv.get("images_folder_id")
+            )
+            _mar_conn_badge = (
+                "<span style='color:#10B981;font-weight:700;'>🟢 Connected &amp; Restricted (Master Admin Authorized)</span>"
+                if _mar_drv_connected
+                else "<span style='color:#F59E0B;font-weight:700;'>⚠️ Google Drive file not yet configured.</span>"
+            )
+
+            st.markdown("##### A. Account Information")
+            st.markdown(
+                f"- **Signed in as:** `{MASTER_ADMIN_BAPTISMAL_DISPLAY_USERNAME}` (`Master Admin`)"
+            )
+            st.divider()
+
+            # Screenshot 4: Connected Google Drive Links card moved INSIDE Marriage System Information & Storage
+            st.markdown("##### B. Connected Google Drive Links")
+            st.markdown(
+                f"""
+                <div class="mar-card" style="margin-bottom:0.75rem;">
+                    <h4 style="margin-top:0;color:#F2D58A;">📂 Connected Google Drive Links</h4>
+                    <p style="margin:0 0 0.5rem 0;font-size:0.84rem;color:#AAB7CA;">
+                        <b>Connection Status:</b> {_mar_conn_badge}
+                    </p>
+                    <ul style="font-size:0.88rem;line-height:1.75;padding-left:1.15rem;margin-bottom:0;">
+                        <li><b>Marriage Root Folder:</b> <a href="{cur_mar_drv['root_folder_url']}" target="_blank">CTG MARRIAGE CERTIFICATE</a> (<code>{cur_mar_drv['root_folder_id']}</code>)</li>
+                        <li><b>Marriage Excel List:</b> <a href="{cur_mar_drv['workbook_url']}" target="_blank">MARRIAGE CERT.xlsx</a> (<code>{cur_mar_drv['workbook_file_id']}</code>)</li>
+                        <li><b>Scanned Images Folder:</b> <a href="{cur_mar_drv['images_folder_url']}" target="_blank">MARRIAGE CERTIFICATE JPEG</a> (<code>{cur_mar_drv['images_folder_id']}</code>)</li>
+                        <li><b>Generated Certificates Folder (Zero App Storage):</b> <a href="{cur_mar_drv['certificates_folder_url']}" target="_blank">GENERATED MARRIAGE CERTIFICATES</a> (<code>{cur_mar_drv['certificates_folder_id']}</code>)</li>
+                    </ul>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            st.divider()
+
+            st.markdown("##### C. Master Marriage Excel & Direct Marriage Certificate Upload")
+            mar_direct_up = st.file_uploader(
+                "O i-upload nang direkta ang MARRIAGE CERT.xlsx o Scanned Marriage Certificate File (JPEG/PNG/PDF):",
+                type=["xlsx", "jpg", "jpeg", "png", "pdf"],
+                accept_multiple_files=True,
+                key="mar_quick_xlsx_up",
+            )
+            if mar_direct_up and st.button("📥 I-load ang Marriage Records / Certificate Files Ngayon", type="primary", key="mar_info_load_xlsx_btn"):
+                xlsx_cnt = 0
+                img_cnt = 0
+                for uf in mar_direct_up:
+                    raw_b = uf.getvalue()
+                    fn_low = uf.name.lower()
+                    if fn_low.endswith(".xlsx"):
+                        xlsx_cnt += import_marriage_records_from_excel_bytes(db, raw_b, actor=user)
+                    else:
+                        mc_num_p, h_guess = parse_mc_filename(uf.name)
+                        rec_res = register_new_marriage_record(
+                            db=db,
+                            actor=user,
+                            form_data={
+                                "Husband Name": h_guess or os.path.splitext(uf.name)[0],
+                                "Wife Name": "Recorded in Scanned Marriage Certificate",
+                                "MC Number": f"MC_{mc_num_p:03d}" if mc_num_p is not None else "",
+                                "Page Number": str(mc_num_p) if mc_num_p is not None else "",
+                                "Scanned Image Filename": uf.name,
+                                "Remarks": "Uploaded via Marriage System Information & Storage",
+                            },
+                            drive_mgr=drive_mgr,
+                            uploaded_image_bytes=raw_b,
+                            uploaded_image_filename=uf.name,
+                            images_folder_id=cur_mar_drv["images_folder_id"],
+                        )
+                        if rec_res.get("ok"):
+                            img_cnt += 1
+                            norm_b = _normalize_valid_image_bytes(raw_b)
+                            if norm_b:
+                                st.session_state[f"_loaded_mar_rec_img_{rec_res['record_id']}"] = (
+                                    uf.name,
+                                    rec_res.get("drive_file_id", ""),
+                                    norm_b,
+                                )
+                st.success(f"✅ Na-load ang {xlsx_cnt} Excel marriage record(s) at {img_cnt} scanned Marriage Certificate file(s)!")
+                st.rerun()
+
+            with st.form("mar_drive_storage_links_settings_form"):
+                st.markdown("###### 🔗 Configure Marriage Google Drive Upload Links (Para Hindi Mapuno ang App Storage)")
+                mc1, mc2 = st.columns(2)
+                with mc1:
+                    in_mar_root = st.text_input("📁 Marriage Root Folder Link / ID:", value=cur_mar_drv["root_folder_url"])
+                    in_mar_imgs = st.text_input("📸 Marriage Certificate JPEG Upload Folder Link / ID:", value=cur_mar_drv["images_folder_url"])
+                with mc2:
+                    in_mar_wb = st.text_input("📙 Master Marriage Excel Link / ID:", value=cur_mar_drv["workbook_url"])
+                    in_mar_cert = st.text_input("📜 Generated Marriage Certificates Folder Link / ID:", value=cur_mar_drv["certificates_folder_url"])
+                if st.form_submit_button("💾 Save Marriage Google Drive Upload Links", type="primary", use_container_width=True):
+                    save_sacramental_drive_links_config({
+                        "MARRIAGE_ROOT_FOLDER_ID": in_mar_root,
+                        "MARRIAGE_WORKBOOK_FILE_ID": in_mar_wb,
+                        "MARRIAGE_IMAGES_FOLDER_ID": in_mar_imgs,
+                        "MARRIAGE_CERTIFICATES_FOLDER_ID": in_mar_cert,
+                    })
+                    st.cache_resource.clear()
+                    st.success("✅ Na-save na ang Google Drive Upload Links para sa Marriage Certificates!")
+                    st.rerun()
+            if st.button("🧹 Linisin ang Local App Storage (Clear Pushed File Blobs & Local Backups)", use_container_width=True, key="mar_clean_local_storage_btn"):
+                clean_res = svc["backup"].cleanup_local_sacramental_storage()
+                st.success(f"✅ Nalinis na ang local storage ({clean_res['pruned_backups']} backups pruned, {clean_res['removed_local_files']} temp files removed)!")
+            st.divider()
+            st.markdown("##### D. Record Synchronization")
+            st.markdown(
+                f"- **Sync Status:** Connected & Active | **Total Marriage Records Imported:** **{dyn_mar_total:,}** records (**{dyn_mar_jpegs:,}** linked Marriage Certificate files) | **Last Sync:** `{last_mar_sync_str}`"
+            )
+            if st.button(f"🔄 Manual Sync Marriage Records & JPEGs from Google Drive ({dyn_mar_total:,} Records)", use_container_width=True, type="primary", key="mar_top_sync_drive_btn"):
+                with st.spinner("Ini-index ang MARRIAGE CERTIFICATE JPEG folder at MARRIAGE CERT.xlsx nang ligtas sa RAM..."):
+                    sync_res = inspect_or_sync_large_marriage_workbook(
+                        db=db,
+                        drive_mgr=drive_mgr,
+                        workbook_file_id=cur_mar_drv["workbook_file_id"],
+                        images_folder_id=cur_mar_drv["images_folder_id"],
+                        actor=user,
+                    )
+                    if sync_res.get("ok"):
+                        st.session_state["mar_last_drive_sync_ts"] = _time_mod.strftime("%Y-%m-%d %I:%M:%S %p")
+                        st.success(sync_res.get("message", "Drive sync complete!"))
+                    else:
+                        st.warning(sync_res.get("message", "Drive sync skipped."))
+            st.divider()
+            st.markdown("##### E. Account Actions")
+            if st.button("🔒 Sign Out / Logout (CTG MARRIAGE CERTIFICATE)", use_container_width=True, key="mar_lock_vault_btn"):
+                auth_svc.logout(user)
+                st.session_state.pop("bap_master_authenticated", None)
+                st.session_state.pop("bap_auth_user", None)
+                st.rerun()
 
 
 if __name__ == "__main__":
