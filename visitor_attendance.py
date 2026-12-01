@@ -1,0 +1,1002 @@
+"""
+visitor_attendance.py — CTG Visitor Attendance & Parish Activity Monitoring System
+===================================================================================
+Dedicated, standalone module for recording and monitoring visitors attending church
+activities across all 10 CTG Parishes (independent of Parish Census & Family Registration).
+
+Access Rules (Enforced Server-Side):
+- Master Admin:
+  - View visitor attendance across all 10 parishes.
+  - Search and filter all records.
+  - View consolidated parish-based and date-based summaries.
+  - Export Excel (.xlsx) and Printable HTML reports for all parishes.
+  - Manage attendance settings.
+- Parish Leader Admin:
+  - View and encode visitor attendance strictly for their assigned parish only.
+  - Cannot view, query, export, or modify other parishes' visitor records.
+  - Cannot bypass parish-level security via URL parameters, session state, or direct arguments.
+"""
+
+from datetime import datetime, timezone
+from html import escape as _html_esc
+import io
+import json
+import re
+from typing import Any, Dict, List, Optional, Tuple
+
+from baptismal.audit_logs import AuditLogger
+from baptismal.database import DatabaseManager
+
+try:
+    import streamlit as st
+except ImportError:  # pragma: no cover
+    st = None  # type: ignore
+
+ALL_TEN_CTG_PARISHES: List[str] = [
+    "Lipay Norte Parish",
+    "Malanas Parish",
+    "Poblacion Parish",
+    "Duplas Parish",
+    "Santiago Parish",
+    "Caba Parish",
+    "Manila Parish",
+    "Andabuen Parish",
+    "Apayao Parish",
+    "Hong Kong Parish",
+]
+
+PARISH_CANONICAL_MAP: Dict[str, str] = {
+    "LIPAY NORTE": "Lipay Norte Parish",
+    "LIPAY NORTE PARISH": "Lipay Norte Parish",
+    "MALANAS": "Malanas Parish",
+    "MALANAS PARISH": "Malanas Parish",
+    "POBLACION": "Poblacion Parish",
+    "POBLACION PARISH": "Poblacion Parish",
+    "DUPLAS": "Duplas Parish",
+    "DUPLAS PARISH": "Duplas Parish",
+    "SANTIAGO": "Santiago Parish",
+    "SANTIAGO PARISH": "Santiago Parish",
+    "CABA": "Caba Parish",
+    "CABA PARISH": "Caba Parish",
+    "MANILA": "Manila Parish",
+    "MANILA PARISH": "Manila Parish",
+    "ANDABUEN": "Andabuen Parish",
+    "ANDABUEN PARISH": "Andabuen Parish",
+    "APAYAO": "Apayao Parish",
+    "APAYAO PARISH": "Apayao Parish",
+    "HONG KONG": "Hong Kong Parish",
+    "HONGKONG": "Hong Kong Parish",
+    "HONG KONG PARISH": "Hong Kong Parish",
+    "HONGKONG PARISH": "Hong Kong Parish",
+}
+
+DEFAULT_CHURCH_ACTIVITIES: List[str] = [
+    "Saturday Worship Service",
+    "Bible Study & Prayer Meeting",
+    "House Visitation & Fellowship",
+    "Missionary Work & Evangelism",
+    "Indoctrination Session",
+    "Youth & Young Adults Fellowship",
+    "Special Thanksgiving Service",
+    "Outreach & Community Ministry",
+]
+
+VISITOR_TYPE_OPTIONS: List[str] = [
+    "First-Time Visitor",
+    "Returning Visitor",
+]
+
+
+def normalize_ctg_ten_parish(parish_raw: str) -> str:
+    """Normalizes any parish string to one of the 10 official CTG parishes, or raises ValueError."""
+    cleaned = re.sub(r"\s+", " ", str(parish_raw or "").strip()).upper()
+    if cleaned in PARISH_CANONICAL_MAP:
+        return PARISH_CANONICAL_MAP[cleaned]
+    for k, v in PARISH_CANONICAL_MAP.items():
+        if k in cleaned:
+            return v
+    raise ValueError(f"Invalid or unsupported CTG parish: '{parish_raw}'")
+
+
+def ensure_visitor_attendance_tables(db: DatabaseManager) -> None:
+    """Creates visitor_attendance_records and visitor_attendance_settings tables safely (idempotent migration)."""
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS visitor_attendance_records (
+            visitor_id TEXT PRIMARY KEY,
+            visitor_name TEXT NOT NULL,
+            date_of_visit TEXT NOT NULL,
+            parish TEXT NOT NULL,
+            church_activity TEXT NOT NULL,
+            contact_number TEXT DEFAULT '',
+            address TEXT DEFAULT '',
+            visitor_type TEXT NOT NULL DEFAULT 'First-Time Visitor',
+            number_of_visitors INTEGER NOT NULL DEFAULT 1,
+            remarks TEXT DEFAULT '',
+            encoded_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS visitor_attendance_settings (
+            setting_key TEXT PRIMARY KEY,
+            setting_value TEXT NOT NULL,
+            updated_by TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
+
+
+class VisitorAttendanceService:
+    """
+    Server-side RBAC-enforced service for managing Visitor Attendance across all 10 CTG Parishes.
+    Never trusts browser or session-state role values alone when server account context is available.
+    """
+
+    def __init__(self, db: Optional[DatabaseManager] = None, audit: Optional[AuditLogger] = None):
+        self.db = db or DatabaseManager()
+        ensure_visitor_attendance_tables(self.db)
+        self.audit = audit or AuditLogger(self.db)
+
+    def _verify_actor_context(self, actor: Dict[str, Any]) -> Tuple[bool, str, str]:
+        """
+        Verifies the actor's role and assigned parish on the server side.
+        Returns (is_master_admin, canonical_assigned_parish, actor_username).
+        """
+        if not actor or not isinstance(actor, dict):
+            raise PermissionError("Access Denied: Missing authenticated user context.")
+        username = str(actor.get("username") or actor.get("account_id") or "").strip().lower()
+        claimed_role = str(actor.get("role") or "").strip()
+        claimed_login_role = str(actor.get("login_role") or claimed_role).strip()
+        raw_parish = str(actor.get("assigned_parish") or "").strip()
+
+        sec_row = None
+        try:
+            sec_row = self.db.fetch_one(
+                "SELECT role, assigned_parish, account_status FROM security_admin_accounts WHERE LOWER(username) = %s",
+                (username,),
+            )
+        except Exception:
+            sec_row = None
+
+        db_row = None
+        try:
+            db_row = self.db.fetch_one(
+                "SELECT role, assigned_parish, is_active FROM baptismal_accounts WHERE LOWER(username) = %s OR account_id = %s",
+                (username, str(actor.get("account_id") or "")),
+            )
+        except Exception:
+            db_row = None
+
+        if sec_row:
+            st_status = str(sec_row.get("account_status") or "ACTIVE").upper()
+            if st_status in ("INACTIVE", "SUSPENDED", "REVOKED", "LOCKED"):
+                raise PermissionError(f"Access Denied: Account '{username}' is currently {st_status}.")
+            server_role = str(sec_row.get("role") or "")
+            server_parish = str(sec_row.get("assigned_parish") or raw_parish)
+        elif db_row:
+            if not int(db_row.get("is_active") or 0):
+                raise PermissionError(f"Access Denied: Account '{username}' is deactivated.")
+            server_role = str(db_row.get("role") or "")
+            server_parish = str(db_row.get("assigned_parish") or raw_parish)
+        else:
+            server_role = claimed_role
+            server_parish = raw_parish
+
+        if claimed_login_role and claimed_login_role not in ("Master Admin", "Super Admin"):
+            is_master = False
+        else:
+            is_master = (server_role in ("Master Admin", "Super Admin")) and (
+                claimed_role in ("Master Admin", "Super Admin")
+            )
+
+        if is_master:
+            return True, "ALL_TEN_PARISHES", username or "master_admin"
+
+        if server_role not in ("Parish Leader Admin", "Parish Leader", "Diocese Admin", "Encoder"):
+            raise PermissionError("Access Denied: Only authorized Master Admin or Parish Leader Admin accounts may access Visitor Attendance.")
+
+        if not server_parish or server_parish.upper() in ("ALL", "ALL_NINE_PARISHES", "ALL_TEN_PARISHES"):
+            raise PermissionError("Access Denied: Parish Leader Admin must have a specific assigned parish.")
+
+        canon_parish = normalize_ctg_ten_parish(server_parish)
+        return False, canon_parish, username or "parish_leader"
+
+    def _next_visitor_id(self) -> str:
+        year_now = datetime.now(timezone.utc).year
+        rows = self.db.fetch_all("SELECT visitor_id FROM visitor_attendance_records")
+        max_seq = 0
+        for r in rows:
+            vid = str(r.get("visitor_id") or "")
+            m = re.search(r"(\d+)$", vid)
+            if m:
+                max_seq = max(max_seq, int(m.group(1)))
+        return f"VIS-{year_now}-{max_seq + 1:05d}"
+
+    def record_visitor_attendance(
+        self,
+        actor: Dict[str, Any],
+        payload: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Creates a new Visitor Attendance record with strict server-side parish RBAC."""
+        is_master, assigned_parish, actor_uname = self._verify_actor_context(actor)
+
+        visitor_name = re.sub(r"\s+", " ", str(payload.get("visitor_name") or "").strip())
+        if not visitor_name:
+            raise ValueError("Visitor Name is required.")
+
+        date_of_visit = str(payload.get("date_of_visit") or "").strip()
+        if not date_of_visit:
+            date_of_visit = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+        requested_parish_raw = str(payload.get("parish") or assigned_parish).strip()
+        target_parish = normalize_ctg_ten_parish(requested_parish_raw)
+
+        if not is_master and target_parish != assigned_parish:
+            self.audit.log_event(
+                account_id=actor_uname,
+                event_type="VISITOR_ATTENDANCE_CROSS_PARISH_DENIED",
+                outcome="DENIED",
+                metadata={"assigned_parish": assigned_parish, "attempted_parish": target_parish},
+            )
+            raise PermissionError(
+                f"Access Denied: Parish Leader Admin for '{assigned_parish}' cannot encode visitor attendance for '{target_parish}'."
+            )
+
+        church_activity = str(payload.get("church_activity") or DEFAULT_CHURCH_ACTIVITIES[0]).strip() or DEFAULT_CHURCH_ACTIVITIES[0]
+        contact_number = str(payload.get("contact_number") or "").strip()
+        address = str(payload.get("address") or "").strip()
+        visitor_type = str(payload.get("visitor_type") or "First-Time Visitor").strip()
+        if visitor_type not in VISITOR_TYPE_OPTIONS:
+            visitor_type = "First-Time Visitor"
+
+        try:
+            number_of_visitors = max(1, int(payload.get("number_of_visitors") or 1))
+        except Exception:
+            number_of_visitors = 1
+
+        remarks = str(payload.get("remarks") or "").strip()
+        visitor_id = self._next_visitor_id()
+        now_iso = datetime.now(timezone.utc).isoformat()
+
+        self.db.execute(
+            """
+            INSERT INTO visitor_attendance_records (
+                visitor_id, visitor_name, date_of_visit, parish, church_activity,
+                contact_number, address, visitor_type, number_of_visitors, remarks,
+                encoded_by, created_at, updated_at
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                visitor_id,
+                visitor_name,
+                date_of_visit,
+                target_parish,
+                church_activity,
+                contact_number,
+                address,
+                visitor_type,
+                number_of_visitors,
+                remarks,
+                actor_uname,
+                now_iso,
+                now_iso,
+            ),
+        )
+        self.audit.log_event(
+            account_id=actor_uname,
+            event_type="VISITOR_ATTENDANCE_RECORDED",
+            outcome="SUCCESS",
+            related_record_id=visitor_id,
+            metadata={
+                "parish": target_parish,
+                "visitor_name": visitor_name,
+                "date_of_visit": date_of_visit,
+                "visitor_type": visitor_type,
+                "number_of_visitors": number_of_visitors,
+            },
+        )
+        return self.get_visitor_record(actor, visitor_id)
+
+    def get_visitor_record(self, actor: Dict[str, Any], visitor_id: str) -> Dict[str, Any]:
+        is_master, assigned_parish, _ = self._verify_actor_context(actor)
+        row = self.db.fetch_one(
+            "SELECT * FROM visitor_attendance_records WHERE visitor_id = %s",
+            (visitor_id,),
+        )
+        if not row:
+            raise KeyError(f"Visitor record '{visitor_id}' not found.")
+        if not is_master and normalize_ctg_ten_parish(row["parish"]) != assigned_parish:
+            raise PermissionError("Access Denied: Cannot view another parish's visitor record.")
+        return dict(row)
+
+    def update_visitor_record(
+        self,
+        actor: Dict[str, Any],
+        visitor_id: str,
+        updates: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Updates an existing visitor record with strict server-side parish ownership verification."""
+        is_master, assigned_parish, actor_uname = self._verify_actor_context(actor)
+        existing = self.db.fetch_one(
+            "SELECT * FROM visitor_attendance_records WHERE visitor_id = %s",
+            (visitor_id,),
+        )
+        if not existing:
+            raise KeyError(f"Visitor record '{visitor_id}' not found.")
+        rec_parish = normalize_ctg_ten_parish(existing["parish"])
+        if not is_master and rec_parish != assigned_parish:
+            raise PermissionError(
+                f"Access Denied: Parish Leader Admin for '{assigned_parish}' cannot modify visitor record in '{rec_parish}'."
+            )
+
+        new_parish = rec_parish
+        if "parish" in updates and str(updates["parish"] or "").strip():
+            cand_parish = normalize_ctg_ten_parish(str(updates["parish"]))
+            if not is_master and cand_parish != assigned_parish:
+                raise PermissionError("Access Denied: Parish Leader Admin cannot transfer a visitor record to another parish.")
+            new_parish = cand_parish
+
+        new_name = re.sub(r"\s+", " ", str(updates.get("visitor_name", existing["visitor_name"]) or "").strip()) or existing["visitor_name"]
+        new_date = str(updates.get("date_of_visit", existing["date_of_visit"]) or "").strip() or existing["date_of_visit"]
+        new_act = str(updates.get("church_activity", existing["church_activity"]) or "").strip() or existing["church_activity"]
+        new_contact = str(updates.get("contact_number", existing["contact_number"]) or "").strip()
+        new_addr = str(updates.get("address", existing["address"]) or "").strip()
+        new_type = str(updates.get("visitor_type", existing["visitor_type"]) or "").strip()
+        if new_type not in VISITOR_TYPE_OPTIONS:
+            new_type = existing["visitor_type"]
+        try:
+            new_num = max(1, int(updates.get("number_of_visitors", existing["number_of_visitors"]) or 1))
+        except Exception:
+            new_num = int(existing["number_of_visitors"] or 1)
+        new_rem = str(updates.get("remarks", existing["remarks"]) or "").strip()
+        now_iso = datetime.now(timezone.utc).isoformat()
+
+        self.db.execute(
+            """
+            UPDATE visitor_attendance_records
+            SET visitor_name = %s,
+                date_of_visit = %s,
+                parish = %s,
+                church_activity = %s,
+                contact_number = %s,
+                address = %s,
+                visitor_type = %s,
+                number_of_visitors = %s,
+                remarks = %s,
+                updated_at = %s
+            WHERE visitor_id = %s
+            """,
+            (
+                new_name,
+                new_date,
+                new_parish,
+                new_act,
+                new_contact,
+                new_addr,
+                new_type,
+                new_num,
+                new_rem,
+                now_iso,
+                visitor_id,
+            ),
+        )
+        self.audit.log_event(
+            account_id=actor_uname,
+            event_type="VISITOR_ATTENDANCE_UPDATED",
+            outcome="SUCCESS",
+            related_record_id=visitor_id,
+            metadata={"parish": new_parish, "visitor_name": new_name},
+        )
+        return self.get_visitor_record(actor, visitor_id)
+
+    def delete_visitor_record(self, actor: Dict[str, Any], visitor_id: str) -> bool:
+        is_master, assigned_parish, actor_uname = self._verify_actor_context(actor)
+        existing = self.db.fetch_one(
+            "SELECT * FROM visitor_attendance_records WHERE visitor_id = %s",
+            (visitor_id,),
+        )
+        if not existing:
+            return False
+        rec_parish = normalize_ctg_ten_parish(existing["parish"])
+        if not is_master and rec_parish != assigned_parish:
+            raise PermissionError("Access Denied: Cannot delete another parish's visitor record.")
+        self.db.execute("DELETE FROM visitor_attendance_records WHERE visitor_id = %s", (visitor_id,))
+        self.audit.log_event(
+            account_id=actor_uname,
+            event_type="VISITOR_ATTENDANCE_DELETED",
+            outcome="SUCCESS",
+            related_record_id=visitor_id,
+            metadata={"parish": rec_parish},
+        )
+        return True
+
+    def list_visitor_records(
+        self,
+        actor: Dict[str, Any],
+        parish_filter: str = "ALL",
+        search_query: str = "",
+        date_from: str = "",
+        date_to: str = "",
+        visitor_type_filter: str = "ALL",
+        activity_filter: str = "ALL",
+    ) -> List[Dict[str, Any]]:
+        """
+        Lists visitor attendance records with strict backend parish isolation.
+        If a Parish Leader Admin passes parish_filter for another parish, raises PermissionError.
+        """
+        is_master, assigned_parish, _ = self._verify_actor_context(actor)
+
+        if not is_master:
+            if parish_filter and parish_filter.upper() not in ("ALL", "") and normalize_ctg_ten_parish(parish_filter) != assigned_parish:
+                raise PermissionError(
+                    f"Access Denied: Parish Leader Admin for '{assigned_parish}' cannot query visitor records for '{parish_filter}'."
+                )
+            effective_parish = assigned_parish
+        else:
+            if parish_filter and parish_filter.upper() not in ("ALL", "ALL PARISHES", "LAHAT NG PAROKYA"):
+                effective_parish = normalize_ctg_ten_parish(parish_filter)
+            else:
+                effective_parish = "ALL"
+
+        rows = self.db.fetch_all(
+            "SELECT * FROM visitor_attendance_records ORDER BY date_of_visit DESC, visitor_id DESC"
+        )
+        results: List[Dict[str, Any]] = []
+        q = str(search_query or "").strip().lower()
+        df_s = str(date_from or "").strip()
+        dt_s = str(date_to or "").strip()
+        vt_s = str(visitor_type_filter or "ALL").strip()
+        ac_s = str(activity_filter or "ALL").strip()
+
+        for r in rows:
+            rec_p = normalize_ctg_ten_parish(r["parish"])
+            if effective_parish != "ALL" and rec_p != effective_parish:
+                continue
+            if vt_s not in ("ALL", "") and str(r.get("visitor_type") or "") != vt_s:
+                continue
+            if ac_s not in ("ALL", "") and str(r.get("church_activity") or "") != ac_s:
+                continue
+            d_vis = str(r.get("date_of_visit") or "")
+            if df_s and d_vis < df_s:
+                continue
+            if dt_s and d_vis > dt_s:
+                continue
+            if q:
+                blob = " ".join(
+                    str(r.get(k) or "")
+                    for k in ("visitor_id", "visitor_name", "parish", "church_activity", "contact_number", "address", "visitor_type", "remarks")
+                ).lower()
+                if q not in blob:
+                    continue
+            results.append(dict(r))
+        return results
+
+    def get_summaries(
+        self,
+        actor: Dict[str, Any],
+        parish_filter: str = "ALL",
+    ) -> Dict[str, Any]:
+        """Computes Parish-based Attendance Summary, Date-based Attendance Summary, and KPI totals."""
+        records = self.list_visitor_records(actor, parish_filter=parish_filter)
+        total_records = len(records)
+        total_visitors_headcount = sum(int(r.get("number_of_visitors") or 1) for r in records)
+        first_time_count = sum(
+            int(r.get("number_of_visitors") or 1)
+            for r in records
+            if str(r.get("visitor_type") or "") == "First-Time Visitor"
+        )
+        returning_count = sum(
+            int(r.get("number_of_visitors") or 1)
+            for r in records
+            if str(r.get("visitor_type") or "") == "Returning Visitor"
+        )
+
+        parish_buckets: Dict[str, Dict[str, Any]] = {}
+        date_buckets: Dict[str, Dict[str, Any]] = {}
+
+        for r in records:
+            p_name = normalize_ctg_ten_parish(r["parish"])
+            v_cnt = int(r.get("number_of_visitors") or 1)
+            is_ft = (str(r.get("visitor_type") or "") == "First-Time Visitor")
+            if p_name not in parish_buckets:
+                parish_buckets[p_name] = {
+                    "Parish": p_name,
+                    "Attendance Entries": 0,
+                    "Total Visitors": 0,
+                    "First-Time Visitors": 0,
+                    "Returning Visitors": 0,
+                }
+            parish_buckets[p_name]["Attendance Entries"] += 1
+            parish_buckets[p_name]["Total Visitors"] += v_cnt
+            if is_ft:
+                parish_buckets[p_name]["First-Time Visitors"] += v_cnt
+            else:
+                parish_buckets[p_name]["Returning Visitors"] += v_cnt
+
+            d_key = str(r.get("date_of_visit") or "Unspecified")
+            if d_key not in date_buckets:
+                date_buckets[d_key] = {
+                    "Date of Visit": d_key,
+                    "Attendance Entries": 0,
+                    "Total Visitors": 0,
+                    "First-Time Visitors": 0,
+                    "Returning Visitors": 0,
+                }
+            date_buckets[d_key]["Attendance Entries"] += 1
+            date_buckets[d_key]["Total Visitors"] += v_cnt
+            if is_ft:
+                date_buckets[d_key]["First-Time Visitors"] += v_cnt
+            else:
+                date_buckets[d_key]["Returning Visitors"] += v_cnt
+
+        parish_summary = sorted(parish_buckets.values(), key=lambda x: (-x["Total Visitors"], x["Parish"]))
+        date_summary = sorted(date_buckets.values(), key=lambda x: x["Date of Visit"], reverse=True)
+
+        return {
+            "total_entries": total_records,
+            "total_visitors": total_visitors_headcount,
+            "first_time_visitors": first_time_count,
+            "returning_visitors": returning_count,
+            "parish_summary": parish_summary,
+            "date_summary": date_summary,
+        }
+
+    def detect_duplicate_visitors(self, actor: Dict[str, Any], parish_filter: str = "ALL") -> List[Dict[str, Any]]:
+        """Detects duplicate visitor attendance entries (same normalized Visitor Name + Date of Visit + Parish)."""
+        records = self.list_visitor_records(actor, parish_filter=parish_filter)
+        seen: Dict[Tuple[str, str, str], List[Dict[str, Any]]] = {}
+        for r in records:
+            key = (
+                re.sub(r"\s+", " ", str(r.get("visitor_name") or "").strip().lower()),
+                str(r.get("date_of_visit") or "").strip(),
+                normalize_ctg_ten_parish(r["parish"]),
+            )
+            seen.setdefault(key, []).append(r)
+        dups: List[Dict[str, Any]] = []
+        for (nm, dt, pr), group in seen.items():
+            if len(group) > 1:
+                dups.append({
+                    "Visitor Name": group[0]["visitor_name"],
+                    "Date of Visit": dt,
+                    "Parish": pr,
+                    "Duplicate Count": len(group),
+                    "Visitor IDs": ", ".join(g["visitor_id"] for g in group),
+                })
+        return dups
+
+    def validate_attendance_records(self, actor: Dict[str, Any], parish_filter: str = "ALL") -> List[Dict[str, Any]]:
+        """Validates visitor records for missing contact/address or date format anomalies."""
+        records = self.list_visitor_records(actor, parish_filter=parish_filter)
+        issues: List[Dict[str, Any]] = []
+        for r in records:
+            row_issues = []
+            if not str(r.get("contact_number") or "").strip():
+                row_issues.append("Missing Contact Number")
+            if not str(r.get("address") or "").strip():
+                row_issues.append("Missing Address")
+            if not re.match(r"^\d{4}-\d{2}-\d{2}$", str(r.get("date_of_visit") or "")):
+                row_issues.append("Non-ISO Date Format")
+            if row_issues:
+                issues.append({
+                    "Visitor ID": r["visitor_id"],
+                    "Visitor Name": r["visitor_name"],
+                    "Parish": r["parish"],
+                    "Date of Visit": r["date_of_visit"],
+                    "Validation Notes": "; ".join(row_issues),
+                })
+        return issues
+
+    def export_to_excel_bytes(
+        self,
+        actor: Dict[str, Any],
+        parish_filter: str = "ALL",
+        search_query: str = "",
+    ) -> bytes:
+        """Exports authorized Visitor Attendance records and Parish/Date summaries to an Excel (.xlsx) workbook."""
+        import openpyxl
+
+        records = self.list_visitor_records(actor, parish_filter=parish_filter, search_query=search_query)
+        sums = self.get_summaries(actor, parish_filter=parish_filter)
+
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "VISITOR ATTENDANCE"
+        headers = [
+            "Visitor ID",
+            "Visitor Name",
+            "Date of Visit",
+            "Parish",
+            "Church Activity / Event",
+            "Contact Number",
+            "Address",
+            "First-Time / Returning",
+            "Number of Visitors",
+            "Remarks",
+            "Encoded By",
+            "Updated At",
+        ]
+        ws.append(headers)
+        for r in records:
+            ws.append([
+                r.get("visitor_id", ""),
+                r.get("visitor_name", ""),
+                r.get("date_of_visit", ""),
+                r.get("parish", ""),
+                r.get("church_activity", ""),
+                r.get("contact_number", ""),
+                r.get("address", ""),
+                r.get("visitor_type", ""),
+                int(r.get("number_of_visitors") or 1),
+                r.get("remarks", ""),
+                r.get("encoded_by", ""),
+                r.get("updated_at", ""),
+            ])
+        ws.append([])
+        ws.append(["TOTAL ENTRIES", len(records), "TOTAL VISITORS", sums["total_visitors"], "FIRST-TIME", sums["first_time_visitors"], "RETURNING", sums["returning_visitors"]])
+
+        ws_p = wb.create_sheet("PARISH SUMMARY")
+        ws_p.append(["Parish", "Attendance Entries", "Total Visitors", "First-Time Visitors", "Returning Visitors"])
+        for ps in sums["parish_summary"]:
+            ws_p.append([ps["Parish"], ps["Attendance Entries"], ps["Total Visitors"], ps["First-Time Visitors"], ps["Returning Visitors"]])
+
+        ws_d = wb.create_sheet("DATE SUMMARY")
+        ws_d.append(["Date of Visit", "Attendance Entries", "Total Visitors", "First-Time Visitors", "Returning Visitors"])
+        for ds in sums["date_summary"]:
+            ws_d.append([ds["Date of Visit"], ds["Attendance Entries"], ds["Total Visitors"], ds["First-Time Visitors"], ds["Returning Visitors"]])
+
+        buf = io.BytesIO()
+        wb.save(buf)
+        return buf.getvalue()
+
+    def build_printable_attendance_report_html(
+        self,
+        actor: Dict[str, Any],
+        parish_filter: str = "ALL",
+        search_query: str = "",
+    ) -> bytes:
+        """Builds a clean, print-ready HTML report of authorized Visitor Attendance records."""
+        records = self.list_visitor_records(actor, parish_filter=parish_filter, search_query=search_query)
+        sums = self.get_summaries(actor, parish_filter=parish_filter)
+        scope_title = parish_filter if parish_filter not in ("ALL", "") else "All Authorized Parishes"
+        rows_html = []
+        for idx, r in enumerate(records, start=1):
+            rows_html.append(
+                f"<tr>"
+                f"<td>{idx}</td>"
+                f"<td>{_html_esc(str(r.get('visitor_id', '')))}</td>"
+                f"<td><b>{_html_esc(str(r.get('visitor_name', '')))}</b></td>"
+                f"<td>{_html_esc(str(r.get('date_of_visit', '')))}</td>"
+                f"<td>{_html_esc(str(r.get('parish', '')))}</td>"
+                f"<td>{_html_esc(str(r.get('church_activity', '')))}</td>"
+                f"<td>{_html_esc(str(r.get('visitor_type', '')))}</td>"
+                f"<td style='text-align:center;'>{int(r.get('number_of_visitors') or 1)}</td>"
+                f"<td>{_html_esc(str(r.get('contact_number', '')))}</td>"
+                f"<td>{_html_esc(str(r.get('address', '')))}</td>"
+                f"<td>{_html_esc(str(r.get('remarks', '')))}</td>"
+                f"</tr>"
+            )
+        body_rows = "\n".join(rows_html) or "<tr><td colspan='11' style='text-align:center;'>No visitor attendance records found.</td></tr>"
+        html = f"""<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>CTG Visitor Attendance Printable Report — {_html_esc(scope_title)}</title>
+<style>
+  body {{ font-family: Arial, sans-serif; color: #0B1730; margin: 20px; }}
+  h2 {{ margin-bottom: 4px; color: #10213D; }}
+  .meta {{ font-size: 13px; color: #475569; margin-bottom: 14px; }}
+  .summary-grid {{ display: flex; gap: 14px; margin-bottom: 16px; flex-wrap: wrap; }}
+  .summary-box {{ border: 1px solid #CBD5E1; border-left: 4px solid #D4A640; padding: 8px 14px; border-radius: 6px; background: #F8FAFC; }}
+  table {{ width: 100%; border-collapse: collapse; font-size: 12px; }}
+  th, td {{ border: 1px solid #CBD5E1; padding: 6px 8px; text-align: left; }}
+  th {{ background: #10213D; color: #FFFFFF; }}
+  @media print {{ .no-print {{ display: none; }} }}
+</style>
+</head>
+<body>
+  <div class="no-print" style="margin-bottom:12px;">
+    <button onclick="window.print()" style="background:#10213D;color:#FFF;border:2px solid #D4A640;padding:8px 16px;border-radius:6px;font-weight:bold;cursor:pointer;">🖨️ Print Visitor Attendance Report</button>
+  </div>
+  <h2>Church of the Temple of God — Visitor Attendance Report</h2>
+  <div class="meta">Scope: <b>{_html_esc(scope_title)}</b> &bull; Generated: {_html_esc(datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC'))}</div>
+  <div class="summary-grid">
+    <div class="summary-box"><b>Total Entries:</b> {sums['total_entries']}</div>
+    <div class="summary-box"><b>Total Visitors:</b> {sums['total_visitors']}</div>
+    <div class="summary-box"><b>First-Time Visitors:</b> {sums['first_time_visitors']}</div>
+    <div class="summary-box"><b>Returning Visitors:</b> {sums['returning_visitors']}</div>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th>#</th><th>Visitor ID</th><th>Visitor Name</th><th>Date of Visit</th><th>Parish</th>
+        <th>Church Activity</th><th>Visitor Type</th><th>Count</th><th>Contact No.</th><th>Address</th><th>Remarks</th>
+      </tr>
+    </thead>
+    <tbody>
+      {body_rows}
+    </tbody>
+  </table>
+</body>
+</html>"""
+        return html.encode("utf-8")
+
+    def get_attendance_settings(self, actor: Dict[str, Any]) -> Dict[str, Any]:
+        self._verify_actor_context(actor)
+        row = self.db.fetch_one(
+            "SELECT setting_value FROM visitor_attendance_settings WHERE setting_key = %s",
+            ("attendance_config",),
+        )
+        default_cfg = {
+            "activities": list(DEFAULT_CHURCH_ACTIVITIES),
+            "enable_duplicate_warning": True,
+            "default_visitor_type": "First-Time Visitor",
+        }
+        if row and row.get("setting_value"):
+            try:
+                loaded = json.loads(row["setting_value"])
+                default_cfg.update(loaded)
+            except Exception:
+                pass
+        return default_cfg
+
+    def update_attendance_settings(self, actor: Dict[str, Any], new_settings: Dict[str, Any]) -> Dict[str, Any]:
+        is_master, _, actor_uname = self._verify_actor_context(actor)
+        if not is_master:
+            raise PermissionError("Access Denied: Only Master Admin can modify Visitor Attendance settings.")
+        cur = self.get_attendance_settings(actor)
+        cur.update(new_settings)
+        now_iso = datetime.now(timezone.utc).isoformat()
+        self.db.execute("DELETE FROM visitor_attendance_settings WHERE setting_key = %s", ("attendance_config",))
+        self.db.execute(
+            "INSERT INTO visitor_attendance_settings (setting_key, setting_value, updated_by, updated_at) VALUES (%s, %s, %s, %s)",
+            ("attendance_config", json.dumps(cur), actor_uname, now_iso),
+        )
+        self.audit.log_event(
+            account_id=actor_uname,
+            event_type="VISITOR_ATTENDANCE_SETTINGS_UPDATED",
+            outcome="SUCCESS",
+            metadata=cur,
+        )
+        return cur
+
+
+def build_current_hub_actor() -> Dict[str, Any]:
+    """Extracts the current authenticated user context from Streamlit session_state for server-side verification."""
+    if st is None:
+        return {}
+    role = str(st.session_state.get("user_role") or "Parish Leader")
+    login_role = str(st.session_state.get("login_role") or role)
+    assigned_parish = str(st.session_state.get("assigned_parish") or "LIPAY NORTE PARISH")
+    username = str(st.session_state.get("logged_in_username") or st.session_state.get("current_user_name") or role).strip()
+    return {
+        "username": username,
+        "role": role,
+        "login_role": login_role,
+        "assigned_parish": assigned_parish,
+    }
+
+
+def render_visitor_attendance_portal(db: Optional[DatabaseManager] = None) -> None:
+    """Renders the dedicated VISITOR ATTENDANCE page in Streamlit."""
+    if st is None:
+        return
+    svc = VisitorAttendanceService(db=db)
+    actor = build_current_hub_actor()
+    try:
+        is_master, assigned_parish, _ = svc._verify_actor_context(actor)
+    except PermissionError as ex:
+        st.error(f"🚫 {ex}")
+        return
+
+    parish_choices = ALL_TEN_CTG_PARISHES if is_master else [assigned_parish]
+    scope_badge = "All 10 CTG Parishes (Master Admin)" if is_master else f"{assigned_parish} (Parish Leader Scope)"
+
+    st.markdown(
+        f"""
+        <div style="background-color:#10213D;border:1px solid #34445E;border-left:4px solid #D4A640;border-radius:10px;padding:14px 16px;margin-bottom:12px;">
+            <div style="font-size:0.74rem;color:#F2D58A;font-weight:800;text-transform:uppercase;letter-spacing:0.04em;">
+                🧑‍🤝‍🧑 CTG VISITOR ATTENDANCE &amp; ACTIVITY MONITORING &bull; {_html_esc(scope_badge)}
+            </div>
+            <h2 style="margin:4px 0;color:#F8FAFC;font-size:1.25rem;font-weight:800;">
+                🧑‍🤝‍🧑 Visitor Attendance Dashboard &amp; Parish Visitor Registry
+            </h2>
+            <p style="margin:0;color:#AAB7CA;font-size:0.84rem;">
+                Dedicated visitor tracking independent of Parish Census &amp; Family Registration — record first-time and returning visitors across church activities.
+            </p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    cfg = svc.get_attendance_settings(actor)
+    activities_list = cfg.get("activities") or list(DEFAULT_CHURCH_ACTIVITIES)
+
+    active_parish_flt = "ALL" if is_master else assigned_parish
+    sums = svc.get_summaries(actor, parish_filter=active_parish_flt)
+
+    k1, k2, k3, k4 = st.columns(4)
+    with k1:
+        st.metric("Total Attendance Entries", f"{sums['total_entries']:,}")
+    with k2:
+        st.metric("Total Visitors Headcount", f"{sums['total_visitors']:,}")
+    with k3:
+        st.metric("First-Time Visitors", f"{sums['first_time_visitors']:,}")
+    with k4:
+        st.metric("Returning Visitors", f"{sums['returning_visitors']:,}")
+
+    tab_labels = [
+        "📊 1. Visitor Attendance Dashboard & Summaries",
+        "➕ 2. Add New Visitor / Record Attendance",
+        "🔍 3. Attendance History, Search & Export",
+    ]
+    if is_master:
+        tab_labels.append("⚙️ 4. Attendance Settings (Master Admin)")
+
+    tabs = st.tabs(tab_labels)
+
+    with tabs[0]:
+        st.markdown("#### 📊 Parish-Based & Date-Based Visitor Attendance Summaries")
+        if is_master:
+            dash_p_sel = st.selectbox(
+                "🏛️ Filter Summary by Parish:",
+                ["ALL"] + ALL_TEN_CTG_PARISHES,
+                key="vis_dash_parish_filter",
+            )
+        else:
+            dash_p_sel = assigned_parish
+            st.caption(f"🔒 Parish Scope: **{assigned_parish}**")
+
+        dash_sums = svc.get_summaries(actor, parish_filter=dash_p_sel)
+        c_ps, c_ds = st.columns(2)
+        with c_ps:
+            st.markdown("##### 🏛️ Parish-Based Attendance Summary")
+            if dash_sums["parish_summary"]:
+                st.dataframe(dash_sums["parish_summary"], use_container_width=True, hide_index=True)
+            else:
+                st.info("Wala pang naitalang visitor attendance records.")
+        with c_ds:
+            st.markdown("##### 📅 Date-Based Attendance Summary")
+            if dash_sums["date_summary"]:
+                st.dataframe(dash_sums["date_summary"], use_container_width=True, hide_index=True)
+            else:
+                st.info("Wala pang date-based visitor summary.")
+
+        dl_c1, dl_c2 = st.columns(2)
+        with dl_c1:
+            xlsx_bytes = svc.export_to_excel_bytes(actor, parish_filter=dash_p_sel)
+            st.download_button(
+                "📥 Export Visitor Attendance to Excel (.xlsx)",
+                data=xlsx_bytes,
+                file_name=f"CTG_Visitor_Attendance_{dash_p_sel.replace(' ', '_')}.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                use_container_width=True,
+                key="vis_dash_dl_xlsx_btn",
+            )
+        with dl_c2:
+            html_bytes = svc.build_printable_attendance_report_html(actor, parish_filter=dash_p_sel)
+            st.download_button(
+                "🖨️ Download Printable Attendance Report (.html)",
+                data=html_bytes,
+                file_name=f"CTG_Visitor_Attendance_Printable_{dash_p_sel.replace(' ', '_')}.html",
+                mime="text/html",
+                use_container_width=True,
+                key="vis_dash_dl_html_btn",
+            )
+
+    with tabs[1]:
+        st.markdown("#### ➕ Add New Visitor & Record Visitor Attendance")
+        with st.form("ctg_record_visitor_attendance_form", clear_on_submit=False):
+            fc1, fc2 = st.columns(2)
+            with fc1:
+                v_name = st.text_input("Visitor Name *", placeholder="Hal. Juan Dela Cruz")
+                v_date = st.text_input("Date of Visit (YYYY-MM-DD) *", value=datetime.now().strftime("%Y-%m-%d"))
+                v_parish = st.selectbox("Parish *", parish_choices, disabled=(not is_master))
+                v_act = st.selectbox("Church Activity / Event *", activities_list)
+            with fc2:
+                v_type = st.selectbox("First-Time Visitor / Returning Visitor *", VISITOR_TYPE_OPTIONS)
+                v_num = st.number_input("Number of Visitors *", min_value=1, max_value=500, value=1, step=1)
+                v_contact = st.text_input("Contact Number (optional)", placeholder="Hal. 09171234567")
+                v_addr = st.text_input("Address (optional)", placeholder="Barangay, Municipality / City")
+            v_rem = st.text_area("Remarks", placeholder="Additional notes, invited by, prayer request, or follow-up details...")
+            submitted = st.form_submit_button("💾 Record Visitor Attendance", type="primary", use_container_width=True)
+            if submitted:
+                try:
+                    rec = svc.record_visitor_attendance(
+                        actor=actor,
+                        payload={
+                            "visitor_name": v_name,
+                            "date_of_visit": v_date,
+                            "parish": v_parish,
+                            "church_activity": v_act,
+                            "visitor_type": v_type,
+                            "number_of_visitors": v_num,
+                            "contact_number": v_contact,
+                            "address": v_addr,
+                            "remarks": v_rem,
+                        },
+                    )
+                    st.success(
+                        f"✅ Recorded Visitor Attendance **{rec['visitor_id']}** for **{rec['visitor_name']}** "
+                        f"({rec['parish']} • {rec['date_of_visit']})!"
+                    )
+                    st.rerun()
+                except Exception as ex:
+                    st.error(f"⚠️ {ex}")
+
+    with tabs[2]:
+        st.markdown("#### 🔍 Attendance History, Search & Filter")
+        sf1, sf2, sf3, sf4 = st.columns(4)
+        with sf1:
+            q_vis = st.text_input("🔎 Search Visitor Name, ID, Address, or Remarks:", key="vis_hist_q")
+        with sf2:
+            p_vis_flt = st.selectbox(
+                "🏛️ Parish Filter:",
+                (["ALL"] + ALL_TEN_CTG_PARISHES) if is_master else [assigned_parish],
+                disabled=(not is_master),
+                key="vis_hist_p_flt",
+            )
+        with sf3:
+            t_vis_flt = st.selectbox("Visitor Type:", ["ALL"] + VISITOR_TYPE_OPTIONS, key="vis_hist_t_flt")
+        with sf4:
+            a_vis_flt = st.selectbox("Church Activity:", ["ALL"] + activities_list, key="vis_hist_a_flt")
+
+        matched_vis = svc.list_visitor_records(
+            actor=actor,
+            parish_filter=p_vis_flt,
+            search_query=q_vis,
+            visitor_type_filter=t_vis_flt,
+            activity_filter=a_vis_flt,
+        )
+        st.caption(f"Showing **{len(matched_vis)}** visitor attendance record(s).")
+        if matched_vis:
+            st.dataframe(matched_vis, use_container_width=True, hide_index=True)
+        else:
+            st.info("Walang nahanap na visitor attendance record para sa napiling filter.")
+
+        ex_c1, ex_c2 = st.columns(2)
+        with ex_c1:
+            st.download_button(
+                "📥 Export Filtered Attendance to Excel (.xlsx)",
+                data=svc.export_to_excel_bytes(actor, parish_filter=p_vis_flt, search_query=q_vis),
+                file_name="CTG_Filtered_Visitor_Attendance.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                use_container_width=True,
+                key="vis_hist_dl_xlsx",
+            )
+        with ex_c2:
+            st.download_button(
+                "🖨️ Printable Filtered Attendance Report (.html)",
+                data=svc.build_printable_attendance_report_html(actor, parish_filter=p_vis_flt, search_query=q_vis),
+                file_name="CTG_Filtered_Visitor_Attendance_Report.html",
+                mime="text/html",
+                use_container_width=True,
+                key="vis_hist_dl_html",
+            )
+
+    if is_master and len(tabs) > 3:
+        with tabs[3]:
+            st.markdown("#### ⚙️ Visitor Attendance Settings (Master Admin Only)")
+            cur_acts_str = "\n".join(activities_list)
+            with st.form("vis_attendance_settings_form"):
+                new_acts_raw = st.text_area(
+                    "Configured Church Activities / Events (One per line):",
+                    value=cur_acts_str,
+                    height=180,
+                )
+                dup_warn = st.checkbox(
+                    "Enable Duplicate Visitor Detection Warning",
+                    value=bool(cfg.get("enable_duplicate_warning", True)),
+                )
+                if st.form_submit_button("💾 Save Visitor Attendance Settings", type="primary", use_container_width=True):
+                    cleaned_acts = [ln.strip() for ln in new_acts_raw.splitlines() if ln.strip()] or list(DEFAULT_CHURCH_ACTIVITIES)
+                    svc.update_attendance_settings(
+                        actor,
+                        {"activities": cleaned_acts, "enable_duplicate_warning": dup_warn},
+                    )
+                    st.success("✅ Visitor Attendance settings updated!")
+                    st.rerun()

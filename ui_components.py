@@ -99,6 +99,9 @@ PAGE_ID_TO_APP_MODE: Dict[str, str] = {
     "ministry_messenger": "🗣️ Ministry Messenger (Admin & Users Chat)",
     "ai_assistant": "💬 AI Chat Assistant",
     "app_settings": "🛠️ App Settings",
+    "visitor_attendance": "🧑‍🤝‍🧑 Visitor Attendance",
+    "security_access": "🔐 Security Access",
+    "data_management": "🗄️ Data Management",
 }
 
 APP_MODE_TO_PAGE_ID: Dict[str, str] = {v: k for k, v in PAGE_ID_TO_APP_MODE.items()}
@@ -557,7 +560,7 @@ def inject_enterprise_theme_css() -> None:
             width: 100% !important;
             max-width: 100% !important;
             margin-left: 0px !important;
-            overflow-x: hidden !important;
+            overflow-x: clip !important;
         }}
         section.main > div.block-container,
         div[data-testid="stAppViewBlockContainer"],
@@ -637,16 +640,19 @@ def inject_enterprise_theme_css() -> None:
             font-weight: 800 !important;
         }}
 
-        /* 5. Solid, Opaque Global Top Navigation Bar (#10213D with Gold Border #D4A640) */
-        div[data-testid="stVerticalBlock"] > div:has(#ctg-sticky-top-header-marker) {{
+        /* 5. Solid, Opaque Global Top Navigation Bar (#10213D with Gold Border #D4A640 — Sticky on Scroll) */
+        div[data-testid="stVerticalBlock"] > div:has(#ctg-sticky-top-header-marker),
+        div[data-testid="stLayoutWrapper"]:has(#ctg-sticky-top-header-marker),
+        div[data-testid="stElementContainer"]:has(#ctg-sticky-top-header-marker) {{
             position: sticky !important;
-            top: 0.25rem !important;
+            top: 0px !important;
             z-index: 999990 !important;
             background-color: {t["topbar_navy"]} !important;
+            overflow: visible !important;
         }}
         div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) {{
             position: sticky !important;
-            top: 0.25rem !important;
+            top: 0px !important;
             z-index: 999990 !important;
             background-color: {t["topbar_navy"]} !important;
             background-image: none !important;
@@ -658,6 +664,7 @@ def inject_enterprise_theme_css() -> None:
             backdrop-filter: none !important;
             -webkit-backdrop-filter: none !important;
             opacity: 1 !important;
+            overflow: visible !important;
         }}
         div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) [data-testid="stHorizontalBlock"] {{
             align-items: center !important;
@@ -1684,17 +1691,7 @@ def render_global_topbar(
                         username, display_name, role, assigned_scope, online_leaders, parish_monitor_items, on_open_profile, on_logout
                     )
         else:
-            c_toggle, c_brand, c_status, c_bell, c_ref, c_user = st.columns([0.52, 2.35, 1.35, 0.65, 0.78, 1.45])
-            with c_toggle:
-                if st.button(
-                    toggle_icon_lbl,
-                    key="top_navbar_sidebar_panel_toggle_btn",
-                    use_container_width=True,
-                    help=toggle_help,
-                ):
-                    toggle_sidebar_state()
-                    st.rerun()
-
+            c_brand, c_status, c_nav, c_bell, c_ref, c_user = st.columns([2.25, 1.25, 0.95, 0.62, 0.75, 1.38])
             with c_brand:
                 st.markdown(
                     f"<div style='background-color:{t['topbar_cell_bg']};"
@@ -1720,6 +1717,22 @@ def render_global_topbar(
                     f"</div>",
                     unsafe_allow_html=True,
                 )
+
+            with c_nav:
+                with st.popover("◧ Navigation ▾", use_container_width=True, help="Quick Navigation Dropdown & Sidebar Toggle"):
+                    if st.button(
+                        f"{toggle_icon_lbl} {'Hide Left Sidebar' if sb_open else 'Show Left Sidebar'}",
+                        key="top_navbar_sidebar_panel_toggle_btn",
+                        use_container_width=True,
+                        help=toggle_help,
+                    ):
+                        toggle_sidebar_state()
+                        st.rerun()
+                    render_tablet_navigation(
+                        user_role=role,
+                        login_role=str(_get_state_dict().get("login_role", role) or role),
+                        current_app_mode=str(_get_state_dict().get("current_nav_page", PAGE_ID_TO_APP_MODE["weekly_report"])),
+                    )
 
             with c_bell:
                 with st.popover(f"🔔 {unread_count}", use_container_width=True):
@@ -1751,6 +1764,22 @@ def render_global_topbar(
             (function() {{
                 const pDoc = window.parent.document;
                 const sbOpen = {sb_flag_js};
+                const marker = pDoc.getElementById('ctg-sticky-top-header-marker');
+                if (marker) {{
+                    const borderWrap = marker.closest('[data-testid="stVerticalBlockBorderWrapper"]');
+                    if (borderWrap) {{
+                        borderWrap.style.position = 'sticky';
+                        borderWrap.style.top = '0px';
+                        borderWrap.style.zIndex = '999990';
+                        borderWrap.style.backgroundColor = '#10213D';
+                        if (borderWrap.parentElement) {{
+                            borderWrap.parentElement.style.position = 'sticky';
+                            borderWrap.parentElement.style.top = '0px';
+                            borderWrap.parentElement.style.zIndex = '999990';
+                            borderWrap.parentElement.style.backgroundColor = '#10213D';
+                        }}
+                    }}
+                }}
                 const sb = pDoc.querySelector('section[data-testid="stSidebar"]');
                 if (sb) {{
                     sb.style.marginLeft = '0px';
@@ -1821,10 +1850,18 @@ def render_user_profile_card(
 
 def get_role_navigation_groups(user_role: str, login_role: str = "") -> List[Dict[str, Any]]:
     """
-    Returns the 5 clean expandable sidebar navigation groups strictly scoped by user_role.
-    Each group lists its actual functional modules directly without redundant Overview items or Home shortcuts.
+    Returns the 5 clean expandable sidebar navigation groups strictly scoped by user_role and login_role.
+    - VISITOR ATTENDANCE appears as a dedicated navigation option independent of Parish Census.
+    - SECURITY ACCESS appears ONLY for verified Master Admin.
+    - DATA MANAGEMENT appears as a dedicated navigation option.
+    - PARISH CENSUS — FAMILY STATUS & REGISTRATION CENTER is restricted to authorized admin users.
     """
-    is_master = (user_role == "Master Admin")
+    is_master = (user_role in ("Master Admin", "Super Admin")) and (
+        not login_role or login_role in ("Master Admin", "Super Admin")
+    )
+    is_authorized_admin = is_master or (
+        user_role in ("Parish Leader", "Parish Leader Admin", "Diocese Admin", "Encoder")
+    )
     groups: List[Dict[str, Any]] = [
         {
             "group_id": "group_parish_operations",
@@ -1833,16 +1870,22 @@ def get_role_navigation_groups(user_role: str, login_role: str = "") -> List[Dic
             "items": [
                 {"page_id": "weekly_report", "label": "Weekly Report & Monitoring"},
                 {"page_id": "outreach_visitation", "label": "Visitation, Mission & Remarks"},
+                {"page_id": "visitor_attendance", "label": "VISITOR ATTENDANCE"},
             ],
         },
         {
             "group_id": "group_census_directory",
             "title": "📁 2. CENSUS & MEMBER DIRECTORY",
             "dashboard_page_id": "census_manager",
-            "items": [
-                {"page_id": "census_manager", "label": "Parish Census & Family Search"},
-                {"page_id": "add_member", "label": "Add Member & Photo (2-Step)"},
-            ] + ([{"page_id": "notion_crm", "label": "Visitors & Members CRM"}] if is_master else []),
+            "items": (
+                [{"page_id": "census_manager", "label": "Parish Census & Family Search"}]
+                + (
+                    [{"page_id": "add_member", "label": "PARISH CENSUS — FAMILY STATUS & REGISTRATION CENTER"}]
+                    if is_authorized_admin
+                    else []
+                )
+                + ([{"page_id": "notion_crm", "label": "Visitors & Members CRM"}] if is_master else [])
+            ),
         },
         {
             "group_id": "group_sacramental_certs",
@@ -1858,12 +1901,15 @@ def get_role_navigation_groups(user_role: str, login_role: str = "") -> List[Dic
             "dashboard_page_id": "master_approval_queue" if is_master else "parish_inbox",
             "items": (
                 [
+                    {"page_id": "security_access", "label": "SECURITY ACCESS"},
+                    {"page_id": "data_management", "label": "DATA MANAGEMENT"},
                     {"page_id": "live_activity", "label": "Live Activity & Update Monitor"},
                     {"page_id": "master_approval_queue", "label": "Master Admin Approval Queue"},
                     {"page_id": "announcement_broadcaster", "label": "Announcement Broadcaster"},
                 ]
                 if is_master
                 else [
+                    {"page_id": "data_management", "label": "DATA MANAGEMENT"},
                     {"page_id": "parish_inbox", "label": "Parish Inbox & Action Hub"},
                 ]
             ),
@@ -2109,10 +2155,11 @@ def render_master_admin_dashboard(
     st.markdown("#### ⚡ Quick Access — Five Ministry Module Groups")
     group_cards = [
         ("1. Parish Operations & Reports", "Weekly reports, Sabbath attendance, visitation & mission.", "Open Module", "weekly_report", "Operations"),
-        ("2. Census & Member Directory", "10-parish family directory, 2-step registration & CRM.", "Open Module", "census_manager", "Census"),
-        ("3. Sacramental Certificates", "Baptismal & Master Marriage certificate registries.", "Open Module", "baptismal_portal", "Sacraments"),
-        ("4. Admin Control & Queue", "Live activity monitor, approvals & announcements.", "Open Module", "master_approval_queue", "Admin"),
-        ("5. Community & System", "Prayer Wall, Messenger, CTG Gabay AI & Settings.", "Open Module", "ministry_messenger", "System"),
+        ("2. Visitor Attendance (All 10 Parishes)", "Record and monitor church activity visitors across all parishes.", "Open Visitor Attendance", "visitor_attendance", "Visitors"),
+        ("3. Parish Census & Family Status", "10-parish family directory & Family Status Registration Center.", "Open Family Status Center", "add_member", "Census"),
+        ("4. Sacramental Certificates", "Baptismal & Master Marriage certificate registries.", "Open Sacraments", "baptismal_portal", "Sacraments"),
+        ("5. Security Access (Master Admin)", "Manage Parish Leader Admin accounts, permissions & audit logs.", "Open Security Access", "security_access", "Security"),
+        ("6. Data Management Center", "Panels A–E: Census, Sacramental, Visitors, Reports & Backups.", "Open Data Management", "data_management", "Data Center"),
     ]
     _render_responsive_quick_actions_grid(group_cards, dev_mode, "master_dash_grp")
 
@@ -2254,12 +2301,12 @@ def render_leaders_admin_dashboard(
     permitted_cards = [
         ("Weekly Report & Monitoring", "Submit or verify your parish Sabado attendance and passing ministry areas.", "Open Weekly Reports", "weekly_report", "Operations"),
         ("Visitation, Mission & Remarks", "Record 10-family House Visitation, Missionary Work, and Indoctrination.", "Open Outreach & Remarks", "outreach_visitation", "Outreach"),
+        ("Visitor Attendance (Assigned Parish)", "Record and track first-time and returning visitors in your parish.", "Open Visitor Attendance", "visitor_attendance", "Visitors"),
         ("Parish Census & Family Search", "View and manage families, member statuses, and age categories in your parish.", "Open Parish Census", "census_manager", "Census"),
-        ("Add Member & Photo (2-Step)", "Encode new parish members via form photo OCR or Excel upload.", "Open Member Registration", "add_member", "Registration"),
+        ("Family Status & Registration Center", "Encode new parish families/members via form OCR, grouped family insert, or manual entry.", "Open Registration Center", "add_member", "Registration"),
         ("Certificate of Baptism", "Submit new parish baptisms and request or print certified baptismal copies.", "Open Baptismal Portal", "baptismal_portal", "Sacraments"),
+        ("Data Management (Parish Scope)", "Validate parish census/visitor data and export authorized parish reports.", "Open Data Management", "data_management", "Data Center"),
         ("Parish Inbox & Action Hub", "Respond to prayer requests, church inquiries, and counselling assigned to your parish.", "Open Parish Inbox", "parish_inbox", "Tasks"),
-        ("Ministry Messenger", "Communicate directly with Master Admin and fellow parish leaders.", "Open Messenger", "ministry_messenger", "Chat"),
-        ("CTG Gabay AI Assistant", "Generate pastoral drafts, Bible study guides, and parish insights.", "Open Gabay AI", "ai_assistant", "AI Assistant"),
     ]
     _render_responsive_quick_actions_grid(permitted_cards, dev_mode, "ldr_dash_qa")
 
