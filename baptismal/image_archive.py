@@ -14,13 +14,51 @@ from .authorization import AuthorizationService
 from .database import DatabaseManager
 
 
+def is_valid_pil_image_bytes(image_bytes: Optional[bytes]) -> bool:
+    """Returns True only if image_bytes is a valid, decodable PIL image (never HTML or corrupted bytes)."""
+    if not image_bytes or not isinstance(image_bytes, (bytes, bytearray)):
+        return False
+    head = bytes(image_bytes[:512]).lstrip().lower()
+    if head.startswith(b"<!doctype") or head.startswith(b"<html") or b"<html" in head:
+        return False
+    try:
+        with Image.open(io.BytesIO(image_bytes)) as im:
+            im.load()
+        return True
+    except Exception:
+        return False
+
+
+def normalize_valid_image_bytes(raw_bytes: Optional[bytes]) -> Optional[bytes]:
+    """
+    Validates raw_bytes with PIL.Image.open and returns normalized RGB JPEG bytes.
+    Returns None safely (never raises PIL.UnidentifiedImageError) if raw_bytes is
+    empty, an HTML error/login page, PDF, or an unsupported/corrupted image format.
+    """
+    if not is_valid_pil_image_bytes(raw_bytes):
+        return None
+    try:
+        with Image.open(io.BytesIO(bytes(raw_bytes))) as im:
+            im.load()
+            rgb = im.convert("RGB")
+            out = io.BytesIO()
+            rgb.save(out, format="JPEG", quality=90)
+            return out.getvalue()
+    except Exception:
+        return None
+
+
 def render_image_preview_bytes(
     image_bytes: bytes,
     rotation_degrees: int = 0,
     max_width: Optional[int] = None,
 ) -> bytes:
     """Renders a rotated or thumbnail-resized JPEG preview from raw image bytes."""
-    im = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+    if not is_valid_pil_image_bytes(image_bytes):
+        raise ValueError("Provided bytes do not contain a valid decodable image.")
+    with Image.open(io.BytesIO(image_bytes)) as src_im:
+        src_im.load()
+        im = src_im.convert("RGB")
     rot = int(rotation_degrees) % 360
     if rot:
         im = im.rotate(-rot, expand=True)

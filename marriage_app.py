@@ -165,6 +165,29 @@ def _render_inline_pdf_print_component(pdf_bytes: bytes, label: str = "Print Off
     components.html(html_code, height=52)
 
 
+def _normalize_valid_image_bytes(raw_bytes: Optional[bytes]) -> Optional[bytes]:
+    """
+    Validates raw_bytes with PIL.Image.open and returns normalized RGB JPEG bytes.
+    Returns None safely (never raises PIL.UnidentifiedImageError) if raw_bytes is
+    empty, an HTML error/login page, PDF, or an unsupported/corrupted image format.
+    """
+    if not raw_bytes or not isinstance(raw_bytes, (bytes, bytearray)):
+        return None
+    head = bytes(raw_bytes[:512]).lstrip().lower()
+    if head.startswith(b"<!doctype") or head.startswith(b"<html") or b"<html" in head:
+        return None
+    try:
+        from PIL import Image
+        with Image.open(io.BytesIO(raw_bytes)) as im:
+            im.load()
+            rgb = im.convert("RGB")
+            out = io.BytesIO()
+            rgb.save(out, format="JPEG", quality=90)
+            return out.getvalue()
+    except Exception:
+        return None
+
+
 def _render_inline_image_print_button(img_b64: str, mime: str, title: str) -> None:
     safe_title = re.sub(r"[^a-zA-Z0-9 _.-]", "", title or "Marriage Contract")
     html_code = f"""
@@ -592,23 +615,30 @@ def render_marriage_portal(embedded_in_hub: bool = False) -> None:
                     )
                     raw_img_bytes = None
                     try:
-                        raw_img_bytes = drive_mgr.download_file_bytes(img_drive_id)
+                        raw_img_bytes = _normalize_valid_image_bytes(
+                            drive_mgr.download_file_bytes(img_drive_id)
+                        )
                     except Exception:
                         raw_img_bytes = None
 
+                    rendered_direct_img = False
                     if raw_img_bytes:
-                        st.image(raw_img_bytes, caption=f"{img_filename} ({rec['Record ID']})", use_container_width=True)
-                        b64_img = base64.b64encode(raw_img_bytes).decode("ascii")
-                        _render_inline_image_print_button(b64_img, "image/jpeg", img_filename)
-                        st.download_button(
-                            f"⬇️ Download Scanned JPEG ({img_filename})",
-                            data=raw_img_bytes,
-                            file_name=img_filename or f"{rec['Record ID']}.jpeg",
-                            mime="image/jpeg",
-                            use_container_width=True,
-                            key=f"mar_dl_raw_img_{rec['Record ID']}",
-                        )
-                    else:
+                        try:
+                            st.image(raw_img_bytes, caption=f"{img_filename} ({rec['Record ID']})", use_container_width=True)
+                            b64_img = base64.b64encode(raw_img_bytes).decode("ascii")
+                            _render_inline_image_print_button(b64_img, "image/jpeg", img_filename)
+                            st.download_button(
+                                f"⬇️ Download Scanned JPEG ({img_filename})",
+                                data=raw_img_bytes,
+                                file_name=img_filename or f"{rec['Record ID']}.jpeg",
+                                mime="image/jpeg",
+                                use_container_width=True,
+                                key=f"mar_dl_raw_img_{rec['Record ID']}",
+                            )
+                            rendered_direct_img = True
+                        except Exception:
+                            rendered_direct_img = False
+                    if not rendered_direct_img:
                         preview_url = f"https://drive.google.com/file/d/{img_drive_id}/preview"
                         components.iframe(preview_url, height=540, scrolling=True)
 
@@ -673,17 +703,24 @@ def render_marriage_portal(embedded_in_hub: bool = False) -> None:
             with v_col1:
                 raw_bytes = None
                 try:
-                    raw_bytes = drive_mgr.download_file_bytes(fid)
+                    raw_bytes = _normalize_valid_image_bytes(
+                        drive_mgr.download_file_bytes(fid)
+                    )
                 except Exception:
                     raw_bytes = None
+                rendered_archive_img = False
                 if raw_bytes:
-                    st.image(raw_bytes, caption=fname, use_container_width=True)
-                    _render_inline_image_print_button(
-                        base64.b64encode(raw_bytes).decode("ascii"),
-                        "image/jpeg",
-                        fname,
-                    )
-                else:
+                    try:
+                        st.image(raw_bytes, caption=fname, use_container_width=True)
+                        _render_inline_image_print_button(
+                            base64.b64encode(raw_bytes).decode("ascii"),
+                            "image/jpeg",
+                            fname,
+                        )
+                        rendered_archive_img = True
+                    except Exception:
+                        rendered_archive_img = False
+                if not rendered_archive_img:
                     components.iframe(f"https://drive.google.com/file/d/{fid}/preview", height=540, scrolling=True)
             with v_col2:
                 st.markdown(

@@ -1042,8 +1042,12 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
                             if st.button("👁️ I-load at Tingnan ang Scanned Image", type="primary", use_container_width=True, key=f"ld_im_{sel_id}"):
                                 try:
                                     raw_ib = drive_mgr.download_file_bytes(chosen_drv_id)
+                                    # Validate that raw_ib is a decodable image before storing in session_state
+                                    _ = render_image_preview_bytes(raw_ib, rotation_degrees=0, max_width=400)
                                     st.session_state[f"_loaded_rec_img_{sel_id}"] = (chosen_obj["name"], chosen_drv_id, chosen_obj.get("book_folder", sel_bk_for_rec), raw_ib)
+                                    st.session_state.pop(f"_embed_rec_img_{sel_id}", None)
                                 except Exception:
+                                    st.session_state.pop(f"_loaded_rec_img_{sel_id}", None)
                                     st.session_state[f"_embed_rec_img_{sel_id}"] = (chosen_obj["name"], chosen_drv_id, chosen_obj.get("book_folder", sel_bk_for_rec))
                         with v_c2:
                             if st.button("✅ Confirm Tama ang Image sa Record", use_container_width=True, key=f"cnf_im_{sel_id}"):
@@ -1058,12 +1062,16 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
 
                         if st.session_state.get(f"_loaded_rec_img_{sel_id}"):
                             im_nm, im_id, im_bk, im_bytes = st.session_state[f"_loaded_rec_img_{sel_id}"]
-                            rot_v = st.selectbox("Rotate Image:", [0, 90, 180, 270], key=f"rot_s_{sel_id}")
-                            zoom_v = st.slider("Zoom Width (px):", min_value=400, max_value=2200, value=1000, step=100, key=f"zm_s_{sel_id}")
-                            disp_b = render_image_preview_bytes(im_bytes, rotation_degrees=rot_v, max_width=zoom_v)
-                            st.image(disp_b, caption=f"{im_bk} / {im_nm} (Record {sel_id})")
-                            st.download_button("⬇️ Download Scanned Book Page", data=disp_b, file_name=im_nm, mime="image/jpeg", use_container_width=True)
-                            _render_printable_certificate_or_image_modal(image_bytes=disp_b, title=f"{sel_id} - {im_nm}")
+                            try:
+                                rot_v = st.selectbox("Rotate Image:", [0, 90, 180, 270], key=f"rot_s_{sel_id}")
+                                zoom_v = st.slider("Zoom Width (px):", min_value=400, max_value=2200, value=1000, step=100, key=f"zm_s_{sel_id}")
+                                disp_b = render_image_preview_bytes(im_bytes, rotation_degrees=rot_v, max_width=zoom_v)
+                                st.image(disp_b, caption=f"{im_bk} / {im_nm} (Record {sel_id})")
+                                st.download_button("⬇️ Download Scanned Book Page", data=disp_b, file_name=im_nm, mime="image/jpeg", use_container_width=True)
+                                _render_printable_certificate_or_image_modal(image_bytes=disp_b, title=f"{sel_id} - {im_nm}")
+                            except Exception:
+                                st.session_state.pop(f"_loaded_rec_img_{sel_id}", None)
+                                _render_drive_file_embed_fallback(im_id, im_nm, im_bk)
                         elif st.session_state.get(f"_embed_rec_img_{sel_id}"):
                             em_nm, em_id, em_bk = st.session_state[f"_embed_rec_img_{sel_id}"]
                             _render_drive_file_embed_fallback(em_id, em_nm, em_bk)
@@ -1157,18 +1165,24 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
                     chosen_nm = sel_drv_img.rsplit(" (", 1)[0]
                     try:
                         img_b = drive_mgr.download_file_bytes(chosen_id)
+                        _ = render_image_preview_bytes(img_b, rotation_degrees=0, max_width=400)
                         st.session_state["_active_drive_preview_img"] = (chosen_nm, chosen_id, img_b)
                     except Exception:
+                        st.session_state.pop("_active_drive_preview_img", None)
                         _render_drive_file_embed_fallback(chosen_id, chosen_nm, sel_book)
 
             if st.session_state.get("_active_drive_preview_img"):
                 p_nm, p_id, p_bytes = st.session_state["_active_drive_preview_img"]
-                rot_d = st.selectbox("Rotate Drive Image (Degrees):", [0, 90, 180, 270], key="rot_drv_preview")
-                zw_d = st.slider("Zoom Width (px):", min_value=400, max_value=2200, value=1100, step=100, key="zoom_drv_preview")
-                rendered_b = render_image_preview_bytes(p_bytes, rotation_degrees=rot_d, max_width=zw_d)
-                st.image(rendered_b, caption=f"{p_nm} (Drive ID: {p_id})")
-                st.download_button("⬇️ Download Scanned Image", data=rendered_b, file_name=p_nm, mime="image/jpeg")
-                _render_printable_certificate_or_image_modal(image_bytes=rendered_b, title=p_nm)
+                try:
+                    rot_d = st.selectbox("Rotate Drive Image (Degrees):", [0, 90, 180, 270], key="rot_drv_preview")
+                    zw_d = st.slider("Zoom Width (px):", min_value=400, max_value=2200, value=1100, step=100, key="zoom_drv_preview")
+                    rendered_b = render_image_preview_bytes(p_bytes, rotation_degrees=rot_d, max_width=zw_d)
+                    st.image(rendered_b, caption=f"{p_nm} (Drive ID: {p_id})")
+                    st.download_button("⬇️ Download Scanned Image", data=rendered_b, file_name=p_nm, mime="image/jpeg")
+                    _render_printable_certificate_or_image_modal(image_bytes=rendered_b, title=p_nm)
+                except Exception:
+                    st.session_state.pop("_active_drive_preview_img", None)
+                    _render_drive_file_embed_fallback(p_id, p_nm, sel_book)
 
     with tab_confirm_queue:
         st.subheader("📥 Parish Leader Admins' New Baptism Uploads — Master Admin Confirmation & Google Drive Encoding Queue")

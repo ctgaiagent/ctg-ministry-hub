@@ -159,5 +159,40 @@ class TestMarriageSystem(unittest.TestCase):
         self.assertTrue(conf["ok"])
 
 
+    def test_unidentified_image_error_guard_for_html_and_corrupted_drive_payloads(self):
+        import io
+        from PIL import Image
+        from baptismal.google_drive import GoogleDriveManager
+        from baptismal.image_archive import is_valid_pil_image_bytes, render_image_preview_bytes
+        from baptismal.image_archive import normalize_valid_image_bytes as _normalize_valid_image_bytes
+
+        # 1. Lowercase <!doctype html> and text/html payloads must be rejected by GoogleDriveManager
+        html_lower = b"<!doctype html><html lang='en'><head><title>Google Drive - Sign in</title></head><body></body></html>"
+        self.assertTrue(GoogleDriveManager._is_html_or_error_payload(html_lower, "text/html; charset=utf-8"))
+        self.assertTrue(GoogleDriveManager._is_html_or_error_payload(html_lower, "application/octet-stream"))
+        self.assertTrue(GoogleDriveManager._is_html_or_error_payload(b"<html><body>Virus scan warning</body></html>", ""))
+
+        # 2. _normalize_valid_image_bytes must return None (never raise PIL.UnidentifiedImageError) on HTML or invalid bytes
+        self.assertIsNone(_normalize_valid_image_bytes(html_lower))
+        self.assertIsNone(_normalize_valid_image_bytes(b"not an image payload"))
+        self.assertIsNone(_normalize_valid_image_bytes(b""))
+        self.assertIsNone(_normalize_valid_image_bytes(None))
+        self.assertFalse(is_valid_pil_image_bytes(html_lower))
+
+        # 3. Valid PNG/JPEG bytes must normalize cleanly to valid RGB JPEG bytes
+        im = Image.new("RGBA", (60, 40), (15, 23, 42, 255))
+        buf = io.BytesIO()
+        im.save(buf, format="PNG")
+        valid_png_bytes = buf.getvalue()
+
+        self.assertFalse(GoogleDriveManager._is_html_or_error_payload(valid_png_bytes, "image/png"))
+        self.assertTrue(is_valid_pil_image_bytes(valid_png_bytes))
+        norm_jpg = _normalize_valid_image_bytes(valid_png_bytes)
+        self.assertIsNotNone(norm_jpg)
+        self.assertTrue(norm_jpg.startswith(b"\xff\xd8\xff"))
+        prev_jpg = render_image_preview_bytes(valid_png_bytes, rotation_degrees=90, max_width=50)
+        self.assertTrue(prev_jpg.startswith(b"\xff\xd8\xff"))
+
+
 if __name__ == "__main__":
     unittest.main()

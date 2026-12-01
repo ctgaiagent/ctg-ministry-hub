@@ -322,23 +322,50 @@ class GoogleDriveManager:
             pass
         return book_map
 
+    @staticmethod
+    def _is_html_or_error_payload(content: bytes, content_type: str = "") -> bool:
+        if not content:
+            return True
+        ct = str(content_type or "").lower()
+        if "text/html" in ct:
+            return True
+        head = bytes(content[:512]).lstrip().lower()
+        if (
+            head.startswith(b"<!doctype")
+            or head.startswith(b"<html")
+            or head.startswith(b"<?xml")
+            or b"<html" in head
+            or b"google drive - " in head
+            or b"accounts.google.com" in head
+        ):
+            return True
+        return False
+
     def download_file_bytes(self, file_id: str = "") -> bytes:
         target_id = str(file_id or self.config.get("workbook_file_id") or DEFAULT_BAPTISMAL_WORKBOOK_FILE_ID).strip()
         try:
             data = self._run_across_candidate_services(
                 lambda svc: svc.files().get_media(fileId=target_id, supportsAllDrives=True).execute()
             )
-            return bytes(data)
+            raw_bytes = bytes(data)
+            if self._is_html_or_error_payload(raw_bytes):
+                raise RuntimeError("Google Drive API returned an HTML response instead of binary file content.")
+            return raw_bytes
         except Exception as primary_ex:
             # Direct HTTPS fallback if file is accessible by link
             try:
                 import requests
                 for url in (
                     f"https://drive.google.com/uc?export=download&id={target_id}",
+                    f"https://drive.google.com/thumbnail?id={target_id}&sz=w2000",
                     f"https://docs.google.com/spreadsheets/d/{target_id}/export?format=xlsx",
                 ):
                     resp = requests.get(url, timeout=20)
-                    if resp.status_code == 200 and resp.content and not resp.content[:100].lstrip().startswith(b"<!DOCTYPE html"):
+                    if (
+                        resp.status_code == 200
+                        and resp.content
+                        and not self._is_html_or_error_payload(resp.content, resp.headers.get("Content-Type", ""))
+                    ):
                         return bytes(resp.content)
             except Exception:
                 pass
