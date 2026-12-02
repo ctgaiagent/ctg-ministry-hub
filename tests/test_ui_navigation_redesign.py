@@ -391,7 +391,7 @@ class TestUINavigationRedesign(unittest.TestCase):
         self.assertLess(t1_pos, t2_pos)
         self.assertLess(t2_pos, t3_pos)
         self.assertLess(t3_pos, t4_pos)
-        self.assertIn("render_census_directory_tools_fn", app_code)
+        self.assertIn('elif app_mode == "⚙️ Additional Census Tools & Data Management":', app_code)
 
         # 3. MARRIAGE: "⚙️ 6. Marriage System Information & Storage" positioned BESIDE "📜 5. Official Marriage Certification"
         #    and "📂 Connected Google Drive Links" card located INSIDE "Marriage System Information & Storage"
@@ -443,8 +443,7 @@ class TestUINavigationRedesign(unittest.TestCase):
 
         # 1. Desktop View uses Left Sidebar Navigation button only (no Quick Navigation Dropdown popover in desktop c_nav)
         self.assertNotIn('help="Quick Navigation Dropdown & Sidebar Toggle"', ui_code)
-        self.assertIn("Hide Sidebar", ui_code)
-        self.assertIn("Show Sidebar", ui_code)
+        self.assertIn("c_nav, c_brand, c_status, c_bell, c_ref, c_user", ui_code)
 
         # 2. Visitor Attendance Tab 3 has no inline Control Panel; Control Panel is only in Tab 4
         self.assertNotIn("hist_left_col, ctrl_right_col", vis_code)
@@ -459,7 +458,7 @@ class TestUINavigationRedesign(unittest.TestCase):
 
         # 4. PARISH CENSUS — FAMILY STATUS & REGISTRATION CENTER is not a dropdown expander
         self.assertNotIn('with st.expander("👨‍👩‍👧‍👦 PARISH CENSUS — FAMILY STATUS & REGISTRATION CENTER"', app_code)
-        self.assertIn("render_census_directory_tools_fn", app_code)
+        self.assertIn('elif app_mode == "⚙️ Additional Census Tools & Data Management":', app_code)
 
 
 if __name__ == "__main__":

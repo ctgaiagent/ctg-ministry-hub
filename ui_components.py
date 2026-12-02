@@ -88,6 +88,7 @@ PAGE_ID_TO_APP_MODE: Dict[str, str] = {
     "outreach_visitation": "🏠 House Visitation, Missionary Work, Indoctrination & Remarks",
     "census_manager": "📊 Parish Census & Member Manager",
     "add_member": "➕ Magdagdag ng Miyembro & Litrato",
+    "additional_census_tools": "⚙️ Additional Census Tools & Data Management",
     "notion_crm": "🤝 Notion CRM (Visitors & Members)",
     "baptismal_portal": "⛪ Baptismal Records & Certificates",
     "marriage_portal": "💍 Marriage Records & Certificates",
@@ -1691,7 +1692,17 @@ def render_global_topbar(
                         username, display_name, role, assigned_scope, online_leaders, parish_monitor_items, on_open_profile, on_logout
                     )
         else:
-            c_brand, c_status, c_nav, c_bell, c_ref, c_user = st.columns([2.25, 1.25, 0.95, 0.62, 0.75, 1.38])
+            c_nav, c_brand, c_status, c_bell, c_ref, c_user = st.columns([0.48, 2.55, 1.35, 0.62, 0.75, 1.45])
+            with c_nav:
+                if st.button(
+                    toggle_icon_lbl,
+                    key="top_navbar_sidebar_panel_toggle_btn",
+                    use_container_width=True,
+                    help=toggle_help,
+                ):
+                    toggle_sidebar_state()
+                    st.rerun()
+
             with c_brand:
                 st.markdown(
                     f"<div style='background-color:{t['topbar_cell_bg']};"
@@ -1717,16 +1728,6 @@ def render_global_topbar(
                     f"</div>",
                     unsafe_allow_html=True,
                 )
-
-            with c_nav:
-                if st.button(
-                    f"{toggle_icon_lbl} {'Hide Sidebar' if sb_open else 'Show Sidebar'}",
-                    key="top_navbar_sidebar_panel_toggle_btn",
-                    use_container_width=True,
-                    help=toggle_help,
-                ):
-                    toggle_sidebar_state()
-                    st.rerun()
 
             with c_bell:
                 with st.popover(f"🔔 {unread_count}", use_container_width=True):
@@ -1876,6 +1877,7 @@ def get_role_navigation_groups(user_role: str, login_role: str = "") -> List[Dic
                 + (
                     [
                         {"page_id": "add_member", "label": "PARISH CENSUS — FAMILY STATUS & REGISTRATION CENTER"},
+                        {"page_id": "additional_census_tools", "label": "ADDITIONAL CENSUS TOOLS & DATA MANAGEMENT"},
                         {"page_id": "notion_crm", "label": "Visitors & Members CRM"},
                     ]
                     if is_authorized_admin
