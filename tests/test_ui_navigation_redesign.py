@@ -392,6 +392,7 @@ class TestUINavigationRedesign(unittest.TestCase):
         self.assertLess(t2_pos, t3_pos)
         self.assertLess(t3_pos, t4_pos)
         self.assertIn('elif app_mode == "⚙️ Additional Census Tools & Data Management":', app_code)
+        self.assertIn("if is_master_admin:\n        act_g1, act_g2, act_g3 = st.columns(3)", app_code)
 
         # 3. MARRIAGE: "⚙️ 6. Marriage System Information & Storage" positioned BESIDE "📜 5. Official Marriage Certification"
         #    and "📂 Connected Google Drive Links" card located INSIDE "Marriage System Information & Storage"
@@ -459,6 +460,7 @@ class TestUINavigationRedesign(unittest.TestCase):
         # 4. PARISH CENSUS — FAMILY STATUS & REGISTRATION CENTER is not a dropdown expander
         self.assertNotIn('with st.expander("👨‍👩‍👧‍👦 PARISH CENSUS — FAMILY STATUS & REGISTRATION CENTER"', app_code)
         self.assertIn('elif app_mode == "⚙️ Additional Census Tools & Data Management":', app_code)
+        self.assertIn("if is_master_admin:\n        act_g1, act_g2, act_g3 = st.columns(3)", app_code)
 
 
 if __name__ == "__main__":
