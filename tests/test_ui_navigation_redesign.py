@@ -463,5 +463,40 @@ class TestUINavigationRedesign(unittest.TestCase):
         self.assertIn("if is_master_admin:\n        act_g1, act_g2, act_g3 = st.columns(3)", app_code)
 
 
+    def test_lipay_norte_master_admin_member_totals_parity_and_live_drive_sync(self) -> None:
+        import base64
+        import json
+        import zlib
+
+        with open("app.py", "r", encoding="utf-8") as af:
+            app_code = af.read()
+
+        # 1. Verify Pull, Sync from Drive, and Push to Drive buttons are always enabled (not disabled)
+        self.assertIn('st.button("🔄 Sync from Drive", use_container_width=True, key=f"cen_tools_sync_drv_{_cen_slug}")', app_code)
+        self.assertIn('st.button("☁️ Push to Drive", type="primary", use_container_width=True, key=f"cen_tools_push_drv_{_cen_slug}")', app_code)
+        self.assertIn('st.button("🔄 I-pull ang Pinakabagong Adjustments Mula sa Google Drive Excel", use_container_width=True, key="btn_pull_census_drive")', app_code)
+        self.assertIn("def _refresh_journal_from_pulled_drive_workbook(", app_code)
+        self.assertIn("def _get_live_census_state_signature(", app_code)
+
+        # 2. Verify EMBEDDED_MASTER_CENSUS_SEED_B64 has all 102 families and 407 members (125 in Lipay Norte, 87 locally active)
+        m_seed = re.search(r'EMBEDDED_MASTER_CENSUS_SEED_B64\s*=\s*"([^"]+)"', app_code)
+        self.assertIsNotNone(m_seed)
+        seed_data = json.loads(zlib.decompress(base64.b64decode(m_seed.group(1).encode("ascii"))).decode("utf-8"))
+        self.assertEqual(len(seed_data["hof_master"]), 102)
+        self.assertEqual(len(seed_data["members"]), 407)
+        ln_members = [m for m in seed_data["members"] if m.get("Parish") == "LIPAY NORTE PARISH"]
+        self.assertEqual(len(ln_members), 125)
+        ln_fids = {m.get("Family ID") for m in ln_members if m.get("Family ID")}
+        self.assertEqual(len(ln_fids), 22)
+        ln_active = [m for m in ln_members if m.get("Status") == "ACTIVE" and m.get("Church Member") == "YES"]
+        self.assertEqual(len(ln_active), 87)
+
+        # 3. Verify Lipay Norte baselines and Consolidation Column J match Lipay Norte live Census (73 SAY, 21 Youth, 14 Kids)
+        self.assertIn('"LIPAY NORTE PARISH": {"say": 73, "youth": 21, "kids": 14}', app_code)
+        self.assertIn('"LIPAY NORTE PARISH": [73, 73, 73, 21, 14, 73, 73, None]', app_code)
+        self.assertNotIn('classify_member_status(r.get("Status", ""), r.get("Church Member", ""))', app_code)
+
+
 if __name__ == "__main__":
+
     unittest.main()
