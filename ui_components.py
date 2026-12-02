@@ -1881,7 +1881,7 @@ def get_role_navigation_groups(user_role: str, login_role: str = "") -> List[Dic
                 [{"page_id": "census_manager", "label": "Parish Census & Family Search"}]
                 + (
                     [{"page_id": "add_member", "label": "PARISH CENSUS — FAMILY STATUS & REGISTRATION CENTER"}]
-                    if is_authorized_admin
+                    if is_master
                     else []
                 )
                 + ([{"page_id": "notion_crm", "label": "Visitors & Members CRM"}] if is_master else [])
@@ -1933,9 +1933,12 @@ def render_grouped_sidebar_navigation(
     user_role: str,
     login_role: str,
     current_app_mode: str,
+    render_parish_report_drive_sync_fn: Optional[Callable[[], None]] = None,
 ) -> str:
     """
     Renders the 5 clean expandable navigation groups directly displaying the actual modules.
+    Includes '☁️ Google Drive Sync & Data Controls' inside '📁 1. PARISH OPERATIONS & REPORTS'
+    (Parish Report & Monitoring side panel).
     Automatically closes the mobile drawer after selecting a module in Mobile Phone Preview.
     """
     groups = get_role_navigation_groups(user_role=user_role, login_role=login_role)
@@ -1962,6 +1965,9 @@ def render_grouped_sidebar_navigation(
                     if target_mode != st.session_state.get("current_nav_page"):
                         st.session_state["current_nav_page"] = target_mode
                         st.rerun()
+            if grp["group_id"] == "group_parish_operations" and render_parish_report_drive_sync_fn is not None:
+                with st.expander("☁️ Google Drive Sync & Data Controls", expanded=False):
+                    render_parish_report_drive_sync_fn()
 
     return st.session_state.get("current_nav_page", PAGE_ID_TO_APP_MODE["home_overview"])
 
@@ -2303,7 +2309,6 @@ def render_leaders_admin_dashboard(
         ("Visitation, Mission & Remarks", "Record 10-family House Visitation, Missionary Work, and Indoctrination.", "Open Outreach & Remarks", "outreach_visitation", "Outreach"),
         ("Visitor Attendance (Assigned Parish)", "Record and track first-time and returning visitors in your parish.", "Open Visitor Attendance", "visitor_attendance", "Visitors"),
         ("Parish Census & Family Search", "View and manage families, member statuses, and age categories in your parish.", "Open Parish Census", "census_manager", "Census"),
-        ("Family Status & Registration Center", "Encode new parish families/members via form OCR, grouped family insert, or manual entry.", "Open Registration Center", "add_member", "Registration"),
         ("Certificate of Baptism", "Submit new parish baptisms and request or print certified baptismal copies.", "Open Baptismal Portal", "baptismal_portal", "Sacraments"),
         ("Data Management (Parish Scope)", "Validate parish census/visitor data and export authorized parish reports.", "Open Data Management", "data_management", "Data Center"),
         ("Parish Inbox & Action Hub", "Respond to prayer requests, church inquiries, and counselling assigned to your parish.", "Open Parish Inbox", "parish_inbox", "Tasks"),

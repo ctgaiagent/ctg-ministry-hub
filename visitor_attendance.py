@@ -131,6 +131,81 @@ def ensure_visitor_attendance_tables(db: DatabaseManager) -> None:
     )
 
 
+
+def extract_visitor_names_from_weekly_report_record(rec: Dict[str, Any]) -> List[str]:
+    """
+    Extracts visitor names from a Parish Weekly Report record (from 'visitors', 'visitor_names',
+    'mass_remarks', or 'remarks' where 'Visitors:' / 'Visitors;' / 'Visitor:' / 'Bisita:' appears).
+    """
+    if not isinstance(rec, dict):
+        return []
+    names: List[str] = []
+    for direct_key in ("visitors", "visitor_names"):
+        val = rec.get(direct_key)
+        if isinstance(val, list):
+            for item in val:
+                s = str(item or "").strip()
+                if s and s not in names:
+                    names.append(s)
+        elif isinstance(val, str) and val.strip():
+            for part in re.split(r"[;,\n|]+", val):
+                s = part.strip(" .:-")
+                if len(s) >= 2 and s not in names:
+                    names.append(s)
+
+    for rem_key in ("mass_remarks", "remarks"):
+        rem_txt = str(rec.get(rem_key) or "").strip()
+        if not rem_txt:
+            continue
+        for line in re.split(r"[\n|]+", rem_txt):
+            m = re.search(r"\b(?:Visitors?|Bisita)\s*[:;\-]\s*(.+)", line, flags=re.IGNORECASE)
+            if not m:
+                continue
+            seg = m.group(1).strip()
+            # Stop at next known section header if present on the same line
+            seg = re.split(
+                r"\b(?:House\s+Church|Online\s+Mass|Mission(?:ary)?\s+(?:diay|Work)|House\s+Visitation|Indoctrination|ATTENDANCE)\b",
+                seg,
+                maxsplit=1,
+                flags=re.IGNORECASE,
+            )[0].strip()
+            for token in re.split(r"[;,]+", seg):
+                clean_nm = re.sub(r"\s+", " ", token).strip(" .:-")
+                if (
+                    len(clean_nm) >= 2
+                    and not any(
+                        kw in clean_nm.upper()
+                        for kw in ("MASS", "PAMPAMILYA", "EVANGELIO", "HOUSE CHURCH", "ONLINE", "VISITOR", "NONE", "WALA", "N/A")
+                    )
+                ):
+                    clean_nm = re.sub(
+                        r"\b([A-Za-z]+)\s+([a-zA-Z])$",
+                        lambda mx: f"{mx.group(1)} {mx.group(2).upper()}.",
+                        clean_nm,
+                    )
+                    if clean_nm not in names:
+                        names.append(clean_nm)
+    return names
+
+def _normalize_weekly_report_date_to_iso(raw_date: str, month_name: str = "", year_default: int = 2027) -> str:
+    """Normalizes MM/DD/YY or MM/DD/YYYY from a Weekly Report into YYYY-MM-DD."""
+    s = str(raw_date or "").strip()
+    if re.match(r"^\d{4}-\d{2}-\d{2}$", s):
+        return s
+    m = re.match(r"^(\d{1,2})[/\-](\d{1,2})[/\-](\d{2,4})$", s)
+    if m:
+        mm, dd, yy = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if yy < 100:
+            yy += 2000
+        return f"{yy:04d}-{mm:02d}-{dd:02d}"
+    months_map = {
+        "JANUARY": 1, "FEBRUARY": 2, "MARCH": 3, "APRIL": 4, "MAY": 5, "JUNE": 6,
+        "JULY": 7, "AUGUST": 8, "SEPTEMBER": 9, "OCTOBER": 10, "NOVEMBER": 11, "DECEMBER": 12,
+    }
+    mm_fallback = months_map.get(str(month_name or "").strip().upper(), 1)
+    return f"{year_default:04d}-{mm_fallback:02d}-01"
+
+
 class VisitorAttendanceService:
     """
     Server-side RBAC-enforced service for managing Visitor Attendance across all 10 CTG Parishes.
@@ -205,6 +280,102 @@ class VisitorAttendanceService:
 
         canon_parish = normalize_ctg_ten_parish(server_parish)
         return False, canon_parish, username or "parish_leader"
+
+    def sync_visitors_from_weekly_reports(
+        self,
+        weekly_records_path: str = "ctg_weekly_monitoring_records.json",
+        weekly_records_dict: Optional[Dict[str, Any]] = None,
+    ) -> int:
+        """
+        Automatically pulls and synchronizes visitor attendance entries reported by parishes
+        in their Weekly Reports ('ctg_weekly_monitoring_records.json') into visitor_attendance_records.
+        Uses deterministic IDs (VIS-PWR-...) so repeated syncs never duplicate entries.
+        """
+        import os as _os
+        data_map: Dict[str, Any] = {}
+        if isinstance(weekly_records_dict, dict):
+            data_map = weekly_records_dict
+        elif _os.path.exists(weekly_records_path):
+            try:
+                with open(weekly_records_path, "r", encoding="utf-8") as f:
+                    loaded = json.load(f)
+                if isinstance(loaded, dict):
+                    data_map = loaded
+            except Exception:
+                data_map = {}
+
+        if not data_map:
+            return 0
+
+        synced_count = 0
+        now_iso = datetime.now(timezone.utc).isoformat()
+        for rec_key, rec in data_map.items():
+            if not isinstance(rec, dict) or not rec.get("has_data") or rec.get("no_report_locked") or rec.get("explicitly_deleted"):
+                continue
+            raw_parish = str(rec.get("parish") or rec_key.split("__")[0]).strip()
+            try:
+                canon_parish = normalize_ctg_ten_parish(raw_parish)
+            except ValueError:
+                continue
+            month_str = str(rec.get("month") or (rec_key.split("__")[1] if "__" in rec_key else "January")).strip().title()
+            week_str = str(rec.get("week") or (rec_key.split("__")[2] if rec_key.count("__") >= 2 else "1st Week")).strip()
+            iso_date = _normalize_weekly_report_date_to_iso(str(rec.get("report_date") or ""), month_name=month_str)
+            visitor_names = extract_visitor_names_from_weekly_report_record(rec)
+            if not visitor_names:
+                continue
+
+            p_code = re.sub(r"[^A-Z]", "", canon_parish.upper())[:4]
+            w_code = re.sub(r"[^A-Z0-9]", "", f"{month_str[:3].upper()}{week_str[:2].upper()}")
+            activity_lbl = f"Saturday Worship Service (Weekly Report — {month_str} {week_str})"
+            rem_lbl = f"Synced from {canon_parish} Weekly Report ({month_str} - {week_str}, Date: {rec.get('report_date') or iso_date})"
+
+            for idx, v_nm in enumerate(visitor_names, start=1):
+                det_vid = f"VIS-PWR-{p_code}-{w_code}-{idx:02d}"
+                existing = self.db.fetch_one(
+                    "SELECT visitor_id FROM visitor_attendance_records WHERE visitor_id = %s",
+                    (det_vid,),
+                )
+                if existing:
+                    self.db.execute(
+                        """
+                        UPDATE visitor_attendance_records
+                        SET visitor_name = %s,
+                            date_of_visit = %s,
+                            parish = %s,
+                            church_activity = %s,
+                            remarks = %s,
+                            updated_at = %s
+                        WHERE visitor_id = %s
+                        """,
+                        (v_nm, iso_date, canon_parish, activity_lbl, rem_lbl, now_iso, det_vid),
+                    )
+                else:
+                    self.db.execute(
+                        """
+                        INSERT INTO visitor_attendance_records (
+                            visitor_id, visitor_name, date_of_visit, parish, church_activity,
+                            contact_number, address, visitor_type, number_of_visitors, remarks,
+                            encoded_by, created_at, updated_at
+                        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        """,
+                        (
+                            det_vid,
+                            v_nm,
+                            iso_date,
+                            canon_parish,
+                            activity_lbl,
+                            "",
+                            canon_parish,
+                            "First-Time Visitor",
+                            1,
+                            rem_lbl,
+                            "weekly_report_auto_sync",
+                            now_iso,
+                            now_iso,
+                        ),
+                    )
+                synced_count += 1
+        return synced_count
 
     def _next_visitor_id(self) -> str:
         year_now = datetime.now(timezone.utc).year
@@ -813,6 +984,12 @@ def render_visitor_attendance_portal(db: Optional[DatabaseManager] = None) -> No
         unsafe_allow_html=True,
     )
 
+    # Automatically pull & sync Visitors reported in the parishes' Weekly Reports
+    try:
+        svc.sync_visitors_from_weekly_reports()
+    except Exception:
+        pass
+
     cfg = svc.get_attendance_settings(actor)
     activities_list = cfg.get("activities") or list(DEFAULT_CHURCH_ACTIVITIES)
 
@@ -832,10 +1009,11 @@ def render_visitor_attendance_portal(db: Optional[DatabaseManager] = None) -> No
     tab_labels = [
         "📊 1. Visitor Attendance Dashboard & Summaries",
         "➕ 2. Add New Visitor / Record Attendance",
-        "🔍 3. Attendance History, Search & Export",
+        "🔍 3. Attendance History",
+        "🎛️ 4. Control Panel (Export & Printable)",
     ]
     if is_master:
-        tab_labels.append("⚙️ 4. Attendance Settings (Master Admin)")
+        tab_labels.append("⚙️ 5. Attendance Settings (Master Admin)")
 
     tabs = st.tabs(tab_labels)
 
@@ -929,7 +1107,7 @@ def render_visitor_attendance_portal(db: Optional[DatabaseManager] = None) -> No
                     st.error(f"⚠️ {ex}")
 
     with tabs[2]:
-        st.markdown("#### 🔍 Attendance History, Search & Filter")
+        st.markdown("#### 🔍 Attendance History (Synced from Parish Weekly Reports)")
         sf1, sf2, sf3, sf4 = st.columns(4)
         with sf1:
             q_vis = st.text_input("🔎 Search Visitor Name, ID, Address, or Remarks:", key="vis_hist_q")
@@ -952,34 +1130,75 @@ def render_visitor_attendance_portal(db: Optional[DatabaseManager] = None) -> No
             visitor_type_filter=t_vis_flt,
             activity_filter=a_vis_flt,
         )
-        st.caption(f"Showing **{len(matched_vis)}** visitor attendance record(s).")
-        if matched_vis:
-            st.dataframe(matched_vis, use_container_width=True, hide_index=True)
-        else:
-            st.info("Walang nahanap na visitor attendance record para sa napiling filter.")
-
-        ex_c1, ex_c2 = st.columns(2)
-        with ex_c1:
+        hist_left_col, ctrl_right_col = st.columns([2.25, 1.05])
+        with hist_left_col:
+            st.caption(f"Showing **{len(matched_vis)}** visitor attendance record(s) (sourced from Parish Weekly Reports & Registry).")
+            if matched_vis:
+                st.dataframe(matched_vis, use_container_width=True, hide_index=True)
+            else:
+                st.info("Walang nahanap na visitor attendance record para sa napiling filter.")
+        with ctrl_right_col:
+            st.markdown(
+                "<div style='background-color:#10213D;border:1px solid #34445E;border-left:4px solid #D4A640;border-radius:8px;padding:10px 12px;margin-bottom:8px;'>"
+                "<b style='color:#F2D58A;font-size:0.92rem;'>🎛️ Control Panel</b><br>"
+                "<span style='color:#AAB7CA;font-size:0.78rem;'>Export Filtered Attendance, Printable Filtered Report, and Weekly Report Sync.</span>"
+                "</div>",
+                unsafe_allow_html=True,
+            )
             st.download_button(
-                "📥 Export Filtered Attendance to Excel (.xlsx)",
+                "📥 Export Filtered Attendance (.xlsx)",
                 data=svc.export_to_excel_bytes(actor, parish_filter=p_vis_flt, search_query=q_vis),
                 file_name="CTG_Filtered_Visitor_Attendance.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 use_container_width=True,
                 key="vis_hist_dl_xlsx",
             )
-        with ex_c2:
             st.download_button(
-                "🖨️ Printable Filtered Attendance Report (.html)",
+                "🖨️ Printable Filtered (.html)",
                 data=svc.build_printable_attendance_report_html(actor, parish_filter=p_vis_flt, search_query=q_vis),
                 file_name="CTG_Filtered_Visitor_Attendance_Report.html",
                 mime="text/html",
                 use_container_width=True,
                 key="vis_hist_dl_html",
             )
+            if st.button("🔄 Sync Visitors from Weekly Reports", use_container_width=True, key="vis_hist_sync_pwr_btn"):
+                n_s = svc.sync_visitors_from_weekly_reports()
+                st.success(f"✅ Na-sync ang {n_s} visitor record(s) mula sa Weekly Reports!")
+                st.rerun()
 
-    if is_master and len(tabs) > 3:
-        with tabs[3]:
+    with tabs[3]:
+        st.markdown("#### 🎛️ Control Panel — Export Filtered Attendance & Printable Filtered Report")
+        st.caption(
+            "Ang Visitors Attendance ay awtomatikong kinukuha mula sa **Weekly Report** ng bawat Parokya (`Remarks / Visitors`). "
+            "Gamitin ang Control Panel sa ibaba upang i-export o i-print ang filtered visitor attendance records."
+        )
+        cp_c1, cp_c2, cp_c3 = st.columns(3)
+        with cp_c1:
+            st.download_button(
+                "📥 Export Filtered Attendance to Excel (.xlsx)",
+                data=svc.export_to_excel_bytes(actor, parish_filter=p_vis_flt, search_query=q_vis),
+                file_name="CTG_Filtered_Visitor_Attendance.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                use_container_width=True,
+                key="vis_cp_tab_dl_xlsx",
+            )
+        with cp_c2:
+            st.download_button(
+                "🖨️ Printable Filtered Attendance Report (.html)",
+                data=svc.build_printable_attendance_report_html(actor, parish_filter=p_vis_flt, search_query=q_vis),
+                file_name="CTG_Filtered_Visitor_Attendance_Report.html",
+                mime="text/html",
+                use_container_width=True,
+                key="vis_cp_tab_dl_html",
+            )
+        with cp_c3:
+            if st.button("🔄 Sync Visitors from Weekly Reports Now", type="primary", use_container_width=True, key="vis_cp_tab_sync_pwr_btn"):
+                n_s = svc.sync_visitors_from_weekly_reports()
+                st.success(f"✅ Na-sync ang {n_s} visitor record(s) mula sa Weekly Reports!")
+                st.rerun()
+
+    if is_master and len(tabs) > 4:
+        with tabs[4]:
             st.markdown("#### ⚙️ Visitor Attendance Settings (Master Admin Only)")
             cur_acts_str = "\n".join(activities_list)
             with st.form("vis_attendance_settings_form"):

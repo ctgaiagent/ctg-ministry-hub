@@ -114,7 +114,13 @@ class TestUINavigationRedesign(unittest.TestCase):
     def test_app_py_group1_and_group2_collapsible_dropdowns(self) -> None:
         with open("app.py", "r", encoding="utf-8") as f:
             app_text = f.read()
-        self.assertIn("☁️ Google Drive Sync & Data Controls", app_text)
+        with open("ui_components.py", "r", encoding="utf-8") as uf:
+            ui_text = uf.read()
+        self.assertIn("☁️ Google Drive Sync & Data Controls", ui_text)
+        self.assertIn("render_parish_report_drive_sync_fn", app_text)
+        self.assertNotIn("📋 Show All 4 Additional Census Tools (Expandable Panels Below)", app_text)
+        self.assertNotIn('with st.expander(f"🗑️ {t_ui(\'delete_populated\')}"', app_text)
+        self.assertIn('with st.expander(t_ui("delete_populated"), expanded=False):', app_text)
         self.assertIn("⚙️ Census Tools & Data Management", app_text)
         self.assertIn("A. Family Search Options", app_text)
         self.assertIn("B. Data Privacy", app_text)
@@ -383,6 +389,9 @@ class TestUINavigationRedesign(unittest.TestCase):
         self.assertLess(t1_pos, t2_pos)
         self.assertLess(t2_pos, t3_pos)
         self.assertLess(t3_pos, t4_pos)
+        census_tools_pos = app_code.index('with st.expander("⚙️ Census Tools & Data Management"', add_tools_pos)
+        reg_center_in_tools_pos = app_code.index('with st.expander("👨‍👩‍👧‍👦 PARISH CENSUS — FAMILY STATUS & REGISTRATION CENTER"', census_tools_pos)
+        self.assertGreater(reg_center_in_tools_pos, census_tools_pos)
 
         # 3. MARRIAGE: "⚙️ 6. Marriage System Information & Storage" positioned BESIDE "📜 5. Official Marriage Certification"
         #    and "📂 Connected Google Drive Links" card located INSIDE "Marriage System Information & Storage"

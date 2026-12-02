@@ -60,13 +60,13 @@ class TestVisitorSecurityAndDataManagement(unittest.TestCase):
         self.assertIn("security_access", master_pids)
         self.assertIn("data_management", master_pids)
 
-        # 2. Parish Leader Admin sees VISITOR ATTENDANCE, FAMILY STATUS & REGISTRATION CENTER, and DATA MANAGEMENT,
-        #    but NEVER sees SECURITY ACCESS or Marriage (Master)
+        # 2. Parish Leader Admin sees VISITOR ATTENDANCE and DATA MANAGEMENT,
+        #    and accesses FAMILY STATUS & REGISTRATION CENTER inside Census Tools & Data Management (removed from Leader sidebar)
         leader_groups = get_role_navigation_groups(user_role="Parish Leader", login_role="Parish Leader")
         leader_pids = [it["page_id"] for g in leader_groups for it in g["items"]]
         self.assertEqual(len(leader_pids), len(set(leader_pids)), "Duplicate navigation page_ids found for Parish Leader")
         self.assertIn("visitor_attendance", leader_pids)
-        self.assertIn("add_member", leader_pids)
+        self.assertNotIn("add_member", leader_pids)
         self.assertIn("data_management", leader_pids)
         self.assertNotIn("security_access", leader_pids)
         self.assertNotIn("marriage_portal", leader_pids)
@@ -255,6 +255,51 @@ class TestVisitorSecurityAndDataManagement(unittest.TestCase):
         health = self.dm_svc.get_database_health_and_integrity(self.master_actor)
         self.assertEqual(health["database_integrity"], "HEALTHY (OK)")
         self.assertFalse(health["credentials_exposed"])
+
+
+    def test_weekly_report_visitors_sync_and_control_panel_next_to_attendance_history(self):
+        from visitor_attendance import extract_visitor_names_from_weekly_report_record
+
+        sample_weekly_db = {
+            "POBLACION PARISH__JANUARY__1ST WEEK": {
+                "has_data": True,
+                "parish": "POBLACION PARISH",
+                "month": "January",
+                "week": "1st Week",
+                "report_date": "01/02/27",
+                "remarks": (
+                    "Mass;Pampamilya;ADal ti Evangelio: Romel S; Crystal Joy C.\n"
+                    "Online Mass: Myrna C; Mary Grace B; erickson A. Visitors; Nomer l; Angel Bea Y; Abianna Prielle Y.\n"
+                    "Mission diay balay da Wagayen Family"
+                ),
+            },
+            "CABA PARISH__JANUARY__2ND WEEK": {
+                "has_data": True,
+                "parish": "CABA PARISH",
+                "month": "January",
+                "week": "2nd Week",
+                "report_date": "01/09/27",
+                "mass_remarks": "Visitors: Brother Carlo M; Sister Anna R.",
+            },
+        }
+        names_pob = extract_visitor_names_from_weekly_report_record(sample_weekly_db["POBLACION PARISH__JANUARY__1ST WEEK"])
+        self.assertEqual(names_pob, ["Nomer L.", "Angel Bea Y.", "Abianna Prielle Y."])
+
+        synced_cnt = self.vis_svc.sync_visitors_from_weekly_reports(weekly_records_dict=sample_weekly_db)
+        self.assertEqual(synced_cnt, 5)
+        # Re-running sync is idempotent (no duplicate rows created)
+        self.vis_svc.sync_visitors_from_weekly_reports(weekly_records_dict=sample_weekly_db)
+        all_vis = self.vis_svc.list_visitor_records(self.master_actor, parish_filter="ALL")
+        self.assertEqual(len(all_vis), 5)
+        caba_vis = self.vis_svc.list_visitor_records(self.caba_leader_actor, parish_filter="ALL")
+        self.assertEqual(len(caba_vis), 2)
+
+        with open("visitor_attendance.py", "r", encoding="utf-8") as vf:
+            vis_code = vf.read()
+        self.assertIn('"🔍 3. Attendance History"', vis_code)
+        self.assertIn('"🎛️ 4. Control Panel (Export & Printable)"', vis_code)
+        self.assertIn("📥 Export Filtered Attendance (.xlsx)", vis_code)
+        self.assertIn("🖨️ Printable Filtered (.html)", vis_code)
 
 
 if __name__ == "__main__":
