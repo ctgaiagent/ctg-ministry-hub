@@ -1130,41 +1130,11 @@ def render_visitor_attendance_portal(db: Optional[DatabaseManager] = None) -> No
             visitor_type_filter=t_vis_flt,
             activity_filter=a_vis_flt,
         )
-        hist_left_col, ctrl_right_col = st.columns([2.25, 1.05])
-        with hist_left_col:
-            st.caption(f"Showing **{len(matched_vis)}** visitor attendance record(s) (sourced from Parish Weekly Reports & Registry).")
-            if matched_vis:
-                st.dataframe(matched_vis, use_container_width=True, hide_index=True)
-            else:
-                st.info("Walang nahanap na visitor attendance record para sa napiling filter.")
-        with ctrl_right_col:
-            st.markdown(
-                "<div style='background-color:#10213D;border:1px solid #34445E;border-left:4px solid #D4A640;border-radius:8px;padding:10px 12px;margin-bottom:8px;'>"
-                "<b style='color:#F2D58A;font-size:0.92rem;'>🎛️ Control Panel</b><br>"
-                "<span style='color:#AAB7CA;font-size:0.78rem;'>Export Filtered Attendance, Printable Filtered Report, and Weekly Report Sync.</span>"
-                "</div>",
-                unsafe_allow_html=True,
-            )
-            st.download_button(
-                "📥 Export Filtered Attendance (.xlsx)",
-                data=svc.export_to_excel_bytes(actor, parish_filter=p_vis_flt, search_query=q_vis),
-                file_name="CTG_Filtered_Visitor_Attendance.xlsx",
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                use_container_width=True,
-                key="vis_hist_dl_xlsx",
-            )
-            st.download_button(
-                "🖨️ Printable Filtered (.html)",
-                data=svc.build_printable_attendance_report_html(actor, parish_filter=p_vis_flt, search_query=q_vis),
-                file_name="CTG_Filtered_Visitor_Attendance_Report.html",
-                mime="text/html",
-                use_container_width=True,
-                key="vis_hist_dl_html",
-            )
-            if st.button("🔄 Sync Visitors from Weekly Reports", use_container_width=True, key="vis_hist_sync_pwr_btn"):
-                n_s = svc.sync_visitors_from_weekly_reports()
-                st.success(f"✅ Na-sync ang {n_s} visitor record(s) mula sa Weekly Reports!")
-                st.rerun()
+        st.caption(f"Showing **{len(matched_vis)}** visitor attendance record(s) (sourced from Parish Weekly Reports & Registry).")
+        if matched_vis:
+            st.dataframe(matched_vis, use_container_width=True, hide_index=True)
+        else:
+            st.info("Walang nahanap na visitor attendance record para sa napiling filter.")
 
     with tabs[3]:
         st.markdown("#### 🎛️ Control Panel — Export Filtered Attendance & Printable Filtered Report")

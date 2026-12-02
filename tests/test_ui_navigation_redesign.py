@@ -146,7 +146,9 @@ class TestUINavigationRedesign(unittest.TestCase):
             self.assertNotIn("marriage_portal", all_ids)
             self.assertNotIn("master_approval_queue", all_ids)
             self.assertNotIn("live_activity", all_ids)
-            self.assertNotIn("notion_crm", all_ids)
+            self.assertIn("notion_crm", all_ids)
+            self.assertIn("add_member", all_ids)
+            self.assertNotIn("data_management", all_ids)
             self.assertIn("baptismal_portal", all_ids)
             self.assertIn("parish_inbox", all_ids)
             self.assertIn("weekly_report", all_ids)
@@ -364,7 +366,7 @@ class TestUINavigationRedesign(unittest.TestCase):
 
         # 1. CENSUS: Unified expandable panel "👨‍👩‍👧‍👦 PARISH CENSUS — FAMILY STATUS & REGISTRATION CENTER"
         #    containing SECTION A (Family & Parish Status + 6 action buttons) and SECTION B (Select Family Registration Method)
-        self.assertIn('with st.expander("👨‍👩‍👧‍👦 PARISH CENSUS — FAMILY STATUS & REGISTRATION CENTER"', app_code)
+        self.assertNotIn('with st.expander("👨‍👩‍👧‍👦 PARISH CENSUS — FAMILY STATUS & REGISTRATION CENTER"', app_code)
         self.assertIn("SECTION A — FAMILY AND PARISH STATUS", app_code)
         self.assertIn("SECTION B — Piliin ang Paraan ng Pagpasok ng Miyembro / Pamilya", app_code)
         self.assertIn("Google Drive file not yet configured.", app_code)
@@ -384,14 +386,12 @@ class TestUINavigationRedesign(unittest.TestCase):
         t1_pos = app_code.index("Live Parish Census Table Editor & Two-Way Google Drive Sync", add_tools_pos)
         t2_pos = app_code.index("Quick Member Status, Category & Remarks Updater", add_tools_pos)
         t3_pos = app_code.index("Basahin nang Buo ang Remarks at Detalye ng Miyembro", add_tools_pos)
-        t4_pos = app_code.index("⚙️ Census Tools & Data Management", add_tools_pos)
+        t4_pos = app_code.index('with st.expander("⚙️ Census Tools & Data Management"', t3_pos)
         self.assertLess(add_tools_pos, t1_pos)
         self.assertLess(t1_pos, t2_pos)
         self.assertLess(t2_pos, t3_pos)
         self.assertLess(t3_pos, t4_pos)
-        census_tools_pos = app_code.index('with st.expander("⚙️ Census Tools & Data Management"', add_tools_pos)
-        reg_center_in_tools_pos = app_code.index('with st.expander("👨‍👩‍👧‍👦 PARISH CENSUS — FAMILY STATUS & REGISTRATION CENTER"', census_tools_pos)
-        self.assertGreater(reg_center_in_tools_pos, census_tools_pos)
+        self.assertIn("render_census_directory_tools_fn", app_code)
 
         # 3. MARRIAGE: "⚙️ 6. Marriage System Information & Storage" positioned BESIDE "📜 5. Official Marriage Certification"
         #    and "📂 Connected Google Drive Links" card located INSIDE "Marriage System Information & Storage"
@@ -431,6 +431,35 @@ class TestUINavigationRedesign(unittest.TestCase):
         self.assertIn("def _render_printable_marriage_certificate_or_image_modal", mar_code)
         self.assertIn("def _render_marriage_drive_file_embed_fallback", mar_code)
         self.assertIn("render_image_preview_bytes", mar_code)
+
+
+    def test_desktop_left_sidebar_only_and_leaders_admin_crm_and_non_dropdown_reg_center(self) -> None:
+        with open("ui_components.py", "r", encoding="utf-8") as uf:
+            ui_code = uf.read()
+        with open("visitor_attendance.py", "r", encoding="utf-8") as vf:
+            vis_code = vf.read()
+        with open("app.py", "r", encoding="utf-8") as af:
+            app_code = af.read()
+
+        # 1. Desktop View uses Left Sidebar Navigation button only (no Quick Navigation Dropdown popover in desktop c_nav)
+        self.assertNotIn('help="Quick Navigation Dropdown & Sidebar Toggle"', ui_code)
+        self.assertIn("Hide Sidebar", ui_code)
+        self.assertIn("Show Sidebar", ui_code)
+
+        # 2. Visitor Attendance Tab 3 has no inline Control Panel; Control Panel is only in Tab 4
+        self.assertNotIn("hist_left_col, ctrl_right_col", vis_code)
+        self.assertIn('"🎛️ 4. Control Panel (Export & Printable)"', vis_code)
+
+        # 3. Leaders Admin have add_member and notion_crm, while data_management is Master Admin only
+        ldr_groups = get_role_navigation_groups(user_role="Parish Leader", login_role="Parish Leader")
+        ldr_pids = {it["page_id"] for g in ldr_groups for it in g["items"]}
+        self.assertIn("add_member", ldr_pids)
+        self.assertIn("notion_crm", ldr_pids)
+        self.assertNotIn("data_management", ldr_pids)
+
+        # 4. PARISH CENSUS — FAMILY STATUS & REGISTRATION CENTER is not a dropdown expander
+        self.assertNotIn('with st.expander("👨‍👩‍👧‍👦 PARISH CENSUS — FAMILY STATUS & REGISTRATION CENTER"', app_code)
+        self.assertIn("render_census_directory_tools_fn", app_code)
 
 
 if __name__ == "__main__":

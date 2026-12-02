@@ -60,14 +60,15 @@ class TestVisitorSecurityAndDataManagement(unittest.TestCase):
         self.assertIn("security_access", master_pids)
         self.assertIn("data_management", master_pids)
 
-        # 2. Parish Leader Admin sees VISITOR ATTENDANCE and DATA MANAGEMENT,
-        #    and accesses FAMILY STATUS & REGISTRATION CENTER inside Census Tools & Data Management (removed from Leader sidebar)
+        # 2. Parish Leader Admin sees VISITOR ATTENDANCE, PARISH CENSUS — FAMILY STATUS & REGISTRATION CENTER,
+        #    and Visitors & Members CRM, while DATA MANAGEMENT and SECURITY ACCESS are Master Admin ONLY
         leader_groups = get_role_navigation_groups(user_role="Parish Leader", login_role="Parish Leader")
         leader_pids = [it["page_id"] for g in leader_groups for it in g["items"]]
         self.assertEqual(len(leader_pids), len(set(leader_pids)), "Duplicate navigation page_ids found for Parish Leader")
         self.assertIn("visitor_attendance", leader_pids)
-        self.assertNotIn("add_member", leader_pids)
-        self.assertIn("data_management", leader_pids)
+        self.assertIn("add_member", leader_pids)
+        self.assertIn("notion_crm", leader_pids)
+        self.assertNotIn("data_management", leader_pids)
         self.assertNotIn("security_access", leader_pids)
         self.assertNotIn("marriage_portal", leader_pids)
 
@@ -298,8 +299,9 @@ class TestVisitorSecurityAndDataManagement(unittest.TestCase):
             vis_code = vf.read()
         self.assertIn('"🔍 3. Attendance History"', vis_code)
         self.assertIn('"🎛️ 4. Control Panel (Export & Printable)"', vis_code)
-        self.assertIn("📥 Export Filtered Attendance (.xlsx)", vis_code)
-        self.assertIn("🖨️ Printable Filtered (.html)", vis_code)
+        self.assertNotIn("📥 Export Filtered Attendance (.xlsx)", vis_code)
+        self.assertIn("📥 Export Filtered Attendance to Excel (.xlsx)", vis_code)
+        self.assertIn("🖨️ Printable Filtered Attendance Report (.html)", vis_code)
 
 
 if __name__ == "__main__":
