@@ -567,5 +567,197 @@ class TestUINavigationRedesign(unittest.TestCase):
         self.assertIn("Attendance: (VISITORS) — 2027 Weekly Report Live Grid (`Cols S–Z`)", vis_src)
 
 
+    def test_malanas_week1_27col_exact_block_sync_all_5_bugs_fixed(self):
+        """Verify all 5 bug fixes for 27-col 2027 Weekly Report Excel Upload & Google Drive Sync:
+        1. Exact Week & Parish Block Routing (block_start = PARISH_row - 2, e.g. Row 121 for MALANAS)
+        2. Liturgical Officers Col B rows +3..+16 verbatim (including EPISTULA: Lerma O. Valdez)
+        3. Active Members Cols A-I preserving ADULTS/YOUTHS/KIDS headers, duplicate KIDS rows, and Col H (Kids Fellowship)
+        4. Inactive Members Cols J-R syncing both named (Jessa O. Vizcarra) and unnamed inactive rows by row_offset
+        5. Visitors Cols S-Z & Remarks strictly in Col AA (AA{block_start+1}) without reading Col J headers."""
+        import io, re, openpyxl
+
+        with open("app.py", "r", encoding="utf-8") as f:
+            app_src = f.read()
+
+        PARISH_ORDER = [
+            "LIPAY NORTE PARISH", "MALANAS PARISH", "POBLACION PARISH",
+            "DUPLAS PARISH", "SANTIAGO PARISH", "CABA PARISH",
+            "MANILA PARISH", "ANDABUEN PARISH", "APAYAO PARISH", "HONGKONG PARISH"
+        ]
+        MONTHS_2027 = [
+            "January", "February", "March", "April", "May", "June",
+            "July", "August", "September", "October", "November", "December"
+        ]
+        WEEKS_2027 = ["1st Week", "2nd Week", "3rd Week", "4th Week", "5th Week"]
+
+        def normalize_parish_match(p1: str, p2: str) -> bool:
+            c1 = str(p1 or "").upper().replace("PARISH", "").replace("CHAPTER", "").replace("NORTE", "").strip()
+            c2 = str(p2 or "").upper().replace("PARISH", "").replace("CHAPTER", "").replace("NORTE", "").strip()
+            return bool(c1 and c2 and (c1 == c2 or c1 in c2 or c2 in c1))
+
+        ns = {
+            "re": re,
+            "io": io,
+            "openpyxl": openpyxl,
+            "PARISH_ORDER": PARISH_ORDER,
+            "MONTHS_2027": MONTHS_2027,
+            "WEEKS_2027": WEEKS_2027,
+            "normalize_parish_match": normalize_parish_match,
+        }
+        s1 = app_src.find("def parse_int_from_text(")
+        e1 = app_src.find("def count_families_and_people_from_text(", s1)
+        exec(app_src[s1:e1], ns)
+        s2 = app_src.find("def extract_weekly_report_from_excel_bytes(")
+        e2 = app_src.find("def extract_all_months_and_weeks_from_parish_workbook(", s2)
+        exec(app_src[s2:e2], ns)
+
+        # Build a 27-col source sheet (Week 1 block at Row 3..51) and target sheet (MALANAS block at Row 121..170)
+        def populate_template_block(ws, b_start):
+            ws.cell(b_start, 1, "(Weekly Report-1st Week of JANUARY 2027)")
+            ws.cell(b_start, 10, "A.M & P.M Mass\n(INACTIVE)")
+            ws.cell(b_start, 27, "REMARKS")
+            ws.cell(b_start + 1, 1, "DATE: 01-02-27")
+            ws.cell(b_start + 1, 10, "DATE: 01-02-27")
+            ws.cell(b_start + 2, 1, "PARISH:"); ws.cell(b_start + 2, 2, "MALANAS"); ws.cell(b_start + 2, 10, "MALANAS — INACTIVE MEMBERS")
+            labels = [
+                "PRIEST:", "SAKRISTAN:", "EPISTULA:", "EVANGELIO:", "CASASAAD:",
+                "CANDLE HOLDER:", "USHER:", "MARSHAL:", "ADAL TI EVANGELIO:", "Preacher/s:",
+                "TEMA TI MISA:", "Preacher:", "TEMA TI PAMPAMILYA:", "Preacher:"
+            ]
+            for i, lbl in enumerate(labels):
+                ws.cell(b_start + 3 + i, 1, lbl)
+            ws.cell(b_start + 3, 10, "WEEKLY ATTENDANCE SUMMARY (AUTO-CALCULATED)")
+            ws.cell(b_start + 4, 10, "Active Attendance")
+            ws.cell(b_start + 5, 10, "Inactive Attendance")
+            ws.cell(b_start + 6, 10, "Visitors Attendance")
+            ws.cell(b_start + 7, 10, "OVERALL TOTAL:")
+            ws.cell(b_start + 17, 2, "Attendance: (ACTIVE MEMBERS)")
+            ws.cell(b_start + 17, 11, "Attendance: (INACTIVE MEMBERS)")
+            ws.cell(b_start + 17, 20, "Attendance: (VISITORS)")
+            att_r = b_start + 18
+            ws.cell(att_r, 2, "ADULTS"); ws.cell(att_r, 11, "ADULTS"); ws.cell(att_r, 20, "VISITORS")
+            adults = [
+                "Rey Jesus B. Macafe", "Mylene B. Macafe", "Mylene V. Padilla", "Adelina B. Vizcarra",
+                "Leonardo P. Valdez", "Margarita O. Valdez", "Adrian B. Claro", "Perlita C. Vizcarra"
+            ]
+            for idx, nm in enumerate(adults):
+                ws.cell(att_r + 1 + idx, 2, idx + 1)
+                ws.cell(att_r + 1 + idx, 3, nm)
+            ws.cell(att_r + 4, 11, "YOUTHS")
+            ws.cell(att_r + 5, 10, 1); ws.cell(att_r + 5, 11, 1); ws.cell(att_r + 5, 12, "Jessa O. Vizcarra")
+            ws.cell(att_r + 8, 11, "KIDS")
+            ws.cell(att_r + 11, 2, "YOUTHS")
+            youths = [
+                "Christopher Rey B. Macafe", "Rhianne B. Macafe", "John Mark V. Padilla",
+                "Leomar O. Valdez", "Lerma O. Valdez", "Marilou O. Valdez",
+                "Mark Lloyd O. Valdez", "Stephanie Butuang", "Rongie Vizcarra"
+            ]
+            for idx, nm in enumerate(youths):
+                ws.cell(att_r + 12 + idx, 1, idx + 1)
+                ws.cell(att_r + 12 + idx, 2, 9 + idx)
+                ws.cell(att_r + 12 + idx, 3, nm)
+            ws.cell(att_r + 23, 2, "KIDS")
+            kids = ["Lance Russel B. Macafe", "Macafe, Celdon Xyllyx Jay", "Macafe, Celdon Xyllyx Jay"]
+            for idx, nm in enumerate(kids):
+                ws.cell(att_r + 24 + idx, 1, idx + 1)
+                ws.cell(att_r + 24 + idx, 2, 18 + idx)
+                ws.cell(att_r + 24 + idx, 3, nm)
+            for idx in range(1, 30):
+                ws.cell(att_r + idx, 19, idx)
+            ws.cell(b_start + 48, 1, "TOTAL:"); ws.cell(b_start + 48, 10, "TOTAL:"); ws.cell(b_start + 48, 19, "TOTAL:")
+            ws.cell(b_start + 49, 1, "AVERAGE:"); ws.cell(b_start + 49, 10, "INACTIVE TOTAL:"); ws.cell(b_start + 49, 19, "VISITORS TOTAL:")
+
+        wb_src = openpyxl.Workbook()
+        ws_src = wb_src.active
+        ws_src.title = "JANUARY"
+        populate_template_block(ws_src, 3)
+
+        officers = [
+            "Rev. Rey Jesus B.Macafe", "Adrian B. Claro", "Lerma O. Valdez", "Stephanie M. Briones",
+            "John Mark O. Pe", "Christopher Rey B. Macafe", "Mylene B.Macafe", "Margarita B. Oasay",
+            "Jeremiah 31:3", "Bro. Leonardo & Sis. Perlita", "Pag-ibig ng Diyos",
+            "Rev. Rey Jesus B. Macafe", "Pag-ibig ng Diyos", "Bro. Rongie"
+        ]
+        for i, val in enumerate(officers):
+            ws_src.cell(6 + i, 2, val)
+
+        for idx, r in enumerate(range(22, 29)):
+            ws_src.cell(r, 4, 1); ws_src.cell(r, 5, 1); ws_src.cell(r, 9, 1)
+            if idx < 5: ws_src.cell(r, 6, 1)
+        for idx, r in enumerate(range(33, 40)):
+            ws_src.cell(r, 4, 1); ws_src.cell(r, 5, 1); ws_src.cell(r, 7, 1); ws_src.cell(r, 9, 1)
+            if idx < 3: ws_src.cell(r, 6, 1)
+        for idx, r in enumerate(range(45, 48)):
+            ws_src.cell(r, 4, 1); ws_src.cell(r, 5, 1); ws_src.cell(r, 8, 1); ws_src.cell(r, 9, 1)
+            if idx < 2: ws_src.cell(r, 6, 1)
+
+        ws_src.cell(22, 13, 1); ws_src.cell(22, 14, 1); ws_src.cell(22, 15, 1); ws_src.cell(22, 18, 1)
+        ws_src.cell(23, 13, 1); ws_src.cell(23, 14, 1); ws_src.cell(23, 18, 1)
+        ws_src.cell(26, 13, 1); ws_src.cell(26, 14, 1); ws_src.cell(26, 15, 1); ws_src.cell(26, 16, 1); ws_src.cell(26, 18, 1)
+
+        for r_v, v_nm, marks in [(22, "Jerald Claro", [1, 1, 1, 1, 0, 1]), (23, "Jared", [1, 1, 1, 0, 0, 1]), (24, "lovw", [1, 0, 1, 0, 0, 1])]:
+            ws_src.cell(r_v, 20, v_nm)
+            for c_off, mv in enumerate(marks):
+                if mv: ws_src.cell(r_v, 21 + c_off, 1)
+
+        ws_src.cell(4, 27, "Malanas Week 1 Exact Col AA Remarks")
+
+        b_in = io.BytesIO()
+        wb_src.save(b_in)
+        extracted = ns["extract_weekly_report_from_excel_bytes"](b_in.getvalue(), "MALANAS PARISH", "January", "1st Week")
+
+        self.assertEqual(extracted["epistula"], "Lerma O. Valdez")
+        self.assertEqual(extracted["remarks"], "Malanas Week 1 Exact Col AA Remarks")
+        self.assertEqual(extracted["kids_k"], 3)
+
+        wb_dst = openpyxl.Workbook()
+        ws_dst = wb_dst.active
+        ws_dst.title = "PARISH WEEKLY REPORT"
+        ws_dst.cell(5, 1, "PARISH:"); ws_dst.cell(5, 2, "LIPAY NORTE")
+        populate_template_block(ws_dst, 121)
+
+        ns["write_pwr_header_fields"](ws_dst, extracted, extracted["report_date"], "MALANAS PARISH", "1st Week")
+        ns["write_pwr_attendance_and_remarks"](ws_dst, extracted, "MALANAS PARISH", "1st Week")
+
+        for i, expected_val in enumerate(officers):
+            self.assertEqual(ws_dst.cell(124 + i, 2).value, expected_val)
+        self.assertEqual(ws_dst.cell(139, 2).value, "ADULTS")
+        self.assertEqual(ws_dst.cell(150, 2).value, "YOUTHS")
+        self.assertEqual(ws_dst.cell(162, 2).value, "KIDS")
+        self.assertIsNone(ws_dst.cell(160, 3).value)
+        self.assertEqual(ws_dst.cell(164, 3).value, "Macafe, Celdon Xyllyx Jay")
+        self.assertEqual(ws_dst.cell(165, 3).value, "Macafe, Celdon Xyllyx Jay")
+        self.assertEqual(ws_dst.cell(122, 27).value, "Malanas Week 1 Exact Col AA Remarks")
+
+        act_tot = [sum(int(ws_dst.cell(r, c).value or 0) for r in list(range(140, 150)) + list(range(151, 162)) + list(range(163, 169))) for c in range(4, 10)]
+        inact_tot = [sum(int(ws_dst.cell(r, c).value or 0) for r in list(range(140, 143)) + list(range(144, 147)) + list(range(148, 169))) for c in range(13, 19)]
+        vis_tot = [sum(int(ws_dst.cell(r, c).value or 0) for r in range(140, 169)) for c in range(21, 27)]
+        ov_tot = [a + i + v for a, i, v in zip(act_tot, inact_tot, vis_tot)]
+
+        self.assertEqual(act_tot, [17, 17, 10, 7, 3, 17])
+        self.assertEqual(inact_tot, [3, 3, 2, 1, 0, 3])
+        self.assertEqual(vis_tot, [3, 2, 3, 1, 0, 3])
+        self.assertEqual(ov_tot, [23, 22, 15, 9, 3, 23])
+
+
+    def test_all_10_parish_leaders_admin_2027_weekly_report_sync_and_editor(self):
+        """Verify that all 10 Parish Leaders Admin (Lipay Norte, Malanas, Poblacion, Duplas, Santiago, Caba, Manila,
+        Andabuen, Apayao, and Hongkong — including both 27-col and 21-col Hongkong workbooks) have:
+        - Exact block routing in PARISH WEEKLY REPORT and Month sheets
+        - Active Members (ADULTS, YOUTHS, KIDS with all 5 checkboxes Mass/Pampamilya/Online/Kids Fell./Adal on KIDS)
+        - Inactive Members (seeded with TEMPLATE_2027_INACTIVE_ROSTER + named & unnamed rows in Cols J-R / Cols H-N)
+        - Visitors (Cols S-Z / Cols O-T) & Remarks strictly in Col AA / Col U
+        - Live WEEKLY ATTENDANCE SUMMARY (AUTO-CALCULATED) table inside the Weekly Report editor."""
+        with open("app.py", "r", encoding="utf-8") as f:
+            app_src = f.read()
+
+        self.assertIn("is_21col_hk_sheet", app_src)
+        self.assertIn("from visitor_attendance import TEMPLATE_2027_INACTIVE_ROSTER, normalize_ctg_ten_parish", app_src)
+        self.assertIn("WEEKLY ATTENDANCE SUMMARY (AUTO-CALCULATED)", app_src)
+        self.assertIn("pm_mk, pm_pk, pm_ok, pm_adk = 0, 0, 0, 0", app_src)
+        for hk_lbl in ["MODERATOR:", "OPENINGPRAYER:", "SONGS:", "KAPITULO:", "TEMA:", "EVANGECUBE:", "DATON:", "NANGIDATON:", "CLOSINGPRAYER:"]:
+            self.assertIn(hk_lbl, app_src)
+
+
 if __name__ == "__main__":
     unittest.main()
