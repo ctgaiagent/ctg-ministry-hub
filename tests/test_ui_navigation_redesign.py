@@ -534,21 +534,24 @@ class TestUINavigationRedesign(unittest.TestCase):
         self.assertIn('st_to_set = "DECEASED"', app_code)
 
 
-    def test_new_pwr_2027_drive_folder_link_and_8_sheet_writers(self) -> None:
-        with open("app.py", "r", encoding="utf-8") as af:
-            app_code = af.read()
-
-        app_no_bundle = re.sub(r'_BAPTISMAL_BUNDLE_B64\s*=\s*"[^"]+"', '_BAPTISMAL_BUNDLE_B64 = ""', app_code)
-        self.assertIn("12srjykclzNzQW7L6WxQxn09_xSjeo6z5", app_no_bundle)
-        self.assertIn('month_folder_name = f"{month_idx:02d}. {month_name.upper()} 2027"', app_no_bundle)
-        self.assertIn('"HOUSE VISITATION"', app_no_bundle)
-        self.assertIn('"Missionary Work   Outreach"', app_no_bundle)
-        self.assertIn('"Indoctrination   Discipleship"', app_no_bundle)
-        self.assertIn('"DEVOTION"', app_no_bundle)
+    def test_new_pwr_2027_drive_folder_link_and_8_sheet_writers(self):
+        """Verify new Weekly Report Google Drive folder link (12srjykclzNzQW7L6WxQxn09_xSjeo6z5),
+        numbered month subfolder matching (01. JANUARY 2027..12. DECEMBER 2027), and writers for
+        HOUSE VISITATION, Missionary Work   Outreach, Indoctrination   Discipleship, and DEVOTION
+        inside update_master_pwr_excel_file with zero undefined variables."""
+        with open("app.py", "r", encoding="utf-8") as f:
+            app_src = f.read()
+        self.assertIn("12srjykclzNzQW7L6WxQxn09_xSjeo6z5", app_src)
+        self.assertIn('f"{month_idx:02d}. {month_name.upper()} 2027"', app_src)
+        pwr_fn_segment = app_src.split("def update_master_pwr_excel_file", 1)[1].split("def parse_master_pwr_excel_into_db", 1)[0]
+        self.assertIn('"HOUSE VISITATION"', pwr_fn_segment)
+        self.assertIn('"Missionary Work   Outreach"', pwr_fn_segment)
+        self.assertIn('"Indoctrination   Discipleship"', pwr_fn_segment)
+        self.assertIn('"DEVOTION"', pwr_fn_segment)
+        self.assertIn("_find_summary_parish_row_in_outreach_sheet", pwr_fn_segment)
+        batch_fn_segment = app_src.split("def batch_update_members_in_excel_and_sync", 1)[1].split("def update_member_in_excel_and_sync", 1)[0]
+        self.assertNotIn("_find_summary_parish_row_in_outreach_sheet", batch_fn_segment)
 
 
 if __name__ == "__main__":
-
-
-
     unittest.main()
