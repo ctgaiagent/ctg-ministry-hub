@@ -101,6 +101,7 @@ PAGE_ID_TO_APP_MODE: Dict[str, str] = {
     "ai_assistant": "💬 AI Chat Assistant",
     "app_settings": "🛠️ App Settings",
     "visitor_attendance": "🧑‍🤝‍🧑 Visitor Attendance",
+    "inactive_attendance": "🟡 Inactive Attendance",
     "security_access": "🔐 Security Access",
     "data_management": "🗄️ Data Management",
 }
@@ -1871,6 +1872,7 @@ def get_role_navigation_groups(user_role: str, login_role: str = "") -> List[Dic
                 {"page_id": "weekly_report", "label": "Weekly Report & Monitoring"},
                 {"page_id": "outreach_visitation", "label": "Visitation, Mission & Remarks"},
                 {"page_id": "visitor_attendance", "label": "VISITOR ATTENDANCE"},
+                {"page_id": "inactive_attendance", "label": "INACTIVE ATTENDANCE"},
             ],
         },
         {
@@ -2168,6 +2170,7 @@ def render_master_admin_dashboard(
     group_cards = [
         ("1. Parish Operations & Reports", "Weekly reports, Sabbath attendance, visitation & mission.", "Open Module", "weekly_report", "Operations"),
         ("2. Visitor Attendance (All 10 Parishes)", "Record and monitor church activity visitors across all parishes.", "Open Visitor Attendance", "visitor_attendance", "Visitors"),
+        ("2b. Inactive Attendance (All 10 Parishes)", "Track and follow up attended Inactive Members from Weekly Reports.", "Open Inactive Attendance", "inactive_attendance", "Inactive"),
         ("3. Parish Census & Family Status", "10-parish family directory & Family Status Registration Center.", "Open Family Status Center", "add_member", "Census"),
         ("4. Sacramental Certificates", "Baptismal & Master Marriage certificate registries.", "Open Sacraments", "baptismal_portal", "Sacraments"),
         ("5. Security Access (Master Admin)", "Manage Parish Leader Admin accounts, permissions & audit logs.", "Open Security Access", "security_access", "Security"),
@@ -2314,6 +2317,7 @@ def render_leaders_admin_dashboard(
         ("Weekly Report & Monitoring", "Submit or verify your parish Sabado attendance and passing ministry areas.", "Open Weekly Reports", "weekly_report", "Operations"),
         ("Visitation, Mission & Remarks", "Record 10-family House Visitation, Missionary Work, and Indoctrination.", "Open Outreach & Remarks", "outreach_visitation", "Outreach"),
         ("Visitor Attendance (Assigned Parish)", "Record and track first-time and returning visitors in your parish.", "Open Visitor Attendance", "visitor_attendance", "Visitors"),
+        ("Inactive Attendance (Assigned Parish)", "Track attended Inactive Members synced from your parish Weekly Reports.", "Open Inactive Attendance", "inactive_attendance", "Inactive"),
         ("Parish Census & Family Search", "View and manage families, member statuses, and age categories in your parish.", "Open Parish Census", "census_manager", "Census"),
         ("Family Status & Registration Center", "Encode new parish families/members via form OCR, grouped family insert, or manual entry.", "Open Registration Center", "add_member", "Registration"),
         ("Visitors & Members CRM", "Manage parish visitors, inquiries, and member follow-ups in Notion CRM.", "Open Notion CRM", "notion_crm", "CRM"),

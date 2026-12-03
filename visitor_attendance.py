@@ -129,6 +129,37 @@ def ensure_visitor_attendance_tables(db: DatabaseManager) -> None:
         )
         """
     )
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS inactive_attendance_records (
+            inactive_id TEXT PRIMARY KEY,
+            member_name TEXT NOT NULL,
+            family_id TEXT DEFAULT '',
+            date_of_attendance TEXT NOT NULL,
+            parish TEXT NOT NULL,
+            category TEXT NOT NULL DEFAULT 'Adult / Senior',
+            church_activity TEXT NOT NULL,
+            contact_number TEXT DEFAULT '',
+            address TEXT DEFAULT '',
+            attendance_type TEXT NOT NULL DEFAULT 'Attended Worship Service',
+            number_of_attendees INTEGER NOT NULL DEFAULT 1,
+            remarks TEXT DEFAULT '',
+            encoded_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS inactive_attendance_settings (
+            setting_key TEXT PRIMARY KEY,
+            setting_value TEXT NOT NULL,
+            updated_by TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
 
 
 
@@ -444,6 +475,13 @@ class VisitorAttendanceService:
                     "weekly_report_inactive_sync",
                 )
                 synced_count += 1
+        try:
+            InactiveAttendanceService(db=self.db, audit=self.audit).sync_inactive_from_weekly_reports(
+                weekly_records_path=weekly_records_path,
+                weekly_records_dict=data_map,
+            )
+        except Exception:
+            pass
         return synced_count
 
     def _next_visitor_id(self) -> str:
@@ -1052,6 +1090,11 @@ def render_visitor_attendance_portal(db: Optional[DatabaseManager] = None) -> No
         """,
         unsafe_allow_html=True,
     )
+    nav_sw_c1, nav_sw_c2 = st.columns([3.2, 1.2])
+    with nav_sw_c2:
+        if st.button("🟡 Open Inactive Attendance Dashboard", use_container_width=True, key="btn_jump_to_inactive_att_dash"):
+            st.session_state["current_nav_page"] = "🟡 Inactive Attendance"
+            st.rerun()
 
     # Automatically pull & sync Visitors reported in the parishes' Weekly Reports
     try:
@@ -1257,4 +1300,828 @@ def render_visitor_attendance_portal(db: Optional[DatabaseManager] = None) -> No
                         {"activities": cleaned_acts, "enable_duplicate_warning": dup_warn},
                     )
                     st.success("✅ Visitor Attendance settings updated!")
+                    st.rerun()
+
+
+INACTIVE_CATEGORY_OPTIONS: List[str] = [
+    "Adult / Senior",
+    "Youth",
+    "Kid",
+]
+
+INACTIVE_ATTENDANCE_TYPE_OPTIONS: List[str] = [
+    "Attended Worship Service",
+    "Returning Inactive Member",
+    "Visited / Follow-Up Attended",
+    "Reactivation Candidate",
+]
+
+
+class InactiveAttendanceService:
+    """
+    Server-side RBAC-enforced service for managing Inactive Member Attendance across all 10 CTG Parishes.
+    Mirrors VisitorAttendanceService workflow while tracking Category (Adult/Senior, Youth, Kid),
+    Family ID, and automatic synchronization from Parish Weekly Reports.
+    """
+
+    def __init__(self, db: Optional[DatabaseManager] = None, audit: Optional[AuditLogger] = None):
+        self.db = db or DatabaseManager()
+        ensure_visitor_attendance_tables(self.db)
+        self.audit = audit or AuditLogger(self.db)
+        self._vis_helper = VisitorAttendanceService(db=self.db, audit=self.audit)
+
+    def _verify_actor_context(self, actor: Dict[str, Any]) -> Tuple[bool, str, str]:
+        return self._vis_helper._verify_actor_context(actor)
+
+    def sync_inactive_from_weekly_reports(
+        self,
+        weekly_records_path: str = "ctg_weekly_monitoring_records.json",
+        weekly_records_dict: Optional[Dict[str, Any]] = None,
+    ) -> int:
+        """
+        Automatically pulls and synchronizes attended Inactive Members reported by parishes
+        in their Weekly Reports ('inactive_adults_records', 'inactive_youths_records', 'inactive_kids_records')
+        into inactive_attendance_records using deterministic IDs (INA-PWR-...) so repeated syncs never duplicate.
+        Excludes Youth and Kid categories for Hong Kong Parish.
+        """
+        import os as _os
+        data_map: Dict[str, Any] = {}
+        if isinstance(weekly_records_dict, dict):
+            data_map = weekly_records_dict
+        elif _os.path.exists(weekly_records_path):
+            try:
+                with open(weekly_records_path, "r", encoding="utf-8") as f:
+                    loaded = json.load(f)
+                if isinstance(loaded, dict):
+                    data_map = loaded
+            except Exception:
+                data_map = {}
+
+        if not data_map:
+            return 0
+
+        synced_count = 0
+        now_iso = datetime.now(timezone.utc).isoformat()
+        for rec_key, rec in data_map.items():
+            if not isinstance(rec, dict) or not rec.get("has_data") or rec.get("no_report_locked") or rec.get("explicitly_deleted"):
+                continue
+            raw_parish = str(rec.get("parish") or rec_key.split("__")[0]).strip()
+            try:
+                canon_parish = normalize_ctg_ten_parish(raw_parish)
+            except ValueError:
+                continue
+            month_str = str(rec.get("month") or (rec_key.split("__")[1] if "__" in rec_key else "January")).strip().title()
+            week_str = str(rec.get("week") or (rec_key.split("__")[2] if rec_key.count("__") >= 2 else "1st Week")).strip()
+            iso_date = _normalize_weekly_report_date_to_iso(str(rec.get("report_date") or ""), month_name=month_str)
+            p_code = re.sub(r"[^A-Z]", "", canon_parish.upper())[:4]
+            w_code = re.sub(r"[^A-Z0-9]", "", f"{month_str[:3].upper()}{week_str[:2].upper()}")
+
+            inact_buckets: List[Tuple[str, List[Dict[str, Any]]]] = [
+                ("Adult / Senior", rec.get("inactive_adults_records") or []),
+            ]
+            if canon_parish != "Hong Kong Parish":
+                inact_buckets.extend([
+                    ("Youth", rec.get("inactive_youths_records") or []),
+                    ("Kid", rec.get("inactive_kids_records") or []),
+                ])
+
+            seq_idx = 0
+            for cat_label, grp_list in inact_buckets:
+                for i_rec in grp_list:
+                    if not isinstance(i_rec, dict):
+                        continue
+                    nm_val = re.sub(r"\s+", " ", str(i_rec.get("name", "") or "").strip())
+                    if not nm_val:
+                        continue
+                    acts_i = []
+                    if int(i_rec.get("mass", 0) or 0) > 0:
+                        acts_i.append("Mass")
+                    if int(i_rec.get("pampamilya", 0) or 0) > 0:
+                        acts_i.append("Pampamilya")
+                    if int(i_rec.get("online", 0) or 0) > 0:
+                        acts_i.append("Online")
+                    if canon_parish != "Hong Kong Parish":
+                        if int(i_rec.get("youth", 0) or 0) > 0:
+                            acts_i.append("Youth Fell.")
+                        if int(i_rec.get("kids", 0) or 0) > 0:
+                            acts_i.append("Kids Fell.")
+                    if int(i_rec.get("adal", 0) or 0) > 0:
+                        acts_i.append("Adal")
+                    if not acts_i:
+                        continue
+                    seq_idx += 1
+                    det_id = f"INA-PWR-{p_code}-{w_code}-{seq_idx:02d}"
+                    act_val = f"Saturday Worship Service ({month_str} {week_str}) [{', '.join(acts_i)}]"
+                    extra_rem = str(i_rec.get("remarks", "") or "").strip()
+                    rem_val = f"Synced from {canon_parish} Weekly Report ({month_str} - {week_str}, Date: {rec.get('report_date') or iso_date})"
+                    if extra_rem:
+                        rem_val = f"{rem_val} — {extra_rem}"
+                    fam_id_val = str(i_rec.get("family_id", "") or "").strip()
+
+                    existing = self.db.fetch_one(
+                        "SELECT inactive_id FROM inactive_attendance_records WHERE inactive_id = %s",
+                        (det_id,),
+                    )
+                    if existing:
+                        self.db.execute(
+                            """
+                            UPDATE inactive_attendance_records
+                            SET member_name = %s,
+                                family_id = %s,
+                                date_of_attendance = %s,
+                                parish = %s,
+                                category = %s,
+                                church_activity = %s,
+                                attendance_type = %s,
+                                remarks = %s,
+                                updated_at = %s
+                            WHERE inactive_id = %s
+                            """,
+                            (
+                                nm_val,
+                                fam_id_val,
+                                iso_date,
+                                canon_parish,
+                                cat_label,
+                                act_val,
+                                "Attended Worship Service",
+                                rem_val,
+                                now_iso,
+                                det_id,
+                            ),
+                        )
+                    else:
+                        self.db.execute(
+                            """
+                            INSERT INTO inactive_attendance_records (
+                                inactive_id, member_name, family_id, date_of_attendance, parish,
+                                category, church_activity, contact_number, address, attendance_type,
+                                number_of_attendees, remarks, encoded_by, created_at, updated_at
+                            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                            """,
+                            (
+                                det_id,
+                                nm_val,
+                                fam_id_val,
+                                iso_date,
+                                canon_parish,
+                                cat_label,
+                                act_val,
+                                "",
+                                canon_parish,
+                                "Attended Worship Service",
+                                1,
+                                rem_val,
+                                "weekly_report_inactive_sync",
+                                now_iso,
+                                now_iso,
+                            ),
+                        )
+                    synced_count += 1
+        return synced_count
+
+    def _next_inactive_id(self) -> str:
+        year_now = datetime.now(timezone.utc).year
+        rows = self.db.fetch_all("SELECT inactive_id FROM inactive_attendance_records")
+        max_seq = 0
+        for r in rows:
+            iid = str(r.get("inactive_id") or "")
+            m = re.search(r"(\d+)$", iid)
+            if m:
+                max_seq = max(max_seq, int(m.group(1)))
+        return f"INA-{year_now}-{max_seq + 1:05d}"
+
+    def record_inactive_attendance(
+        self,
+        actor: Dict[str, Any],
+        payload: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Creates a new Inactive Member Attendance record with strict server-side parish RBAC."""
+        is_master, assigned_parish, actor_uname = self._verify_actor_context(actor)
+
+        member_name = re.sub(r"\s+", " ", str(payload.get("member_name") or "").strip())
+        if not member_name:
+            raise ValueError("Inactive Member Name is required.")
+
+        date_of_attendance = str(payload.get("date_of_attendance") or "").strip()
+        if not date_of_attendance:
+            date_of_attendance = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+        requested_parish_raw = str(payload.get("parish") or assigned_parish).strip()
+        target_parish = normalize_ctg_ten_parish(requested_parish_raw)
+
+        if not is_master and target_parish != assigned_parish:
+            self.audit.log_event(
+                account_id=actor_uname,
+                event_type="INACTIVE_ATTENDANCE_CROSS_PARISH_DENIED",
+                outcome="DENIED",
+                metadata={"assigned_parish": assigned_parish, "attempted_parish": target_parish},
+            )
+            raise PermissionError(
+                f"Access Denied: Parish Leader Admin for '{assigned_parish}' cannot encode inactive attendance for '{target_parish}'."
+            )
+
+        category = str(payload.get("category") or "Adult / Senior").strip()
+        if category not in INACTIVE_CATEGORY_OPTIONS or target_parish == "Hong Kong Parish":
+            category = "Adult / Senior"
+
+        family_id = str(payload.get("family_id") or "").strip()
+        church_activity = str(payload.get("church_activity") or DEFAULT_CHURCH_ACTIVITIES[0]).strip() or DEFAULT_CHURCH_ACTIVITIES[0]
+        contact_number = str(payload.get("contact_number") or "").strip()
+        address = str(payload.get("address") or "").strip()
+        attendance_type = str(payload.get("attendance_type") or "Attended Worship Service").strip()
+        if attendance_type not in INACTIVE_ATTENDANCE_TYPE_OPTIONS:
+            attendance_type = "Attended Worship Service"
+
+        try:
+            number_of_attendees = max(1, int(payload.get("number_of_attendees") or 1))
+        except Exception:
+            number_of_attendees = 1
+
+        remarks = str(payload.get("remarks") or "").strip()
+        inactive_id = self._next_inactive_id()
+        now_iso = datetime.now(timezone.utc).isoformat()
+
+        self.db.execute(
+            """
+            INSERT INTO inactive_attendance_records (
+                inactive_id, member_name, family_id, date_of_attendance, parish,
+                category, church_activity, contact_number, address, attendance_type,
+                number_of_attendees, remarks, encoded_by, created_at, updated_at
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                inactive_id,
+                member_name,
+                family_id,
+                date_of_attendance,
+                target_parish,
+                category,
+                church_activity,
+                contact_number,
+                address,
+                attendance_type,
+                number_of_attendees,
+                remarks,
+                actor_uname,
+                now_iso,
+                now_iso,
+            ),
+        )
+        self.audit.log_event(
+            account_id=actor_uname,
+            event_type="INACTIVE_ATTENDANCE_RECORDED",
+            outcome="SUCCESS",
+            related_record_id=inactive_id,
+            metadata={
+                "parish": target_parish,
+                "member_name": member_name,
+                "category": category,
+                "date_of_attendance": date_of_attendance,
+            },
+        )
+        return self.get_inactive_record(actor, inactive_id)
+
+    def get_inactive_record(self, actor: Dict[str, Any], inactive_id: str) -> Dict[str, Any]:
+        is_master, assigned_parish, _ = self._verify_actor_context(actor)
+        row = self.db.fetch_one(
+            "SELECT * FROM inactive_attendance_records WHERE inactive_id = %s",
+            (inactive_id,),
+        )
+        if not row:
+            raise KeyError(f"Inactive attendance record '{inactive_id}' not found.")
+        if not is_master and normalize_ctg_ten_parish(row["parish"]) != assigned_parish:
+            raise PermissionError("Access Denied: Cannot view another parish's inactive attendance record.")
+        return dict(row)
+
+    def list_inactive_records(
+        self,
+        actor: Dict[str, Any],
+        parish_filter: str = "ALL",
+        search_query: str = "",
+        date_from: str = "",
+        date_to: str = "",
+        category_filter: str = "ALL",
+        activity_filter: str = "ALL",
+    ) -> List[Dict[str, Any]]:
+        """Lists inactive attendance records with strict backend parish isolation."""
+        is_master, assigned_parish, _ = self._verify_actor_context(actor)
+
+        if not is_master:
+            if parish_filter and parish_filter.upper() not in ("ALL", "") and normalize_ctg_ten_parish(parish_filter) != assigned_parish:
+                raise PermissionError(
+                    f"Access Denied: Parish Leader Admin for '{assigned_parish}' cannot query inactive records for '{parish_filter}'."
+                )
+            effective_parish = assigned_parish
+        else:
+            if parish_filter and parish_filter.upper() not in ("ALL", "ALL PARISHES", "LAHAT NG PAROKYA"):
+                effective_parish = normalize_ctg_ten_parish(parish_filter)
+            else:
+                effective_parish = "ALL"
+
+        rows = self.db.fetch_all(
+            "SELECT * FROM inactive_attendance_records ORDER BY date_of_attendance DESC, inactive_id DESC"
+        )
+        results: List[Dict[str, Any]] = []
+        q = str(search_query or "").strip().lower()
+        df_s = str(date_from or "").strip()
+        dt_s = str(date_to or "").strip()
+        cat_s = str(category_filter or "ALL").strip()
+        ac_s = str(activity_filter or "ALL").strip()
+
+        for r in rows:
+            rec_p = normalize_ctg_ten_parish(r["parish"])
+            if effective_parish != "ALL" and rec_p != effective_parish:
+                continue
+            if cat_s not in ("ALL", "") and str(r.get("category") or "") != cat_s:
+                continue
+            if ac_s not in ("ALL", "") and str(r.get("church_activity") or "") != ac_s:
+                continue
+            d_att = str(r.get("date_of_attendance") or "")
+            if df_s and d_att < df_s:
+                continue
+            if dt_s and d_att > dt_s:
+                continue
+            if q:
+                blob = " ".join(
+                    str(r.get(k) or "")
+                    for k in ("inactive_id", "member_name", "family_id", "parish", "category", "church_activity", "contact_number", "address", "attendance_type", "remarks")
+                ).lower()
+                if q not in blob:
+                    continue
+            results.append(dict(r))
+        return results
+
+    def get_summaries(
+        self,
+        actor: Dict[str, Any],
+        parish_filter: str = "ALL",
+    ) -> Dict[str, Any]:
+        """Computes Parish-based Inactive Attendance Summary, Date-based Summary, and Category KPI totals."""
+        records = self.list_inactive_records(actor, parish_filter=parish_filter)
+        total_records = len(records)
+        total_attendees = sum(int(r.get("number_of_attendees") or 1) for r in records)
+        adults_seniors_count = sum(
+            int(r.get("number_of_attendees") or 1)
+            for r in records
+            if str(r.get("category") or "Adult / Senior") == "Adult / Senior"
+        )
+        youths_kids_count = sum(
+            int(r.get("number_of_attendees") or 1)
+            for r in records
+            if str(r.get("category") or "") in ("Youth", "Kid")
+        )
+
+        parish_buckets: Dict[str, Dict[str, Any]] = {}
+        date_buckets: Dict[str, Dict[str, Any]] = {}
+
+        for r in records:
+            p_name = normalize_ctg_ten_parish(r["parish"])
+            cnt = int(r.get("number_of_attendees") or 1)
+            is_ad = (str(r.get("category") or "Adult / Senior") == "Adult / Senior")
+            if p_name not in parish_buckets:
+                parish_buckets[p_name] = {
+                    "Parish": p_name,
+                    "Attendance Entries": 0,
+                    "Total Inactive Attendees": 0,
+                    "Adults / Seniors": 0,
+                    "Youths & Kids": 0,
+                }
+            parish_buckets[p_name]["Attendance Entries"] += 1
+            parish_buckets[p_name]["Total Inactive Attendees"] += cnt
+            if is_ad:
+                parish_buckets[p_name]["Adults / Seniors"] += cnt
+            else:
+                parish_buckets[p_name]["Youths & Kids"] += cnt
+
+            d_key = str(r.get("date_of_attendance") or "Unspecified")
+            if d_key not in date_buckets:
+                date_buckets[d_key] = {
+                    "Date of Attendance": d_key,
+                    "Attendance Entries": 0,
+                    "Total Inactive Attendees": 0,
+                    "Adults / Seniors": 0,
+                    "Youths & Kids": 0,
+                }
+            date_buckets[d_key]["Attendance Entries"] += 1
+            date_buckets[d_key]["Total Inactive Attendees"] += cnt
+            if is_ad:
+                date_buckets[d_key]["Adults / Seniors"] += cnt
+            else:
+                date_buckets[d_key]["Youths & Kids"] += cnt
+
+        parish_summary = sorted(parish_buckets.values(), key=lambda x: (-x["Total Inactive Attendees"], x["Parish"]))
+        date_summary = sorted(date_buckets.values(), key=lambda x: x["Date of Attendance"], reverse=True)
+
+        return {
+            "total_entries": total_records,
+            "total_inactive_attendees": total_attendees,
+            "adults_seniors_attended": adults_seniors_count,
+            "youths_kids_attended": youths_kids_count,
+            "parish_summary": parish_summary,
+            "date_summary": date_summary,
+        }
+
+    def export_to_excel_bytes(
+        self,
+        actor: Dict[str, Any],
+        parish_filter: str = "ALL",
+        search_query: str = "",
+        category_filter: str = "ALL",
+    ) -> bytes:
+        """Exports authorized Inactive Member Attendance records and Parish/Date summaries to an Excel (.xlsx) workbook."""
+        import openpyxl
+
+        records = self.list_inactive_records(
+            actor,
+            parish_filter=parish_filter,
+            search_query=search_query,
+            category_filter=category_filter,
+        )
+        sums = self.get_summaries(actor, parish_filter=parish_filter)
+
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "INACTIVE ATTENDANCE"
+        headers = [
+            "Record ID",
+            "Inactive Member Name",
+            "Family ID",
+            "Date of Attendance",
+            "Parish",
+            "Category",
+            "Church Activity / Worship Service",
+            "Attendance / Follow-Up Type",
+            "Count",
+            "Contact Number",
+            "Address",
+            "Remarks",
+            "Encoded By",
+            "Updated At",
+        ]
+        ws.append(headers)
+        for r in records:
+            ws.append([
+                r.get("inactive_id", ""),
+                r.get("member_name", ""),
+                r.get("family_id", ""),
+                r.get("date_of_attendance", ""),
+                r.get("parish", ""),
+                r.get("category", ""),
+                r.get("church_activity", ""),
+                r.get("attendance_type", ""),
+                int(r.get("number_of_attendees") or 1),
+                r.get("contact_number", ""),
+                r.get("address", ""),
+                r.get("remarks", ""),
+                r.get("encoded_by", ""),
+                r.get("updated_at", ""),
+            ])
+        ws.append([])
+        ws.append([
+            "TOTAL ENTRIES", len(records),
+            "TOTAL INACTIVE ATTENDEES", sums["total_inactive_attendees"],
+            "ADULTS / SENIORS", sums["adults_seniors_attended"],
+            "YOUTHS & KIDS", sums["youths_kids_attended"],
+        ])
+
+        ws_p = wb.create_sheet("PARISH SUMMARY")
+        ws_p.append(["Parish", "Attendance Entries", "Total Inactive Attendees", "Adults / Seniors", "Youths & Kids"])
+        for ps in sums["parish_summary"]:
+            ws_p.append([ps["Parish"], ps["Attendance Entries"], ps["Total Inactive Attendees"], ps["Adults / Seniors"], ps["Youths & Kids"]])
+
+        ws_d = wb.create_sheet("DATE SUMMARY")
+        ws_d.append(["Date of Attendance", "Attendance Entries", "Total Inactive Attendees", "Adults / Seniors", "Youths & Kids"])
+        for ds in sums["date_summary"]:
+            ws_d.append([ds["Date of Attendance"], ds["Attendance Entries"], ds["Total Inactive Attendees"], ds["Adults / Seniors"], ds["Youths & Kids"]])
+
+        buf = io.BytesIO()
+        wb.save(buf)
+        return buf.getvalue()
+
+    def build_printable_attendance_report_html(
+        self,
+        actor: Dict[str, Any],
+        parish_filter: str = "ALL",
+        search_query: str = "",
+        category_filter: str = "ALL",
+    ) -> bytes:
+        """Builds a clean, print-ready HTML report of authorized Inactive Member Attendance records."""
+        records = self.list_inactive_records(
+            actor,
+            parish_filter=parish_filter,
+            search_query=search_query,
+            category_filter=category_filter,
+        )
+        sums = self.get_summaries(actor, parish_filter=parish_filter)
+        scope_title = parish_filter if parish_filter not in ("ALL", "") else "All Authorized Parishes"
+        rows_html = []
+        for idx, r in enumerate(records, start=1):
+            rows_html.append(
+                f"<tr>"
+                f"<td>{idx}</td>"
+                f"<td>{_html_esc(str(r.get('inactive_id', '')))}</td>"
+                f"<td><b>{_html_esc(str(r.get('member_name', '')))}</b></td>"
+                f"<td>{_html_esc(str(r.get('family_id', '')))}</td>"
+                f"<td>{_html_esc(str(r.get('date_of_attendance', '')))}</td>"
+                f"<td>{_html_esc(str(r.get('parish', '')))}</td>"
+                f"<td>{_html_esc(str(r.get('category', '')))}</td>"
+                f"<td>{_html_esc(str(r.get('church_activity', '')))}</td>"
+                f"<td>{_html_esc(str(r.get('attendance_type', '')))}</td>"
+                f"<td style='text-align:center;'>{int(r.get('number_of_attendees') or 1)}</td>"
+                f"<td>{_html_esc(str(r.get('remarks', '')))}</td>"
+                f"</tr>"
+            )
+        body_rows = "\n".join(rows_html) or "<tr><td colspan='11' style='text-align:center;'>No inactive member attendance records found.</td></tr>"
+        html = f"""<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>CTG Inactive Member Attendance Printable Report — {_html_esc(scope_title)}</title>
+<style>
+  body {{ font-family: Arial, sans-serif; color: #0B1730; margin: 20px; }}
+  h2 {{ margin-bottom: 4px; color: #10213D; }}
+  .meta {{ font-size: 13px; color: #475569; margin-bottom: 14px; }}
+  .summary-grid {{ display: flex; gap: 14px; margin-bottom: 16px; flex-wrap: wrap; }}
+  .summary-box {{ border: 1px solid #CBD5E1; border-left: 4px solid #D4A640; padding: 8px 14px; border-radius: 6px; background: #F8FAFC; }}
+  table {{ width: 100%; border-collapse: collapse; font-size: 12px; }}
+  th, td {{ border: 1px solid #CBD5E1; padding: 6px 8px; text-align: left; }}
+  th {{ background: #10213D; color: #FFFFFF; }}
+  @media print {{ .no-print {{ display: none; }} }}
+</style>
+</head>
+<body>
+  <div class="no-print" style="margin-bottom:12px;">
+    <button onclick="window.print()" style="background:#10213D;color:#FFF;border:2px solid #D4A640;padding:8px 16px;border-radius:6px;font-weight:bold;cursor:pointer;">🖨️ Print Inactive Attendance Report</button>
+  </div>
+  <h2>Church of the Temple of God — Inactive Member Attendance Report</h2>
+  <div class="meta">Scope: <b>{_html_esc(scope_title)}</b> &bull; Generated: {_html_esc(datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC'))}</div>
+  <div class="summary-grid">
+    <div class="summary-box"><b>Total Entries:</b> {sums['total_entries']}</div>
+    <div class="summary-box"><b>Total Inactive Attendees:</b> {sums['total_inactive_attendees']}</div>
+    <div class="summary-box"><b>Adults / Seniors:</b> {sums['adults_seniors_attended']}</div>
+    <div class="summary-box"><b>Youths &amp; Kids:</b> {sums['youths_kids_attended']}</div>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th>#</th><th>Record ID</th><th>Inactive Member Name</th><th>Family ID</th><th>Date</th><th>Parish</th>
+        <th>Category</th><th>Church Activity</th><th>Follow-Up Type</th><th>Count</th><th>Remarks</th>
+      </tr>
+    </thead>
+    <tbody>
+      {body_rows}
+    </tbody>
+  </table>
+</body>
+</html>"""
+        return html.encode("utf-8")
+
+
+def render_inactive_attendance_portal(db: Optional[DatabaseManager] = None) -> None:
+    """Renders the dedicated INACTIVE ATTENDANCE Dashboard page in Streamlit (matching Visitor Attendance workflow)."""
+    if st is None:
+        return
+    svc = InactiveAttendanceService(db=db)
+    actor = build_current_hub_actor()
+    try:
+        is_master, assigned_parish, _ = svc._verify_actor_context(actor)
+    except PermissionError as ex:
+        st.error(f"🚫 {ex}")
+        return
+
+    parish_choices = ALL_TEN_CTG_PARISHES if is_master else [assigned_parish]
+    scope_badge = "All 10 CTG Parishes (Master Admin)" if is_master else f"{assigned_parish} (Parish Leader Scope)"
+
+    st.markdown(
+        f"""
+        <div style="background-color:#10213D;border:1px solid #34445E;border-left:4px solid #D4A640;border-radius:10px;padding:14px 16px;margin-bottom:12px;">
+            <div style="font-size:0.74rem;color:#F2D58A;font-weight:800;text-transform:uppercase;letter-spacing:0.04em;">
+                🟡 CTG INACTIVE MEMBER ATTENDANCE &amp; REACTIVATION MONITORING &bull; {_html_esc(scope_badge)}
+            </div>
+            <h2 style="margin:4px 0;color:#F8FAFC;font-size:1.25rem;font-weight:800;">
+                🟡 Inactive Attendance Dashboard &amp; Parish Inactive Member Attendance Registry
+            </h2>
+            <p style="margin:0;color:#AAB7CA;font-size:0.84rem;">
+                Dedicated dashboard for tracking and following up Inactive Members who attend Sabbath worship services and parish activities (auto-synced from Parish Weekly Reports).
+            </p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    sw_c1, sw_c2 = st.columns([3.2, 1.2])
+    with sw_c2:
+        if st.button("🧑‍🤝‍🧑 Open Visitor Attendance Dashboard", use_container_width=True, key="btn_jump_to_visitor_att_dash"):
+            st.session_state["current_nav_page"] = "🧑‍🤝‍🧑 Visitor Attendance"
+            st.rerun()
+
+    # Automatically pull & sync Attended Inactive Members reported in the parishes' Weekly Reports
+    try:
+        svc.sync_inactive_from_weekly_reports()
+    except Exception:
+        pass
+
+    cfg = svc._vis_helper.get_attendance_settings(actor)
+    activities_list = cfg.get("activities") or list(DEFAULT_CHURCH_ACTIVITIES)
+
+    active_parish_flt = "ALL" if is_master else assigned_parish
+    sums = svc.get_summaries(actor, parish_filter=active_parish_flt)
+
+    k1, k2, k3, k4 = st.columns(4)
+    with k1:
+        st.metric("Total Attendance Entries", f"{sums['total_entries']:,}")
+    with k2:
+        st.metric("Total Inactive Attendees", f"{sums['total_inactive_attendees']:,}")
+    with k3:
+        st.metric("Adults / Seniors Attended", f"{sums['adults_seniors_attended']:,}")
+    with k4:
+        st.metric("Youths & Kids Attended", f"{sums['youths_kids_attended']:,}")
+
+    tab_labels = [
+        "📊 1. Inactive Attendance Dashboard & Summaries",
+        "➕ 2. Add Inactive Member Attendance",
+        "🔍 3. Inactive Attendance History",
+        "🎛️ 4. Control Panel (Export & Printable)",
+    ]
+    if is_master:
+        tab_labels.append("⚙️ 5. Inactive Attendance Settings (Master Admin)")
+
+    tabs = st.tabs(tab_labels)
+
+    with tabs[0]:
+        st.markdown("#### 📊 Parish-Based & Date-Based Inactive Member Attendance Summaries")
+        if is_master:
+            dash_p_sel = st.selectbox(
+                "🏛️ Filter Summary by Parish:",
+                ["ALL"] + ALL_TEN_CTG_PARISHES,
+                key="inact_dash_parish_filter",
+            )
+        else:
+            dash_p_sel = assigned_parish
+            st.caption(f"🔒 Parish Scope: **{assigned_parish}**")
+
+        dash_sums = svc.get_summaries(actor, parish_filter=dash_p_sel)
+        c_ps, c_ds = st.columns(2)
+        with c_ps:
+            st.markdown("##### 🏛️ Parish-Based Inactive Attendance Summary")
+            if dash_sums["parish_summary"]:
+                st.dataframe(dash_sums["parish_summary"], use_container_width=True, hide_index=True)
+            else:
+                st.info("Wala pang naitalang inactive member attendance records.")
+        with c_ds:
+            st.markdown("##### 📅 Date-Based Inactive Attendance Summary")
+            if dash_sums["date_summary"]:
+                st.dataframe(dash_sums["date_summary"], use_container_width=True, hide_index=True)
+            else:
+                st.info("Wala pang date-based inactive attendance summary.")
+
+        dl_c1, dl_c2 = st.columns(2)
+        with dl_c1:
+            xlsx_bytes = svc.export_to_excel_bytes(actor, parish_filter=dash_p_sel)
+            st.download_button(
+                "📥 Export Inactive Attendance to Excel (.xlsx)",
+                data=xlsx_bytes,
+                file_name=f"CTG_Inactive_Attendance_{dash_p_sel.replace(' ', '_')}.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                use_container_width=True,
+                key="inact_dash_dl_xlsx_btn",
+            )
+        with dl_c2:
+            html_bytes = svc.build_printable_attendance_report_html(actor, parish_filter=dash_p_sel)
+            st.download_button(
+                "🖨️ Download Printable Inactive Attendance Report (.html)",
+                data=html_bytes,
+                file_name=f"CTG_Inactive_Attendance_Printable_{dash_p_sel.replace(' ', '_')}.html",
+                mime="text/html",
+                use_container_width=True,
+                key="inact_dash_dl_html_btn",
+            )
+
+    with tabs[1]:
+        st.markdown("#### ➕ Add Inactive Member Attendance Record")
+        with st.form("ctg_record_inactive_attendance_form", clear_on_submit=False):
+            fc1, fc2 = st.columns(2)
+            with fc1:
+                i_name = st.text_input("Inactive Member Name *", placeholder="Hal. Pedro Dela Cruz")
+                i_fid = st.text_input("Family ID (optional)", placeholder="Hal. CTG-LN-FAM-0005")
+                i_date = st.text_input("Date of Attendance (YYYY-MM-DD) *", value=datetime.now().strftime("%Y-%m-%d"))
+                i_parish = st.selectbox("Parish *", parish_choices, disabled=(not is_master))
+                i_act = st.selectbox("Church Activity / Worship Service *", activities_list)
+            with fc2:
+                cat_opts = ["Adult / Senior"] if i_parish == "Hong Kong Parish" else INACTIVE_CATEGORY_OPTIONS
+                i_cat = st.selectbox("Category (Adults, Youths, Kids) *", cat_opts)
+                i_type = st.selectbox("Attendance / Follow-Up Type *", INACTIVE_ATTENDANCE_TYPE_OPTIONS)
+                i_num = st.number_input("Number of Attendees *", min_value=1, max_value=500, value=1, step=1)
+                i_contact = st.text_input("Contact Number (optional)", placeholder="Hal. 09171234567")
+                i_addr = st.text_input("Address (optional)", placeholder="Barangay, Municipality / City")
+            i_rem = st.text_area("Remarks", placeholder="Additional notes, services attended (Mass, Pampamilya, Adal), or pastoral follow-up...")
+            submitted_i = st.form_submit_button("💾 Record Inactive Member Attendance", type="primary", use_container_width=True)
+            if submitted_i:
+                try:
+                    rec_i = svc.record_inactive_attendance(
+                        actor=actor,
+                        payload={
+                            "member_name": i_name,
+                            "family_id": i_fid,
+                            "date_of_attendance": i_date,
+                            "parish": i_parish,
+                            "category": "Adult / Senior" if i_parish == "Hong Kong Parish" else i_cat,
+                            "church_activity": i_act,
+                            "attendance_type": i_type,
+                            "number_of_attendees": i_num,
+                            "contact_number": i_contact,
+                            "address": i_addr,
+                            "remarks": i_rem,
+                        },
+                    )
+                    st.success(
+                        f"✅ Recorded Inactive Member Attendance **{rec_i['inactive_id']}** for **{rec_i['member_name']}** "
+                        f"({rec_i['parish']} • {rec_i['category']} • {rec_i['date_of_attendance']})!"
+                    )
+                    st.rerun()
+                except Exception as ex:
+                    st.error(f"⚠️ {ex}")
+
+    with tabs[2]:
+        st.markdown("#### 🔍 Inactive Attendance History (Synced from Parish Weekly Reports)")
+        sf1, sf2, sf3, sf4 = st.columns(4)
+        with sf1:
+            q_inact = st.text_input("🔎 Search Member Name, ID, Family ID, or Remarks:", key="inact_hist_q")
+        with sf2:
+            p_inact_flt = st.selectbox(
+                "🏛️ Parish Filter:",
+                (["ALL"] + ALL_TEN_CTG_PARISHES) if is_master else [assigned_parish],
+                disabled=(not is_master),
+                key="inact_hist_p_flt",
+            )
+        with sf3:
+            c_inact_flt = st.selectbox("Category:", ["ALL"] + INACTIVE_CATEGORY_OPTIONS, key="inact_hist_c_flt")
+        with sf4:
+            a_inact_flt = st.selectbox("Church Activity:", ["ALL"] + activities_list, key="inact_hist_a_flt")
+
+        matched_inact = svc.list_inactive_records(
+            actor=actor,
+            parish_filter=p_inact_flt,
+            search_query=q_inact,
+            category_filter=c_inact_flt,
+            activity_filter=a_inact_flt,
+        )
+        st.caption(f"Showing **{len(matched_inact)}** inactive member attendance record(s) (sourced from Parish Weekly Reports & Registry).")
+        if matched_inact:
+            st.dataframe(matched_inact, use_container_width=True, hide_index=True)
+        else:
+            st.info("Walang nahanap na inactive member attendance record para sa napiling filter.")
+
+    with tabs[3]:
+        st.markdown("#### 🎛️ Control Panel — Export Filtered Inactive Attendance & Printable Filtered Report")
+        st.caption(
+            "Ang Inactive Attendance ay awtomatikong kinukuha mula sa **Weekly Report (🟡 Inactive Members Attendance Checkboxes)** "
+            "ng bawat Parokya. Gamitin ang Control Panel sa ibaba upang i-export o i-print ang filtered records."
+        )
+        cp_c1, cp_c2, cp_c3 = st.columns(3)
+        with cp_c1:
+            st.download_button(
+                "📥 Export Filtered Inactive Attendance to Excel (.xlsx)",
+                data=svc.export_to_excel_bytes(actor, parish_filter=p_inact_flt, search_query=q_inact, category_filter=c_inact_flt),
+                file_name="CTG_Filtered_Inactive_Attendance.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                use_container_width=True,
+                key="inact_cp_tab_dl_xlsx",
+            )
+        with cp_c2:
+            st.download_button(
+                "🖨️ Printable Filtered Inactive Attendance Report (.html)",
+                data=svc.build_printable_attendance_report_html(actor, parish_filter=p_inact_flt, search_query=q_inact, category_filter=c_inact_flt),
+                file_name="CTG_Filtered_Inactive_Attendance_Report.html",
+                mime="text/html",
+                use_container_width=True,
+                key="inact_cp_tab_dl_html",
+            )
+        with cp_c3:
+            if st.button("🔄 Sync Inactive Attendance from Weekly Reports Now", type="primary", use_container_width=True, key="inact_cp_tab_sync_pwr_btn"):
+                n_s = svc.sync_inactive_from_weekly_reports()
+                st.success(f"✅ Na-sync ang {n_s} inactive member attendance record(s) mula sa Weekly Reports!")
+                st.rerun()
+
+    if is_master and len(tabs) > 4:
+        with tabs[4]:
+            st.markdown("#### ⚙️ Inactive Attendance Settings (Master Admin Only)")
+            cur_acts_str = "\n".join(activities_list)
+            with st.form("inact_attendance_settings_form"):
+                new_acts_raw = st.text_area(
+                    "Configured Church Activities / Worship Services (One per line):",
+                    value=cur_acts_str,
+                    height=180,
+                )
+                dup_warn = st.checkbox(
+                    "Enable Duplicate Inactive Attendance Detection Warning",
+                    value=bool(cfg.get("enable_duplicate_warning", True)),
+                )
+                if st.form_submit_button("💾 Save Inactive Attendance Settings", type="primary", use_container_width=True):
+                    cleaned_acts = [ln.strip() for ln in new_acts_raw.splitlines() if ln.strip()] or list(DEFAULT_CHURCH_ACTIVITIES)
+                    svc._vis_helper.update_attendance_settings(
+                        actor,
+                        {"activities": cleaned_acts, "enable_duplicate_warning": dup_warn},
+                    )
+                    st.success("✅ Inactive Attendance settings updated!")
                     st.rerun()

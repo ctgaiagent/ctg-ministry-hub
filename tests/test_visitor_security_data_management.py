@@ -303,6 +303,67 @@ class TestVisitorSecurityAndDataManagement(unittest.TestCase):
         self.assertIn("📥 Export Filtered Attendance to Excel (.xlsx)", vis_code)
         self.assertIn("🖨️ Printable Filtered Attendance Report (.html)", vis_code)
 
+    def test_inactive_attendance_dashboard_and_weekly_report_sync(self):
+        from visitor_attendance import InactiveAttendanceService, render_inactive_attendance_portal
+
+        self.assertTrue(callable(render_inactive_attendance_portal))
+        self.assertEqual(PAGE_ID_TO_APP_MODE["inactive_attendance"], "🟡 Inactive Attendance")
+
+        inact_svc = InactiveAttendanceService(db=self.db)
+        sample_weekly = {
+            "CABA PARISH__JANUARY__1ST WEEK": {
+                "has_data": True,
+                "parish": "CABA PARISH",
+                "month": "January",
+                "week": "1st Week",
+                "report_date": "01/02/27",
+                "inactive_adults_records": [
+                    {"name": "Roberto Santos", "family_id": "CTG-CB-FAM-0004", "mass": 1, "pampamilya": 1, "online": 0, "adal": 1},
+                ],
+                "inactive_youths_records": [
+                    {"name": "Kevin Santos", "family_id": "CTG-CB-FAM-0004", "mass": 1, "youth": 1},
+                ],
+                "inactive_kids_records": [],
+            },
+            "HONGKONG PARISH__JANUARY__1ST WEEK": {
+                "has_data": True,
+                "parish": "HONGKONG PARISH",
+                "month": "January",
+                "week": "1st Week",
+                "report_date": "01/02/27",
+                "inactive_adults_records": [
+                    {"name": "Elena Dizon", "mass": 1, "online": 1},
+                ],
+                "inactive_youths_records": [
+                    {"name": "Should Be Ignored In HK", "youth": 1},
+                ],
+            },
+        }
+        synced_n = inact_svc.sync_inactive_from_weekly_reports(weekly_records_dict=sample_weekly)
+        self.assertEqual(synced_n, 3)
+
+        # Idempotent re-sync
+        inact_svc.sync_inactive_from_weekly_reports(weekly_records_dict=sample_weekly)
+        all_inact = inact_svc.list_inactive_records(self.master_actor, parish_filter="ALL")
+        self.assertEqual(len(all_inact), 3)
+
+        # Parish Leader RBAC isolation: Caba leader only sees Caba's 2 records
+        caba_inact = inact_svc.list_inactive_records(self.caba_leader_actor, parish_filter="ALL")
+        self.assertEqual(len(caba_inact), 2)
+        with self.assertRaises(PermissionError):
+            inact_svc.list_inactive_records(self.caba_leader_actor, parish_filter="Hong Kong Parish")
+
+        # Summaries, Excel export, and Printable HTML report
+        sums = inact_svc.get_summaries(self.master_actor, parish_filter="ALL")
+        self.assertEqual(sums["total_entries"], 3)
+        self.assertEqual(sums["adults_seniors_attended"], 2)
+        self.assertEqual(sums["youths_kids_attended"], 1)
+        xlsx_b = inact_svc.export_to_excel_bytes(self.master_actor, parish_filter="ALL")
+        self.assertTrue(xlsx_b.startswith(b"PK\x03\x04"))
+        html_b = inact_svc.build_printable_attendance_report_html(self.master_actor, parish_filter="ALL")
+        self.assertIn(b"Roberto Santos", html_b)
+        self.assertIn(b"Elena Dizon", html_b)
+
 
 if __name__ == "__main__":
     unittest.main()
