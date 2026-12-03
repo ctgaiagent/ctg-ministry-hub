@@ -759,5 +759,33 @@ class TestUINavigationRedesign(unittest.TestCase):
             self.assertIn(hk_lbl, app_src)
 
 
+    def test_full_year_2027_summary_auto_date_delete_excel_first_pull_and_census_autosync(self):
+        """Verify:
+        1. Full-year 2027 All-Weeks Summary Record dropdown panel in visitor_attendance.py and app.py
+        2. Automatic Saturday date calculation & dynamic widget keys when changing week/month
+        3. Matrix ng mga Nakapasa sa 75% Passing Standard removed and tabs unified into one Dropdown Panel
+        4. One-click Delete/Reset buttons for Weekly Report, Inactive Attendance, and Visitor Attendance
+        5. Uploaded file preview & Google Drive encoded verification inside Upload the Image/Excel File Here!
+        6. Kids Fellowship (Col H) top-up + Excel-first write & pull-back + automatic new Census member insertion."""
+        with open("app.py", "r", encoding="utf-8") as f:
+            app_src = f.read()
+        with open("visitor_attendance.py", "r", encoding="utf-8") as vf:
+            vis_src = vf.read()
+
+        self.assertNotIn("Matrix ng mga Nakapasa sa 75% Passing Standard", app_src)
+        self.assertIn("Unified 2027 Summary Record & All-Weeks Details", app_src)
+        self.assertIn("Na-upload na File & Google Drive Encoded Verification", app_src)
+        self.assertIn("btn_del_up_wk_", app_src)
+        self.assertIn("btn_del_ed_wk_", app_src)
+        self.assertIn("pulled_back = extract_weekly_report_from_excel_bytes(", app_src)
+        self.assertIn("Top up any column (such as Col H=8 Kids Fellowship", app_src)
+        self.assertIn("Auto-sync any new Active or Inactive members added in Parish Census", app_src)
+
+        self.assertIn("def _compute_2027_saturday_date_mm_dd_yy(", vis_src)
+        self.assertIn("Summary Record para sa Lahat ng Weeks & Buwan sa Buong Taon ng 2027", vis_src)
+        self.assertIn("btn_del_inact_2027_grid_", vis_src)
+        self.assertIn("btn_del_vis_2027_grid_", vis_src)
+
+
 if __name__ == "__main__":
     unittest.main()
