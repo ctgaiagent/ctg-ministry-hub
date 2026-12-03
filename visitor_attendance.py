@@ -1200,7 +1200,7 @@ def _load_weekly_report_entry_for_grid(canon_parish: str, month_name: str, week_
             all_db = {}
     p_up = "HONGKONG PARISH" if "HONG" in canon_parish.upper() else canon_parish.upper()
     rec_key = f"{p_up}__{month_name.upper()}__{week_name}"
-    rec = dict(all_db.get(rec_key) or {})
+    rec = dict(all_db.get(rec_key) or all_db.get(rec_key.upper()) or {})
     return rec_key, rec, all_db
 
 
@@ -1291,6 +1291,94 @@ def _compute_record_inact_and_vis_totals(rec: Dict[str, Any], is_hk: bool) -> Tu
     return act, inact, vis
 
 
+def _extract_attended_ministry_areas_str(item: Dict[str, Any], is_hk: bool) -> str:
+    areas = []
+    if int(item.get("mass", 0) or 0) > 0:
+        areas.append("Mass")
+    if int(item.get("pampamilya", 0) or 0) > 0:
+        areas.append("Pampamilya")
+    if int(item.get("online", 0) or 0) > 0:
+        areas.append("Online Ministry")
+    if not is_hk and int(item.get("youth", 0) or 0) > 0:
+        areas.append("Youth Fellowship")
+    if not is_hk and int(item.get("kids", 0) or 0) > 0:
+        areas.append("Kids Fellowship")
+    if int(item.get("adal", 0) or 0) > 0:
+        areas.append("Adal ti Evangelio")
+    return ", ".join(areas)
+
+
+def _build_2027_full_year_person_attendance_summary_rows(
+    all_db: Dict[str, Any],
+    p_up: str,
+    is_hk: bool,
+    mode: str,
+    current_month: str = "",
+    current_week: str = "",
+    current_date: str = "",
+    live_current_items: Optional[List[Dict[str, Any]]] = None,
+) -> List[Dict[str, Any]]:
+    """Builds the chronological 2027 (Jan–Dec, 1st–5th Week) attendance summary rows for a parish,
+    listing ONLY: Name, Ministry Areas Attended, Date Attended (with Month & Week), and Auto-Detected First-Time vs Returning status."""
+    seen_counts: Dict[str, int] = {}
+    rows_out: List[Dict[str, Any]] = []
+
+    for m_it in MONTHS_2027_LIST:
+        for w_it in WEEKS_2027_LIST:
+            r_k = f"{p_up}__{m_it.upper()}__{w_it}"
+            w_rec = dict(all_db.get(r_k) or all_db.get(r_k.upper()) or {})
+            if m_it == current_month and w_it == current_week and live_current_items is not None:
+                items_for_wk = live_current_items
+                sat_dt = str(current_date or "").strip() or _resolve_2027_grid_date(w_rec, m_it, w_it)
+            else:
+                sat_dt = _resolve_2027_grid_date(w_rec, m_it, w_it)
+                if mode == "visitors":
+                    items_for_wk = list(w_rec.get("visitors_records") or [])
+                    if not items_for_wk:
+                        for v_nm in extract_visitor_names_from_weekly_report_record(w_rec):
+                            if str(v_nm or "").strip():
+                                items_for_wk.append({"name": str(v_nm).strip(), "mass": 1})
+                else:
+                    items_for_wk = (
+                        list(w_rec.get("inactive_adults_records") or [])
+                        + ([] if is_hk else list(w_rec.get("inactive_youths_records") or []))
+                        + ([] if is_hk else list(w_rec.get("inactive_kids_records") or []))
+                    )
+                    if not items_for_wk and w_rec.get("inactive_raw_rows"):
+                        items_for_wk = list(w_rec.get("inactive_raw_rows") or [])
+
+            for it in items_for_wk:
+                if not isinstance(it, dict):
+                    continue
+                raw_name = str(it.get("name", "") or "").strip()
+                areas_str = _extract_attended_ministry_areas_str(it, is_hk)
+                if not areas_str:
+                    continue
+                if not raw_name or raw_name.startswith("(Unnamed Inactive Row"):
+                    off_lbl = it.get("row_offset") or it.get("no") or ""
+                    disp_name = raw_name if raw_name else f"Unnamed Inactive Member #{off_lbl}".strip()
+                    norm_k = f"__UNNAMED__{off_lbl}"
+                else:
+                    disp_name = raw_name
+                    norm_k = re.sub(r"[^A-Z0-9]", "", raw_name.upper())
+
+                seen_counts[norm_k] = seen_counts.get(norm_k, 0) + 1
+                visit_no = seen_counts[norm_k]
+                if mode == "visitors":
+                    status_lbl = "🟢 First-Time Visitor" if visit_no == 1 else f"🔵 Returning Visitor ({visit_no}x Attended)"
+                else:
+                    status_lbl = "🟢 First-Time Visitor (Inactive Return)" if visit_no == 1 else f"🔵 Returning Visitor ({visit_no}x Attended)"
+
+                rows_out.append({
+                    "_month": m_it,
+                    "Pangalan (Name)": disp_name,
+                    "Ministry Areas na Dinaluhan": areas_str,
+                    "Petsa ng Pagdalo (Date & Week)": f"{sat_dt} ({m_it} — {w_it})",
+                    "Status (First-Time / Returning)": status_lbl,
+                })
+    return rows_out
+
+
 def _render_weekly_attendance_summary_auto_calculated_card(
     rec: Dict[str, Any],
     is_hk: bool,
@@ -1299,86 +1387,64 @@ def _render_weekly_attendance_summary_auto_calculated_card(
     parish_name: str = "",
     current_month: str = "January",
     current_week: str = "1st Week",
+    current_date: str = "",
+    mode: str = "visitors",
+    live_current_items: Optional[List[Dict[str, Any]]] = None,
     key_prefix: str = "sum2027",
 ) -> None:
-    """Renders the Unified 2027 Full-Year All-Weeks & All-Months Summary Record Dropdown Panel
-    (replacing the isolated single-week summary box with a complete 2027 All-Weeks Summary Record across January–December 2027)."""
+    """Renders the focused 2027 All-Weeks & All-Months Summary Record (WEEKLY ATTENDANCE SUMMARY (AUTO-CALCULATED)):
+    Shows ONLY Name, Ministry Areas Attended, Date Attended, and Auto-Detected First-Time vs Returning status."""
     if st is None:
         return
-    _, _, all_db = _load_weekly_report_entry_for_grid(parish_name or str(rec.get("parish") or "Malanas Parish"), current_month, current_week)
-    p_up = "HONGKONG PARISH" if (is_hk or "HONG" in str(parish_name or rec.get("parish", "")).upper()) else (str(parish_name or rec.get("parish") or "MALANAS PARISH").upper())
+    _, _, all_db = _load_weekly_report_entry_for_grid(parish_name or str(rec.get("parish") or "Lipay Norte Parish"), current_month, current_week)
+    p_up = "HONGKONG PARISH" if (is_hk or "HONG" in str(parish_name or rec.get("parish", "")).upper()) else (str(parish_name or rec.get("parish") or "LIPAY NORTE PARISH").upper())
 
     with st.expander(f"📊 Summary Record para sa Lahat ng Weeks & Buwan sa Buong Taon ng 2027 ({p_up} — Jan–Dec 2027)", expanded=True):
         scope_opts = [
+            "🗓️ Buong Taon ng 2027 — Lahat ng Weeks & Buwan (January – December 2027)",
             f"📅 Lahat ng Weeks sa {current_month} 2027 (1st Week – 5th Week)",
-            "🗓️ Buong Taon ng 2027 — Lahat ng 12 Buwan & 52 Weeks (January – December 2027)",
         ] + [f"📆 {m_item} 2027 (1st–5th Week)" for m_item in MONTHS_2027_LIST if m_item != current_month]
         sel_scope = st.selectbox(
-            "🔽 Pumili ng Buwan o Buong Taon ng 2027 (Unified Summary Dropdown Panel):",
+            "🔽 Pumili ng Saklaw (Buong Taon ng 2027 o Partikular na Buwan):",
             scope_opts,
             index=0,
             key=f"{key_prefix}_scope_sel_{p_up}_{current_month}_{current_week}",
         )
-        if "Buong Taon ng 2027" in sel_scope:
-            months_to_list = MONTHS_2027_LIST
-        elif "Lahat ng Weeks sa " in sel_scope:
-            months_to_list = [current_month]
-        else:
+
+        full_year_rows = _build_2027_full_year_person_attendance_summary_rows(
+            all_db=all_db,
+            p_up=p_up,
+            is_hk=is_hk,
+            mode=mode,
+            current_month=current_month,
+            current_week=current_week,
+            current_date=current_date,
+            live_current_items=live_current_items,
+        )
+
+        if "Lahat ng Weeks sa " in sel_scope:
+            filtered_rows = [r for r in full_year_rows if r["_month"] == current_month]
+        elif "📆 " in sel_scope:
             picked_m = sel_scope.replace("📆 ", "").split(" 2027")[0].strip()
-            months_to_list = [picked_m] if picked_m in MONTHS_2027_LIST else [current_month]
+            filtered_rows = [r for r in full_year_rows if r["_month"] == picked_m]
+        else:
+            filtered_rows = full_year_rows
 
-        all_weeks_rows = []
-        for m_it in months_to_list:
-            for w_it in WEEKS_2027_LIST:
-                r_k = f"{p_up}__{m_it.upper()}__{w_it}"
-                if m_it == current_month and w_it == current_week:
-                    w_rec = rec
-                    act_d, _, _ = _compute_record_inact_and_vis_totals(w_rec, is_hk)
-                    inact_d = inact_sums
-                    vis_d = vis_sums
-                else:
-                    w_rec = dict(all_db.get(r_k) or {})
-                    act_d, inact_d, vis_d = _compute_record_inact_and_vis_totals(w_rec, is_hk)
-                sat_dt = _resolve_2027_grid_date(w_rec, m_it, w_it)
-                ov_m = act_d["mass"] + inact_d["mass"] + vis_d["mass"]
-                ov_p = act_d["pampamilya"] + inact_d["pampamilya"] + vis_d["pampamilya"]
-                ov_o = act_d["online"] + inact_d["online"] + vis_d["online"]
-                ov_y = act_d["youth"] + inact_d["youth"] + vis_d["youth"]
-                ov_k = act_d["kids"] + inact_d["kids"] + vis_d["kids"]
-                ov_ad = act_d["adal"] + inact_d["adal"] + vis_d["adal"]
-                has_any = (ov_m + ov_p + ov_o + ov_y + ov_k + ov_ad) > 0 or bool(str(w_rec.get("priest", "")).strip())
-                if "Buong Taon ng 2027" in sel_scope and not has_any and not (m_it == current_month and w_it == current_week):
-                    continue
-                row_entry: Dict[str, Any] = {
-                    "Buwan": m_it,
-                    "Linggo": w_it,
-                    "Petsa (Sabado)": sat_dt,
-                    "Active (M/P/O/Y/K/Adal)": (
-                        f"M:{act_d['mass']} | P:{act_d['pampamilya']} | O:{act_d['online']} | Ad:{act_d['adal']}"
-                        if is_hk else
-                        f"M:{act_d['mass']} | P:{act_d['pampamilya']} | O:{act_d['online']} | Y:{act_d['youth']} | K:{act_d['kids']} | Ad:{act_d['adal']}"
-                    ),
-                    "Inactive (M/P/O/Y/K/Adal)": (
-                        f"M:{inact_d['mass']} | P:{inact_d['pampamilya']} | O:{inact_d['online']} | Ad:{inact_d['adal']}"
-                        if is_hk else
-                        f"M:{inact_d['mass']} | P:{inact_d['pampamilya']} | O:{inact_d['online']} | Y:{inact_d['youth']} | K:{inact_d['kids']} | Ad:{inact_d['adal']}"
-                    ),
-                    "Visitors (M/P/O/Y/K/Adal)": (
-                        f"M:{vis_d['mass']} | P:{vis_d['pampamilya']} | O:{vis_d['online']} | Ad:{vis_d['adal']}"
-                        if is_hk else
-                        f"M:{vis_d['mass']} | P:{vis_d['pampamilya']} | O:{vis_d['online']} | Y:{vis_d['youth']} | K:{vis_d['kids']} | Ad:{vis_d['adal']}"
-                    ),
-                    "OVERALL Mass": ov_m,
-                    "OVERALL Pampamilya": ov_p,
-                    "OVERALL Online": ov_o,
-                    **({} if is_hk else {"OVERALL Youth": ov_y, "OVERALL Kids": ov_k}),
-                    "OVERALL Adal": ov_ad,
-                    "Status": "✅ Tapos Na" if has_any else "⏳ Wala Pang Pasa",
-                }
-                all_weeks_rows.append(row_entry)
+        display_rows = []
+        for idx_r, r_item in enumerate(filtered_rows, 1):
+            display_rows.append({
+                "No.": idx_r,
+                "Pangalan (Name)": r_item["Pangalan (Name)"],
+                "Ministry Areas na Dinaluhan": r_item["Ministry Areas na Dinaluhan"],
+                "Petsa ng Pagdalo (Date & Week)": r_item["Petsa ng Pagdalo (Date & Week)"],
+                "Status (First-Time / Returning)": r_item["Status (First-Time / Returning)"],
+            })
 
-        st.markdown("##### 📊 WEEKLY ATTENDANCE SUMMARY (AUTO-CALCULATED) — All Weeks 2027 Summary Record")
-        st.dataframe(all_weeks_rows, use_container_width=True, hide_index=True)
+        if display_rows:
+            st.dataframe(display_rows, use_container_width=True, hide_index=True)
+        else:
+            st.info(f"Wala pang naitalang {'Visitor' if mode == 'visitors' else 'Inactive Member'} attendance para sa napiling saklaw ({p_up}).")
+
 
 def render_visitor_attendance_portal(db: Optional[DatabaseManager] = None) -> None:
     """Renders the dedicated VISITOR ATTENDANCE page in Streamlit."""
@@ -1533,11 +1599,6 @@ def render_visitor_attendance_portal(db: Optional[DatabaseManager] = None) -> No
             + ("" if is_hk_vg else f"Youth Fellowship: **{vis_sums_now['youth']}** • Kids Fellowship: **{vis_sums_now['kids']}** • ")
             + f"Adal ti Evangelio: **{vis_sums_now['adal']}**"
         )
-        _render_weekly_attendance_summary_auto_calculated_card(
-            vg_rec, is_hk_vg, inact_sums_for_card, vis_sums_now,
-            parish_name=vg_parish, current_month=vg_month, current_week=vg_week, key_prefix="vis_sum2027"
-        )
-
         v_btn_c1, v_btn_c2 = st.columns([2.2, 1.1])
         with v_btn_c1:
             if st.button(
@@ -1568,32 +1629,12 @@ def render_visitor_attendance_portal(db: Optional[DatabaseManager] = None) -> No
                 st.success(f"🗑️ Na-delete na ang Visitors data para sa {vg_parish} ({vg_month} {vg_week})!")
                 st.rerun()
 
-        st.divider()
-        st.markdown("#### 📊 Parish-Based & Date-Based Visitor Attendance Summaries")
-        if is_master:
-            dash_p_sel = st.selectbox(
-                "🏛️ Filter Summary by Parish:",
-                ["ALL"] + ALL_TEN_CTG_PARISHES,
-                key="vis_dash_parish_filter",
-            )
-        else:
-            dash_p_sel = assigned_parish
-            st.caption(f"🔒 Parish Scope: **{assigned_parish}**")
-
-        dash_sums = svc.get_summaries(actor, parish_filter=dash_p_sel)
-        c_ps, c_ds = st.columns(2)
-        with c_ps:
-            st.markdown("##### 🏛️ Parish-Based Attendance Summary")
-            if dash_sums["parish_summary"]:
-                st.dataframe(dash_sums["parish_summary"], use_container_width=True, hide_index=True)
-            else:
-                st.info("Wala pang naitalang visitor attendance records.")
-        with c_ds:
-            st.markdown("##### 📅 Date-Based Attendance Summary")
-            if dash_sums["date_summary"]:
-                st.dataframe(dash_sums["date_summary"], use_container_width=True, hide_index=True)
-            else:
-                st.info("Wala pang date-based visitor summary.")
+        _render_weekly_attendance_summary_auto_calculated_card(
+            vg_rec, is_hk_vg, inact_sums_for_card, vis_sums_now,
+            parish_name=vg_parish, current_month=vg_month, current_week=vg_week, current_date=vg_date,
+            mode="visitors", live_current_items=clean_vis_to_save, key_prefix="vis_sum2027"
+        )
+        dash_p_sel = vg_parish if not is_master else "ALL"
 
         dl_c1, dl_c2 = st.columns(2)
         with dl_c1:
@@ -2554,11 +2595,6 @@ def render_inactive_attendance_portal(db: Optional[DatabaseManager] = None) -> N
             + ("" if is_hk_ig else f"Youth Fellowship: **{inact_sums_now['youth']}** • Kids Fellowship: **{inact_sums_now['kids']}** • ")
             + f"Adal ti Evangelio: **{inact_sums_now['adal']}**"
         )
-        _render_weekly_attendance_summary_auto_calculated_card(
-            ig_rec, is_hk_ig, inact_sums_now, vis_sums_for_card,
-            parish_name=ig_parish, current_month=ig_month, current_week=ig_week, key_prefix="inact_sum2027"
-        )
-
         i_btn_c1, i_btn_c2 = st.columns([2.2, 1.1])
         with i_btn_c1:
             if st.button(
@@ -2609,32 +2645,13 @@ def render_inactive_attendance_portal(db: Optional[DatabaseManager] = None) -> N
                 st.success(f"🗑️ Na-delete na ang Inactive Attendance data para sa {ig_parish} ({ig_month} {ig_week})!")
                 st.rerun()
 
-        st.divider()
-        st.markdown("#### 📊 Parish-Based & Date-Based Inactive Member Attendance Summaries")
-        if is_master:
-            dash_p_sel = st.selectbox(
-                "🏛️ Filter Summary by Parish:",
-                ["ALL"] + ALL_TEN_CTG_PARISHES,
-                key="inact_dash_parish_filter",
-            )
-        else:
-            dash_p_sel = assigned_parish
-            st.caption(f"🔒 Parish Scope: **{assigned_parish}**")
-
-        dash_sums = svc.get_summaries(actor, parish_filter=dash_p_sel)
-        c_ps, c_ds = st.columns(2)
-        with c_ps:
-            st.markdown("##### 🏛️ Parish-Based Inactive Attendance Summary")
-            if dash_sums["parish_summary"]:
-                st.dataframe(dash_sums["parish_summary"], use_container_width=True, hide_index=True)
-            else:
-                st.info("Wala pang naitalang inactive member attendance records.")
-        with c_ds:
-            st.markdown("##### 📅 Date-Based Inactive Attendance Summary")
-            if dash_sums["date_summary"]:
-                st.dataframe(dash_sums["date_summary"], use_container_width=True, hide_index=True)
-            else:
-                st.info("Wala pang date-based inactive attendance summary.")
+        _render_weekly_attendance_summary_auto_calculated_card(
+            ig_rec, is_hk_ig, inact_sums_now, vis_sums_for_card,
+            parish_name=ig_parish, current_month=ig_month, current_week=ig_week, current_date=ig_date,
+            mode="inactive", live_current_items=(clean_inact_adults + clean_inact_youths + clean_inact_kids),
+            key_prefix="inact_sum2027"
+        )
+        dash_p_sel = ig_parish if not is_master else "ALL"
 
         dl_c1, dl_c2 = st.columns(2)
         with dl_c1:

@@ -761,30 +761,58 @@ class TestUINavigationRedesign(unittest.TestCase):
 
     def test_full_year_2027_summary_auto_date_delete_excel_first_pull_and_census_autosync(self):
         """Verify:
-        1. Full-year 2027 All-Weeks Summary Record dropdown panel in visitor_attendance.py and app.py
-        2. Automatic Saturday date calculation & dynamic widget keys when changing week/month
-        3. Matrix ng mga Nakapasa sa 75% Passing Standard removed and tabs unified into one Dropdown Panel
-        4. One-click Delete/Reset buttons for Weekly Report, Inactive Attendance, and Visitor Attendance
-        5. Uploaded file preview & Google Drive encoded verification inside Upload the Image/Excel File Here!
-        6. Kids Fellowship (Col H) top-up + Excel-first write & pull-back + automatic new Census member insertion."""
+        1. Weekly & Monitoring page in app.py is restored to its original layout while keeping backend Kids Col H top-up, Excel-first pull-back, and auto-date sync
+        2. Visitor Attendance and Inactive Attendance Summary Record (Jan-Dec 2027) shows ONLY:
+           Name, Ministry Areas na Dinaluhan, Petsa ng Pagdalo (Date & Week), and Auto-Detected First-Time vs Returning status."""
         with open("app.py", "r", encoding="utf-8") as f:
             app_src = f.read()
         with open("visitor_attendance.py", "r", encoding="utf-8") as vf:
             vis_src = vf.read()
 
-        self.assertNotIn("Matrix ng mga Nakapasa sa 75% Passing Standard", app_src)
-        self.assertIn("Unified 2027 Summary Record & All-Weeks Details", app_src)
-        self.assertIn("Na-upload na File & Google Drive Encoded Verification", app_src)
-        self.assertIn("btn_del_up_wk_", app_src)
-        self.assertIn("btn_del_ed_wk_", app_src)
+        self.assertIn("Matrix ng mga Nakapasa sa 75% Passing Standard", app_src)
         self.assertIn("pulled_back = extract_weekly_report_from_excel_bytes(", app_src)
         self.assertIn("Top up any column (such as Col H=8 Kids Fellowship", app_src)
         self.assertIn("Auto-sync any new Active or Inactive members added in Parish Census", app_src)
 
-        self.assertIn("def _compute_2027_saturday_date_mm_dd_yy(", vis_src)
+        self.assertIn("def _build_2027_full_year_person_attendance_summary_rows(", vis_src)
         self.assertIn("Summary Record para sa Lahat ng Weeks & Buwan sa Buong Taon ng 2027", vis_src)
-        self.assertIn("btn_del_inact_2027_grid_", vis_src)
-        self.assertIn("btn_del_vis_2027_grid_", vis_src)
+
+        import visitor_attendance as va
+        fake_db = {
+            "LIPAY NORTE PARISH__JANUARY__1ST WEEK": {
+                "report_date": "01-02-27",
+                "visitors_records": [
+                    {"name": "Jerald Claro", "mass": 1, "pampamilya": 1, "online": 0, "youth": 1, "kids": 0, "adal": 1},
+                ],
+                "inactive_adults_records": [
+                    {"name": "Alfredo Jr. Tadina", "mass": 1, "pampamilya": 0, "online": 1, "youth": 0, "kids": 0, "adal": 1},
+                ],
+            },
+            "LIPAY NORTE PARISH__JANUARY__2ND WEEK": {
+                "report_date": "01-09-27",
+                "visitors_records": [
+                    {"name": "Jerald Claro", "mass": 1, "pampamilya": 0, "online": 0, "youth": 0, "kids": 0, "adal": 1},
+                ],
+                "inactive_adults_records": [
+                    {"name": "Alfredo Jr. Tadina", "mass": 1, "pampamilya": 1, "online": 0, "youth": 0, "kids": 0, "adal": 1},
+                ],
+            },
+        }
+        vis_rows = va._build_2027_full_year_person_attendance_summary_rows(fake_db, "LIPAY NORTE PARISH", False, "visitors")
+        self.assertEqual(len(vis_rows), 2)
+        self.assertEqual(vis_rows[0]["Pangalan (Name)"], "Jerald Claro")
+        self.assertEqual(vis_rows[0]["Ministry Areas na Dinaluhan"], "Mass, Pampamilya, Youth Fellowship, Adal ti Evangelio")
+        self.assertEqual(vis_rows[0]["Petsa ng Pagdalo (Date & Week)"], "01-02-27 (January — 1st Week)")
+        self.assertEqual(vis_rows[0]["Status (First-Time / Returning)"], "🟢 First-Time Visitor")
+        self.assertEqual(vis_rows[1]["Petsa ng Pagdalo (Date & Week)"], "01-09-27 (January — 2nd Week)")
+        self.assertIn("Returning Visitor", vis_rows[1]["Status (First-Time / Returning)"])
+
+        inact_rows = va._build_2027_full_year_person_attendance_summary_rows(fake_db, "LIPAY NORTE PARISH", False, "inactive")
+        self.assertEqual(len(inact_rows), 2)
+        self.assertEqual(inact_rows[0]["Pangalan (Name)"], "Alfredo Jr. Tadina")
+        self.assertEqual(inact_rows[0]["Ministry Areas na Dinaluhan"], "Mass, Online Ministry, Adal ti Evangelio")
+        self.assertIn("First-Time Visitor", inact_rows[0]["Status (First-Time / Returning)"])
+        self.assertIn("Returning Visitor", inact_rows[1]["Status (First-Time / Returning)"])
 
 
 if __name__ == "__main__":
