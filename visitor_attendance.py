@@ -320,17 +320,12 @@ class VisitorAttendanceService:
             month_str = str(rec.get("month") or (rec_key.split("__")[1] if "__" in rec_key else "January")).strip().title()
             week_str = str(rec.get("week") or (rec_key.split("__")[2] if rec_key.count("__") >= 2 else "1st Week")).strip()
             iso_date = _normalize_weekly_report_date_to_iso(str(rec.get("report_date") or ""), month_name=month_str)
-            visitor_names = extract_visitor_names_from_weekly_report_record(rec)
-            if not visitor_names:
-                continue
-
             p_code = re.sub(r"[^A-Z]", "", canon_parish.upper())[:4]
             w_code = re.sub(r"[^A-Z0-9]", "", f"{month_str[:3].upper()}{week_str[:2].upper()}")
             activity_lbl = f"Saturday Worship Service (Weekly Report — {month_str} {week_str})"
             rem_lbl = f"Synced from {canon_parish} Weekly Report ({month_str} - {week_str}, Date: {rec.get('report_date') or iso_date})"
 
-            for idx, v_nm in enumerate(visitor_names, start=1):
-                det_vid = f"VIS-PWR-{p_code}-{w_code}-{idx:02d}"
+            def _upsert_synced_row(det_vid: str, nm_val: str, act_val: str, vtype_val: str, rem_val: str, enc_val: str) -> None:
                 existing = self.db.fetch_one(
                     "SELECT visitor_id FROM visitor_attendance_records WHERE visitor_id = %s",
                     (det_vid,),
@@ -343,11 +338,12 @@ class VisitorAttendanceService:
                             date_of_visit = %s,
                             parish = %s,
                             church_activity = %s,
+                            visitor_type = %s,
                             remarks = %s,
                             updated_at = %s
                         WHERE visitor_id = %s
                         """,
-                        (v_nm, iso_date, canon_parish, activity_lbl, rem_lbl, now_iso, det_vid),
+                        (nm_val, iso_date, canon_parish, act_val, vtype_val, rem_val, now_iso, det_vid),
                     )
                 else:
                     self.db.execute(
@@ -360,20 +356,93 @@ class VisitorAttendanceService:
                         """,
                         (
                             det_vid,
-                            v_nm,
+                            nm_val,
                             iso_date,
                             canon_parish,
-                            activity_lbl,
+                            act_val,
                             "",
                             canon_parish,
-                            "First-Time Visitor",
+                            vtype_val,
                             1,
-                            rem_lbl,
-                            "weekly_report_auto_sync",
+                            rem_val,
+                            enc_val,
                             now_iso,
                             now_iso,
                         ),
                     )
+
+            # 1. Sync Visitors (structured visitors_records or legacy remarks/visitor_names)
+            vis_entries = []
+            for v_rec in (rec.get("visitors_records") or []):
+                if isinstance(v_rec, dict) and str(v_rec.get("name", "") or "").strip():
+                    acts = []
+                    if int(v_rec.get("mass", 0) or 0) > 0: acts.append("Mass")
+                    if int(v_rec.get("pampamilya", 0) or 0) > 0: acts.append("Pampamilya")
+                    if int(v_rec.get("online", 0) or 0) > 0: acts.append("Online")
+                    if canon_parish != "HONGKONG PARISH":
+                        if int(v_rec.get("youth", 0) or 0) > 0: acts.append("Youth Fell.")
+                        if int(v_rec.get("kids", 0) or 0) > 0: acts.append("Kids Fell.")
+                    if int(v_rec.get("adal", 0) or 0) > 0: acts.append("Adal")
+                    act_s = f"{activity_lbl} [{', '.join(acts)}]" if acts else activity_lbl
+                    extra_r = str(v_rec.get("remarks", ""))
+                    vis_entries.append((
+                        str(v_rec.get("name", "") or "").strip(),
+                        act_s,
+                        f"{rem_lbl} — {extra_r}".strip(" —") if extra_r else rem_lbl,
+                    ))
+            if not vis_entries:
+                for v_nm in extract_visitor_names_from_weekly_report_record(rec):
+                    if str(v_nm or '').strip():
+                        vis_entries.append((str(v_nm or '').strip(), activity_lbl, rem_lbl))
+
+            for idx, (v_nm, v_act, v_rem) in enumerate(vis_entries, start=1):
+                _upsert_synced_row(
+                    f"VIS-PWR-{p_code}-{w_code}-{idx:02d}",
+                    v_nm,
+                    v_act,
+                    "First-Time Visitor",
+                    v_rem,
+                    "weekly_report_auto_sync",
+                )
+                synced_count += 1
+
+            # 2. Sync Attended Inactive Members from Weekly Report
+            inact_entries = []
+            inact_buckets = [("Adult", rec.get("inactive_adults_records") or [])]
+            if canon_parish != "HONGKONG PARISH":
+                inact_buckets.extend([
+                    ("Youth", rec.get("inactive_youths_records") or []),
+                    ("Kid", rec.get("inactive_kids_records") or []),
+                ])
+            for grp_lbl_i, grp_list_i in inact_buckets:
+                for i_rec in grp_list_i:
+                    if not isinstance(i_rec, dict) or not str(i_rec.get("name", "") or "").strip():
+                        continue
+                    acts_i = []
+                    if int(i_rec.get("mass", 0) or 0) > 0: acts_i.append("Mass")
+                    if int(i_rec.get("pampamilya", 0) or 0) > 0: acts_i.append("Pampamilya")
+                    if int(i_rec.get("online", 0) or 0) > 0: acts_i.append("Online")
+                    if canon_parish != "HONGKONG PARISH":
+                        if int(i_rec.get("youth", 0) or 0) > 0: acts_i.append("Youth Fell.")
+                        if int(i_rec.get("kids", 0) or 0) > 0: acts_i.append("Kids Fell.")
+                    if int(i_rec.get("adal", 0) or 0) > 0: acts_i.append("Adal")
+                    if not acts_i:
+                        continue
+                    inact_entries.append((
+                        str(i_rec.get("name", "") or "").strip(),
+                        f"Inactive Member Attendance — {month_str} {week_str} [{', '.join(acts_i)}]",
+                        f"Inactive Member ({grp_lbl_i}) Attended — {canon_parish} {month_str} {week_str} ({rec.get('report_date') or iso_date})",
+                    ))
+
+            for idx_i, (i_nm, i_act, i_rem) in enumerate(inact_entries, start=1):
+                _upsert_synced_row(
+                    f"VIS-INA-{p_code}-{w_code}-{idx_i:02d}",
+                    i_nm,
+                    i_act,
+                    "Inactive Member (Weekly Report)",
+                    i_rem,
+                    "weekly_report_inactive_sync",
+                )
                 synced_count += 1
         return synced_count
 

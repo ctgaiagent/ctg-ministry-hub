@@ -497,6 +497,58 @@ class TestUINavigationRedesign(unittest.TestCase):
         self.assertNotIn('classify_member_status(r.get("Status", ""), r.get("Church Member", ""))', app_code)
 
 
+    def test_diocese_online_fullscreen_weekly_category_inactive_visitors_and_removed_reason_date(self) -> None:
+        with open("app.py", "r", encoding="utf-8") as af:
+            app_code = af.read()
+        with open("ui_components.py", "r", encoding="utf-8") as uf:
+            ui_code = uf.read()
+        with open("visitor_attendance.py", "r", encoding="utf-8") as vf:
+            vis_code = vf.read()
+
+        # 1. Diocese Heads online fields loaded in load_leadership_and_priests_profiles
+        self.assertIn('if "is_active_online" in s_item:', app_code)
+        self.assertIn('profiles[top_k]["last_active_epoch"] = float(s_item.get("last_active_epoch") or 0.0)', app_code)
+
+        # 2. Full Screen Preview button & stElementToolbar visibility
+        self.assertIn('btn_fullscreen_{key_sfx}_{_cen_slug}', app_code)
+        self.assertIn('div[data-testid="stElementToolbar"]', ui_code)
+
+        # 3. Weekly Report Per-Member Checkboxes organized by Adults, Youths, Kids + Inactive + Visitors + HK exclusion
+        self.assertIn("pm_att_adults_", app_code)
+        self.assertIn("pm_att_youths_", app_code)
+        self.assertIn("pm_att_kids_", app_code)
+        self.assertIn("pm_inact_adults_", app_code)
+        self.assertIn("pm_visitors_editor_", app_code)
+        self.assertIn("if not is_hk_weekly and active_youths_rows:", app_code)
+        self.assertIn("if not is_hk_weekly and active_kids_rows:", app_code)
+
+        # 4. Visitor Attendance syncs Inactive Members + Visitors from Weekly Reports
+        self.assertIn("Inactive Member (Weekly Report)", vis_code)
+        self.assertIn("weekly_report_inactive_sync", vis_code)
+
+        # 5. Date Added + Removed/Deceased Reason + Date + Auto-clear ACTIVE status
+        self.assertIn("Date Added (YYYY-MM-DD):", app_code)
+        self.assertIn("Dahilan ng Pagkatanggal (Reason", app_code)
+        self.assertIn('is_deceased_edit = any(k in f"{st_chk_u} {rem_chk_u}"', app_code)
+        self.assertIn('st_to_set = "REMOVED"', app_code)
+        self.assertIn('st_to_set = "DECEASED"', app_code)
+
+
+    def test_new_pwr_2027_drive_folder_link_and_8_sheet_writers(self) -> None:
+        with open("app.py", "r", encoding="utf-8") as af:
+            app_code = af.read()
+
+        app_no_bundle = re.sub(r'_BAPTISMAL_BUNDLE_B64\s*=\s*"[^"]+"', '_BAPTISMAL_BUNDLE_B64 = ""', app_code)
+        self.assertIn("12srjykclzNzQW7L6WxQxn09_xSjeo6z5", app_no_bundle)
+        self.assertIn('month_folder_name = f"{month_idx:02d}. {month_name.upper()} 2027"', app_no_bundle)
+        self.assertIn('"HOUSE VISITATION"', app_no_bundle)
+        self.assertIn('"Missionary Work   Outreach"', app_no_bundle)
+        self.assertIn('"Indoctrination   Discipleship"', app_no_bundle)
+        self.assertIn('"DEVOTION"', app_no_bundle)
+
+
 if __name__ == "__main__":
+
+
 
     unittest.main()

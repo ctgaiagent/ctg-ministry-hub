@@ -523,6 +523,11 @@ def inject_enterprise_theme_css() -> None:
     st.markdown(
         f"""
         <style>
+        div[data-testid="stElementToolbar"] {{
+            display: flex !important;
+            visibility: visible !important;
+            opacity: 1 !important;
+        }}
         /* 1. Completely remove native Streamlit header bar and all duplicate/floating sidebar toggles */
         header[data-testid="stHeader"],
         div[data-testid="stToolbar"],
