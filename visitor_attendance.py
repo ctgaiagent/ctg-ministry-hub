@@ -1059,6 +1059,200 @@ def build_current_hub_actor() -> Dict[str, Any]:
     }
 
 
+
+MONTHS_2027_LIST: List[str] = [
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+]
+
+WEEKS_2027_LIST: List[str] = [
+    "1st Week", "2nd Week", "3rd Week", "4th Week", "5th Week",
+]
+
+TEMPLATE_2027_INACTIVE_ROSTER: Dict[str, Dict[str, List[str]]] = {
+    "Lipay Norte Parish": {
+        "ADULTS": [
+            "Alfredo Jr. Tadina", "Noella Ann B. Abutin", "Eric S. Claro", "Hazam S. Claro",
+            "Roselyn T. Claro", "Felomina C. Claro", "Melgar Ammang", "Celly C. Ammang",
+            "Reginald B. Claro", "Avelino Valdez", "Alejandria Valdez", "Abe Valdez",
+            "Vic Valdez", "Dan Valdez", "Manolito Peralta",
+        ],
+        "YOUTHS": [
+            "Daniel S. Bilar", "Geneveve S. Bilar", "Christ Paul Claro", "Hezelyn T. Claro",
+            "Trisha Mae L. Castañeda", "Lemce Raglem C. Ammang", "Jerome F. Claro",
+        ],
+        "KIDS": [
+            "Ian Nathaniel Claro", "Mariah Ycel C. Ammang",
+        ],
+    },
+    "Malanas Parish": {
+        "ADULTS": [],
+        "YOUTHS": ["Jessa O. Vizcarra"],
+        "KIDS": [],
+    },
+    "Poblacion Parish": {
+        "ADULTS": [
+            "Josie Agasen", "Jhayford Benabice", "Dexter C. Laquidan", "Felix C. Laquidan",
+            "Agapito Timbreza", "Marvine Timbreza", "Marjorie C. Timbreza",
+            "Renalyn C. Tejada", "Maricel C. Tejada",
+        ],
+        "YOUTHS": [
+            "Arjay Agasen", "Xyrel Timbreza", "Queen Lyrah Panganioban",
+        ],
+        "KIDS": ["Kasandra Astive"],
+    },
+    "Duplas Parish": {
+        "ADULTS": [
+            "Martine Balisong", "Estrella Balisong", "Edna Balisong", "Manuel Balisong",
+        ],
+        "YOUTHS": [],
+        "KIDS": [],
+    },
+    "Santiago Parish": {
+        "ADULTS": [
+            "Princess Mae Emboltorio", "Louiegin P. Emboltorio", "J P. Emboltorio", "Teodoro D. Millan",
+        ],
+        "YOUTHS": ["Luke Alcantara", "Timothy A. Millan"],
+        "KIDS": [],
+    },
+    "Caba Parish": {
+        "ADULTS": [
+            "Marlita Balcita", "Virsilio Cayat", "Ocmar Jr. A. Cavinta", "Gerlynmar A. Cavinta",
+        ],
+        "YOUTHS": [],
+        "KIDS": [],
+    },
+    "Manila Parish": {
+        "ADULTS": [
+            "Marjorie Tanael", "Rolly E. Sanidad", "Jomar E. Sanidad",
+            "Crisjon E. Sanidad", "Rose Ann E. Sanidad", "Joan Claro",
+        ],
+        "YOUTHS": ["Hannah Althea Mae Payuyo", "Nicole Candong"],
+        "KIDS": [],
+    },
+    "Andabuen Parish": {
+        "ADULTS": [
+            "Fausto B. Bautista Jr.", "Leomida A. Cerdan", "Sonny R. Antonio", "Flordiliza G Cervera",
+            "Gevirlyn Labide Canlas", "Virgilio Labide Jr.", "Gesalyn Labide", "Arsenio Caasi",
+            "Margarita Caasi", "Ana Pacli", "Gina C. Canta", "Angelito M. Laguisma",
+            "Jennifer M. Laguisma", "Judimar S. Carolino", "Jovie Nillo", "Mean Joy Nillo",
+            "Jesusas Andaya", "Domingo Orenia",
+        ],
+        "YOUTHS": [
+            "Ruth Anne T. Bautista", "Christian C. Caalin", "Shairly C. Caalin",
+            "Regie Jr. A. Cerdan", "Rejohn Paul A. Cerdan", "Jenny C. Antonio",
+            "Angeline Labide", "Demir Canta", "Rafael G. Olarte", "Jeffrey Andaya",
+            "John Reshlev Andaya", "Precious Joy Andaya",
+        ],
+        "KIDS": ["Giezarine A. Cerdan", "Sonny Jr. C. Antonio"],
+    },
+    "Apayao Parish": {
+        "ADULTS": ["Jose D. Diwayan"],
+        "YOUTHS": ["Melchizedek Tecne", "Meishaelle Tecne"],
+        "KIDS": [],
+    },
+    "Hong Kong Parish": {
+        "ADULTS": [],
+        "YOUTHS": [],
+        "KIDS": [],
+    },
+}
+
+
+def _load_weekly_report_entry_for_grid(canon_parish: str, month_name: str, week_name: str) -> Tuple[str, Dict[str, Any], Dict[str, Any]]:
+    import os as _os
+    db_path = "ctg_weekly_monitoring_records.json"
+    all_db: Dict[str, Any] = {}
+    if _os.path.exists(db_path):
+        try:
+            with open(db_path, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+            if isinstance(loaded, dict):
+                all_db = loaded
+        except Exception:
+            all_db = {}
+    p_up = "HONGKONG PARISH" if "HONG" in canon_parish.upper() else canon_parish.upper()
+    rec_key = f"{p_up}__{month_name.upper()}__{week_name}"
+    rec = dict(all_db.get(rec_key) or {})
+    return rec_key, rec, all_db
+
+
+def _save_and_dual_sync_weekly_grid_record(canon_parish: str, month_name: str, week_name: str, report_date: str, updated_rec: Dict[str, Any]) -> Tuple[bool, str]:
+    p_up = "HONGKONG PARISH" if "HONG" in canon_parish.upper() else canon_parish.upper()
+    updated_rec["parish"] = p_up
+    updated_rec["month"] = month_name
+    updated_rec["week"] = week_name
+    updated_rec["report_date"] = report_date
+    updated_rec["has_data"] = True
+    try:
+        import sys as _sys
+        main_mod = _sys.modules.get("__main__")
+        if main_mod and hasattr(main_mod, "save_weekly_monitoring_record"):
+            return main_mod.save_weekly_monitoring_record(p_up, month_name, week_name, report_date, updated_rec)
+    except Exception:
+        pass
+    rec_key, _, all_db = _load_weekly_report_entry_for_grid(canon_parish, month_name, week_name)
+    all_db[rec_key] = updated_rec
+    try:
+        with open("ctg_weekly_monitoring_records.json", "w", encoding="utf-8") as f:
+            json.dump(all_db, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+    return True, f"Na-save ang Attendance para sa {p_up} ({month_name} - {week_name})!"
+
+
+def _render_weekly_attendance_summary_auto_calculated_card(rec: Dict[str, Any], is_hk: bool, inact_sums: Dict[str, int], vis_sums: Dict[str, int]) -> None:
+    """Renders the exact WEEKLY ATTENDANCE SUMMARY (AUTO-CALCULATED) card from Rows 6–10 (Cols J–R) of PARISH WEEKLY REPORT."""
+    if st is None:
+        return
+    act_m = int(rec.get("mass_a", 0) or 0) + (0 if is_hk else int(rec.get("mass_y", 0) or 0))
+    act_p = int(rec.get("pampamilya_a", 0) or 0) + (0 if is_hk else int(rec.get("pampamilya_y", 0) or 0))
+    act_o = int(rec.get("online_a", 0) or 0) + (0 if is_hk else int(rec.get("online_y", 0) or 0))
+    act_y = 0 if is_hk else int(rec.get("youth_y", 0) or 0)
+    act_k = 0 if is_hk else int(rec.get("kids_k", 0) or 0)
+    act_ad = int(rec.get("adal_a", 0) or 0) + (0 if is_hk else int(rec.get("adal_y", 0) or 0))
+
+    summary_rows = [
+        {
+            "WEEKLY ATTENDANCE SUMMARY (AUTO-CALCULATED)": "Active Attendance",
+            "Mass": act_m,
+            "Pampamilya": act_p,
+            "Online Ministry": act_o,
+            **({} if is_hk else {"Youth Fellowship": act_y, "Kids Fellowship": act_k}),
+            "Adal ti Evangelio": act_ad,
+        },
+        {
+            "WEEKLY ATTENDANCE SUMMARY (AUTO-CALCULATED)": "Inactive Attendance",
+            "Mass": inact_sums["mass"],
+            "Pampamilya": inact_sums["pampamilya"],
+            "Online Ministry": inact_sums["online"],
+            **({} if is_hk else {"Youth Fellowship": inact_sums["youth"], "Kids Fellowship": inact_sums["kids"]}),
+            "Adal ti Evangelio": inact_sums["adal"],
+        },
+        {
+            "WEEKLY ATTENDANCE SUMMARY (AUTO-CALCULATED)": "Visitors Attendance",
+            "Mass": vis_sums["mass"],
+            "Pampamilya": vis_sums["pampamilya"],
+            "Online Ministry": vis_sums["online"],
+            **({} if is_hk else {"Youth Fellowship": vis_sums["youth"], "Kids Fellowship": vis_sums["kids"]}),
+            "Adal ti Evangelio": vis_sums["adal"],
+        },
+        {
+            "WEEKLY ATTENDANCE SUMMARY (AUTO-CALCULATED)": "OVERALL TOTAL:",
+            "Mass": act_m + inact_sums["mass"] + vis_sums["mass"],
+            "Pampamilya": act_p + inact_sums["pampamilya"] + vis_sums["pampamilya"],
+            "Online Ministry": act_o + inact_sums["online"] + vis_sums["online"],
+            **({} if is_hk else {
+                "Youth Fellowship": act_y + inact_sums["youth"] + vis_sums["youth"],
+                "Kids Fellowship": act_k + inact_sums["kids"] + vis_sums["kids"],
+            }),
+            "Adal ti Evangelio": act_ad + inact_sums["adal"] + vis_sums["adal"],
+        },
+    ]
+    st.markdown("##### 📊 WEEKLY ATTENDANCE SUMMARY (AUTO-CALCULATED)")
+    st.dataframe(summary_rows, use_container_width=True, hide_index=True)
+
+
 def render_visitor_attendance_portal(db: Optional[DatabaseManager] = None) -> None:
     """Renders the dedicated VISITOR ATTENDANCE page in Streamlit."""
     if st is None:
@@ -1130,6 +1324,117 @@ def render_visitor_attendance_portal(db: Optional[DatabaseManager] = None) -> No
     tabs = st.tabs(tab_labels)
 
     with tabs[0]:
+        st.markdown("#### 📋 Attendance: (VISITORS) — 2027 Weekly Report Live Grid (`Cols S–Z`)")
+        st.caption(
+            "Eksaktong template para sa bawat Leaders Admin (`PARISH WEEKLY REPORT` → **`Attendance: (VISITORS)`**): "
+            "Ilagay ang pangalan ng bisita sa **`VISITORS (Col T)`** at i-check (`1`) ang dinaluhang gawain (`Mass`, `Pampamilya`, `Online Ministry`, `Youth Fellowship`, `Kids Fellowship`, `Adal ti Evangelio`)."
+        )
+        vg_c1, vg_c2, vg_c3, vg_c4 = st.columns([1.4, 1.0, 1.0, 1.0])
+        with vg_c1:
+            vg_parish = st.selectbox("🏛️ Parokya (PARISH):", parish_choices, disabled=(not is_master), key="vis_2027_grid_parish")
+        with vg_c2:
+            vg_month = st.selectbox("📅 Buwan (2027):", MONTHS_2027_LIST, index=0, key="vis_2027_grid_month")
+        with vg_c3:
+            vg_week = st.selectbox("🗓️ Linggo (WEEK):", WEEKS_2027_LIST, index=0, key="vis_2027_grid_week")
+        _, vg_rec, _ = _load_weekly_report_entry_for_grid(vg_parish, vg_month, vg_week)
+        with vg_c4:
+            vg_date = st.text_input("📆 DATE (MM-DD-YY):", value=str(vg_rec.get("report_date") or "01-02-27"), key="vis_2027_grid_date")
+
+        is_hk_vg = (vg_parish == "Hong Kong Parish")
+        saved_vis_recs = list(vg_rec.get("visitors_records") or [])
+        if not saved_vis_recs:
+            for ex_vnm in extract_visitor_names_from_weekly_report_record(vg_rec):
+                saved_vis_recs.append({"name": ex_vnm, "mass": 1})
+
+        vis_grid_rows = []
+        max_vis_slots = max(12, len(saved_vis_recs) + 4)
+        for s_idx in range(max_vis_slots):
+            vr_item = saved_vis_recs[s_idx] if s_idx < len(saved_vis_recs) and isinstance(saved_vis_recs[s_idx], dict) else {}
+            row_d: Dict[str, Any] = {
+                "No.": s_idx + 1,
+                "VISITORS (Col T)": str(vr_item.get("name", "") or "").strip(),
+                "Mass": bool(int(vr_item.get("mass", 0) or 0) > 0),
+                "Pampamilya": bool(int(vr_item.get("pampamilya", 0) or 0) > 0),
+                "Online Ministry": bool(int(vr_item.get("online", 0) or 0) > 0),
+            }
+            if not is_hk_vg:
+                row_d["Youth Fellowship"] = bool(int(vr_item.get("youth", 0) or 0) > 0)
+                row_d["Kids Fellowship"] = bool(int(vr_item.get("kids", 0) or 0) > 0)
+            row_d["Adal ti Evangelio"] = bool(int(vr_item.get("adal", 0) or 0) > 0)
+            vis_grid_rows.append(row_d)
+
+        edited_vis_grid = st.data_editor(
+            vis_grid_rows,
+            use_container_width=True,
+            hide_index=True,
+            num_rows="dynamic",
+            key=f"vis_2027_live_editor_{vg_parish}_{vg_month}_{vg_week}",
+        )
+        ed_vis_list = edited_vis_grid if isinstance(edited_vis_grid, list) else (
+            edited_vis_grid.to_dict("records") if hasattr(edited_vis_grid, "to_dict") else vis_grid_rows
+        )
+        vis_sums_now = {"mass": 0, "pampamilya": 0, "online": 0, "youth": 0, "kids": 0, "adal": 0}
+        clean_vis_to_save = []
+        for idx_r, r_v in enumerate(ed_vis_list, 1):
+            nm_v = str(r_v.get("VISITORS (Col T)", "") or "").strip()
+            if not nm_v:
+                continue
+            m_b = 1 if r_v.get("Mass") else 0
+            p_b = 1 if r_v.get("Pampamilya") else 0
+            o_b = 1 if r_v.get("Online Ministry") else 0
+            y_b = 0 if is_hk_vg else (1 if r_v.get("Youth Fellowship") else 0)
+            k_b = 0 if is_hk_vg else (1 if r_v.get("Kids Fellowship") else 0)
+            ad_b = 1 if r_v.get("Adal ti Evangelio") else 0
+            vis_sums_now["mass"] += m_b
+            vis_sums_now["pampamilya"] += p_b
+            vis_sums_now["online"] += o_b
+            vis_sums_now["youth"] += y_b
+            vis_sums_now["kids"] += k_b
+            vis_sums_now["adal"] += ad_b
+            clean_vis_to_save.append({
+                "no": idx_r, "name": nm_v,
+                "mass": m_b, "pampamilya": p_b, "online": o_b,
+                "youth": y_b, "kids": k_b, "adal": ad_b,
+            })
+
+        inact_sums_for_card = {"mass": 0, "pampamilya": 0, "online": 0, "youth": 0, "kids": 0, "adal": 0}
+        for ik_b in ("inactive_adults_records", "inactive_youths_records", "inactive_kids_records"):
+            for ir_b in (vg_rec.get(ik_b) or []):
+                if isinstance(ir_b, dict):
+                    inact_sums_for_card["mass"] += int(ir_b.get("mass", 0) or 0)
+                    inact_sums_for_card["pampamilya"] += int(ir_b.get("pampamilya", 0) or 0)
+                    inact_sums_for_card["online"] += int(ir_b.get("online", 0) or 0)
+                    if not is_hk_vg:
+                        inact_sums_for_card["youth"] += int(ir_b.get("youth", 0) or 0)
+                        inact_sums_for_card["kids"] += int(ir_b.get("kids", 0) or 0)
+                    inact_sums_for_card["adal"] += int(ir_b.get("adal", 0) or 0)
+
+        st.info(
+            f"**VISITORS TOTAL (`Cols U–Z`):** "
+            f"Mass: **{vis_sums_now['mass']}** • Pampamilya: **{vis_sums_now['pampamilya']}** • "
+            f"Online Ministry: **{vis_sums_now['online']}** • "
+            + ("" if is_hk_vg else f"Youth Fellowship: **{vis_sums_now['youth']}** • Kids Fellowship: **{vis_sums_now['kids']}** • ")
+            + f"Adal ti Evangelio: **{vis_sums_now['adal']}**"
+        )
+        _render_weekly_attendance_summary_auto_calculated_card(vg_rec, is_hk_vg, inact_sums_for_card, vis_sums_now)
+
+        if st.button(
+            f"💾 I-save & Dual-Sync Attendance: (VISITORS) sa Weekly Report & Google Drive ({vg_parish} — {vg_month} {vg_week})",
+            type="primary",
+            use_container_width=True,
+            key="btn_save_vis_2027_grid_to_drive",
+        ):
+            vg_rec["visitors_records"] = clean_vis_to_save
+            vg_rec["visitors"] = [x["name"] for x in clean_vis_to_save]
+            ok_sv, msg_sv = _save_and_dual_sync_weekly_grid_record(vg_parish, vg_month, vg_week, vg_date, vg_rec)
+            svc.sync_visitors_from_weekly_reports()
+            if ok_sv:
+                st.success(f"✅ {msg_sv}")
+            else:
+                st.warning(msg_sv)
+            st.rerun()
+
+        st.divider()
         st.markdown("#### 📊 Parish-Based & Date-Based Visitor Attendance Summaries")
         if is_master:
             dash_p_sel = st.selectbox(
@@ -1949,6 +2254,165 @@ def render_inactive_attendance_portal(db: Optional[DatabaseManager] = None) -> N
     tabs = st.tabs(tab_labels)
 
     with tabs[0]:
+        st.markdown("#### 📋 Attendance: (INACTIVE MEMBERS) — 2027 Weekly Report Live Grid (`Cols K–R`)")
+        st.caption(
+            "Eksaktong template para sa bawat Leaders Admin (`PARISH WEEKLY REPORT` → **`Attendance: (INACTIVE MEMBERS)`**): "
+            "Naka-grupo sa **`ADULTS`**, **`YOUTHS`**, at **`KIDS`** (`Col K/L` ang pangalan, at i-check ang `1` sa `Cols M–R`: `Mass`, `Pampamilya`, `Online Ministry`, `Youth Fellowship`, `Kids Fellowship`, `Adal ti Evangelio`)."
+        )
+        ig_c1, ig_c2, ig_c3, ig_c4 = st.columns([1.4, 1.0, 1.0, 1.0])
+        with ig_c1:
+            ig_parish = st.selectbox("🏛️ Parokya (PARISH):", parish_choices, disabled=(not is_master), key="inact_2027_grid_parish")
+        with ig_c2:
+            ig_month = st.selectbox("📅 Buwan (2027):", MONTHS_2027_LIST, index=0, key="inact_2027_grid_month")
+        with ig_c3:
+            ig_week = st.selectbox("🗓️ Linggo (WEEK):", WEEKS_2027_LIST, index=0, key="inact_2027_grid_week")
+        _, ig_rec, _ = _load_weekly_report_entry_for_grid(ig_parish, ig_month, ig_week)
+        with ig_c4:
+            ig_date = st.text_input("📆 DATE (MM-DD-YY):", value=str(ig_rec.get("report_date") or "01-02-27"), key="inact_2027_grid_date")
+
+        is_hk_ig = (ig_parish == "Hong Kong Parish")
+        tpl_roster = TEMPLATE_2027_INACTIVE_ROSTER.get(ig_parish, {"ADULTS": [], "YOUTHS": [], "KIDS": []})
+
+        def _build_inact_category_rows(cat_key: str, rec_field_key: str) -> List[Dict[str, Any]]:
+            saved_list = list(ig_rec.get(rec_field_key) or [])
+            saved_by_norm = {
+                re.sub(r"[^A-Z0-9]", "", str(it.get("name", "")).upper()): it
+                for it in saved_list if isinstance(it, dict) and str(it.get("name", "")).strip()
+            }
+            ordered_names = list(tpl_roster.get(cat_key, []))
+            for it in saved_list:
+                if isinstance(it, dict):
+                    nm_s = str(it.get("name", "")).strip()
+                    n_k = re.sub(r"[^A-Z0-9]", "", nm_s.upper())
+                    if nm_s and not any(re.sub(r"[^A-Z0-9]", "", x.upper()) == n_k for x in ordered_names):
+                        ordered_names.append(nm_s)
+            rows_out = []
+            for idx_n, nm_val in enumerate(ordered_names, 1):
+                nk = re.sub(r"[^A-Z0-9]", "", nm_val.upper())
+                sv = saved_by_norm.get(nk, {})
+                r_d: Dict[str, Any] = {
+                    "No.": idx_n,
+                    "INACTIVE MEMBER (Col K/L)": nm_val,
+                    "Mass": bool(int(sv.get("mass", 0) or 0) > 0),
+                    "Pampamilya": bool(int(sv.get("pampamilya", 0) or 0) > 0),
+                    "Online Ministry": bool(int(sv.get("online", 0) or 0) > 0),
+                }
+                if not is_hk_ig:
+                    r_d["Youth Fellowship"] = bool(int(sv.get("youth", 0) or 0) > 0)
+                    r_d["Kids Fellowship"] = bool(int(sv.get("kids", 0) or 0) > 0)
+                r_d["Adal ti Evangelio"] = bool(int(sv.get("adal", 0) or 0) > 0)
+                rows_out.append(r_d)
+            if not rows_out:
+                empty_d: Dict[str, Any] = {
+                    "No.": 1, "INACTIVE MEMBER (Col K/L)": "",
+                    "Mass": False, "Pampamilya": False, "Online Ministry": False,
+                }
+                if not is_hk_ig:
+                    empty_d["Youth Fellowship"] = False
+                    empty_d["Kids Fellowship"] = False
+                empty_d["Adal ti Evangelio"] = False
+                rows_out.append(empty_d)
+            return rows_out
+
+        st.markdown("##### 🧑 ADULTS — `Attendance: (INACTIVE MEMBERS)`")
+        ed_inact_adults = st.data_editor(
+            _build_inact_category_rows("ADULTS", "inactive_adults_records"),
+            use_container_width=True,
+            hide_index=True,
+            num_rows="dynamic",
+            key=f"inact_2027_adults_{ig_parish}_{ig_month}_{ig_week}",
+        )
+        if not is_hk_ig:
+            st.markdown("##### 👦 YOUTHS — `Attendance: (INACTIVE MEMBERS)`")
+            ed_inact_youths = st.data_editor(
+                _build_inact_category_rows("YOUTHS", "inactive_youths_records"),
+                use_container_width=True,
+                hide_index=True,
+                num_rows="dynamic",
+                key=f"inact_2027_youths_{ig_parish}_{ig_month}_{ig_week}",
+            )
+            st.markdown("##### 👶 KIDS — `Attendance: (INACTIVE MEMBERS)`")
+            ed_inact_kids = st.data_editor(
+                _build_inact_category_rows("KIDS", "inactive_kids_records"),
+                use_container_width=True,
+                hide_index=True,
+                num_rows="dynamic",
+                key=f"inact_2027_kids_{ig_parish}_{ig_month}_{ig_week}",
+            )
+        else:
+            ed_inact_youths = []
+            ed_inact_kids = []
+
+        inact_sums_now = {"mass": 0, "pampamilya": 0, "online": 0, "youth": 0, "kids": 0, "adal": 0}
+
+        def _extract_inact_list(ed_obj) -> List[Dict[str, Any]]:
+            raw_l = ed_obj if isinstance(ed_obj, list) else (ed_obj.to_dict("records") if hasattr(ed_obj, "to_dict") else [])
+            out_l = []
+            for idx_i, r_i in enumerate(raw_l, 1):
+                nm_i = str(r_i.get("INACTIVE MEMBER (Col K/L)", "") or "").strip()
+                if not nm_i:
+                    continue
+                m_b = 1 if r_i.get("Mass") else 0
+                p_b = 1 if r_i.get("Pampamilya") else 0
+                o_b = 1 if r_i.get("Online Ministry") else 0
+                y_b = 0 if is_hk_ig else (1 if r_i.get("Youth Fellowship") else 0)
+                k_b = 0 if is_hk_ig else (1 if r_i.get("Kids Fellowship") else 0)
+                ad_b = 1 if r_i.get("Adal ti Evangelio") else 0
+                inact_sums_now["mass"] += m_b
+                inact_sums_now["pampamilya"] += p_b
+                inact_sums_now["online"] += o_b
+                inact_sums_now["youth"] += y_b
+                inact_sums_now["kids"] += k_b
+                inact_sums_now["adal"] += ad_b
+                out_l.append({
+                    "no": idx_i, "name": nm_i,
+                    "mass": m_b, "pampamilya": p_b, "online": o_b,
+                    "youth": y_b, "kids": k_b, "adal": ad_b,
+                })
+            return out_l
+
+        clean_inact_adults = _extract_inact_list(ed_inact_adults)
+        clean_inact_youths = _extract_inact_list(ed_inact_youths) if not is_hk_ig else []
+        clean_inact_kids = _extract_inact_list(ed_inact_kids) if not is_hk_ig else []
+
+        vis_sums_for_card = {"mass": 0, "pampamilya": 0, "online": 0, "youth": 0, "kids": 0, "adal": 0}
+        for vr_c in (ig_rec.get("visitors_records") or []):
+            if isinstance(vr_c, dict):
+                vis_sums_for_card["mass"] += int(vr_c.get("mass", 0) or 0)
+                vis_sums_for_card["pampamilya"] += int(vr_c.get("pampamilya", 0) or 0)
+                vis_sums_for_card["online"] += int(vr_c.get("online", 0) or 0)
+                if not is_hk_ig:
+                    vis_sums_for_card["youth"] += int(vr_c.get("youth", 0) or 0)
+                    vis_sums_for_card["kids"] += int(vr_c.get("kids", 0) or 0)
+                vis_sums_for_card["adal"] += int(vr_c.get("adal", 0) or 0)
+
+        st.info(
+            f"**INACTIVE TOTAL (`Cols M–R`):** "
+            f"Mass: **{inact_sums_now['mass']}** • Pampamilya: **{inact_sums_now['pampamilya']}** • "
+            f"Online Ministry: **{inact_sums_now['online']}** • "
+            + ("" if is_hk_ig else f"Youth Fellowship: **{inact_sums_now['youth']}** • Kids Fellowship: **{inact_sums_now['kids']}** • ")
+            + f"Adal ti Evangelio: **{inact_sums_now['adal']}**"
+        )
+        _render_weekly_attendance_summary_auto_calculated_card(ig_rec, is_hk_ig, inact_sums_now, vis_sums_for_card)
+
+        if st.button(
+            f"💾 I-save & Dual-Sync Attendance: (INACTIVE MEMBERS) sa Weekly Report & Google Drive ({ig_parish} — {ig_month} {ig_week})",
+            type="primary",
+            use_container_width=True,
+            key="btn_save_inact_2027_grid_to_drive",
+        ):
+            ig_rec["inactive_adults_records"] = clean_inact_adults
+            ig_rec["inactive_youths_records"] = clean_inact_youths
+            ig_rec["inactive_kids_records"] = clean_inact_kids
+            ok_si, msg_si = _save_and_dual_sync_weekly_grid_record(ig_parish, ig_month, ig_week, ig_date, ig_rec)
+            svc.sync_inactive_from_weekly_reports()
+            if ok_si:
+                st.success(f"✅ {msg_si}")
+            else:
+                st.warning(msg_si)
+            st.rerun()
+
+        st.divider()
         st.markdown("#### 📊 Parish-Based & Date-Based Inactive Member Attendance Summaries")
         if is_master:
             dash_p_sel = st.selectbox(

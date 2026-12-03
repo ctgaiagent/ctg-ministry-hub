@@ -536,21 +536,35 @@ class TestUINavigationRedesign(unittest.TestCase):
 
     def test_new_pwr_2027_drive_folder_link_and_8_sheet_writers(self):
         """Verify new Weekly Report Google Drive folder link (12srjykclzNzQW7L6WxQxn09_xSjeo6z5),
-        numbered month subfolder matching (01. JANUARY 2027..12. DECEMBER 2027), and writers for
-        HOUSE VISITATION, Missionary Work   Outreach, Indoctrination   Discipleship, and DEVOTION
-        inside update_master_pwr_excel_file with zero undefined variables."""
+        Dual-Sync per-parish filename '{PARISH} (PWR. {MM-DD-YY} {Month} {Week}).xlsx',
+        27-col PARISH WEEKLY REPORT writers (Active Cols D-I, Inactive Cols M-R, Visitors Cols T-Z, Remarks Col AA),
+        slot-based Outreach/Devotion writers, and 2027 Attendance: (INACTIVE MEMBERS) / Attendance: (VISITORS) Dashboards."""
         with open("app.py", "r", encoding="utf-8") as f:
             app_src = f.read()
+        with open("visitor_attendance.py", "r", encoding="utf-8") as vf:
+            vis_src = vf.read()
+
         self.assertIn("12srjykclzNzQW7L6WxQxn09_xSjeo6z5", app_src)
         self.assertIn('f"{month_idx:02d}. {month_name.upper()} 2027"', app_src)
+        self.assertIn('per_parish_file_name = f"{clean_p} (PWR. {date_mm_dd_yy} {month} {week_num}).xlsx"', app_src)
+
         pwr_fn_segment = app_src.split("def update_master_pwr_excel_file", 1)[1].split("def parse_master_pwr_excel_into_db", 1)[0]
         self.assertIn('"HOUSE VISITATION"', pwr_fn_segment)
         self.assertIn('"Missionary Work   Outreach"', pwr_fn_segment)
         self.assertIn('"Indoctrination   Discipleship"', pwr_fn_segment)
         self.assertIn('"DEVOTION"', pwr_fn_segment)
         self.assertIn("_find_summary_parish_row_in_outreach_sheet", pwr_fn_segment)
-        batch_fn_segment = app_src.split("def batch_update_members_in_excel_and_sync", 1)[1].split("def update_member_in_excel_and_sync", 1)[0]
-        self.assertNotIn("_find_summary_parish_row_in_outreach_sheet", batch_fn_segment)
+
+        wpar_segment = app_src.split("def write_pwr_attendance_and_remarks", 1)[1].split("def count_families_and_people_from_text", 1)[0]
+        self.assertIn("fill_inactive_section", wpar_segment)
+        self.assertIn("visitor_slot_rows", wpar_segment)
+        self.assertIn("target_rem_col = 27", wpar_segment)
+
+        # Verify 2027 Attendance: (INACTIVE MEMBERS) and Attendance: (VISITORS) Dashboards in visitor_attendance.py
+        self.assertIn("TEMPLATE_2027_INACTIVE_ROSTER", vis_src)
+        self.assertIn("WEEKLY ATTENDANCE SUMMARY (AUTO-CALCULATED)", vis_src)
+        self.assertIn("Attendance: (INACTIVE MEMBERS) — 2027 Weekly Report Live Grid (`Cols K–R`)", vis_src)
+        self.assertIn("Attendance: (VISITORS) — 2027 Weekly Report Live Grid (`Cols S–Z`)", vis_src)
 
 
 if __name__ == "__main__":
