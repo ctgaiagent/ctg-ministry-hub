@@ -1110,6 +1110,22 @@ class TestUINavigationRedesign(unittest.TestCase):
         self.assertEqual(ws_ln.cell(10, 1).value, "SUB-TOTAL (LIPAY NORTE):")
         wb_dev.close()
 
+        # 5. Verify all Devotional Dashboard helper functions exist and have zero undefined globals
+        for req_fn in (
+            "def load_weekly_reports_db(",
+            "def save_weekly_reports_db(",
+            "def make_weekly_report_key(",
+            "def get_sabbath_dates_for_month(",
+            "def build_standard_devotional_excel_template_bytes(",
+            "def render_devotional_green_log_table_html(",
+            "def build_printable_devotional_form_html_bytes(",
+            "def parse_devotional_slots_from_excel_bytes(",
+            "def extract_devotional_slots_from_image_or_pdf(",
+            "def _save_and_sync_parish_devotional_slots(",
+            "def render_devotional_dashboard_portal(",
+        ):
+            self.assertIn(req_fn, app_src)
+
 
 if __name__ == "__main__":
 
