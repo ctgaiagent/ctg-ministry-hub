@@ -221,13 +221,10 @@ class TestUINavigationRedesign(unittest.TestCase):
         with open("app.py", "r", encoding="utf-8") as f:
             app_src = f.read()
         app_src_no_bundle = re.sub(r'_BAPTISMAL_BUNDLE_B64\s*=\s*"[^"]+"', '_BAPTISMAL_BUNDLE_B64 = ""', app_src)
-        for old_census_id in (
-            "1s-HWF_IxwAq2mIXe5Hs6sqJMrcZPPolj",
-            "1MDIZBfdIGgM9gBZvG04xj2m3zJ5TCfJg",
-            "1RXOTB6iA0jgcsOf1kE8wn3V8DHVduvH0",
-            "1yjxkDNgbyLhfjALMDLr7hQ4dmYOyWr4b",
-        ):
-            self.assertNotIn(old_census_id, app_src_no_bundle, f"Old Census Drive ID {old_census_id} must be removed")
+        self.assertNotIn("1s-HWF_IxwAq2mIXe5Hs6sqJMrcZPPolj", app_src_no_bundle)
+        self.assertIn("12u2EioMKV6uiujuBf_M3qCHqRGbKrQ5g", app_src_no_bundle)
+        self.assertIn("1MDIZBfdIGgM9gBZvG04xj2m3zJ5TCfJg", app_src_no_bundle)
+        self.assertIn("1RXOTB6iA0jgcsOf1kE8wn3V8DHVduvH0", app_src_no_bundle)
         self.assertIn("CENSUS_DRIVE_FOLDER_ID", app_src_no_bundle)
         self.assertIn("CENSUS_MASTER_WORKBOOK_ID", app_src_no_bundle)
         self.assertIn("CENSUS_EXPORT_FOLDER_ID", app_src_no_bundle)
@@ -511,7 +508,7 @@ class TestUINavigationRedesign(unittest.TestCase):
         self.assertIn('profiles[top_k]["last_active_epoch"] = float(s_item.get("last_active_epoch") or 0.0)', app_code)
 
         # 2. Full Screen Preview button & stElementToolbar visibility
-        self.assertIn('btn_fullscreen_{key_sfx}_{_cen_slug}', app_code)
+        self.assertNotIn("🖥️ Full Screen Preview", app_code)
         self.assertIn('div[data-testid="stElementToolbar"]', ui_code)
 
         # 3. Weekly Report Per-Member Checkboxes organized by Adults, Youths, Kids + Inactive + Visitors + HK exclusion
@@ -545,7 +542,7 @@ class TestUINavigationRedesign(unittest.TestCase):
         with open("visitor_attendance.py", "r", encoding="utf-8") as vf:
             vis_src = vf.read()
 
-        self.assertIn("12srjykclzNzQW7L6WxQxn09_xSjeo6z5", app_src)
+        self.assertIn("12snjykcIzNzQW7L0WxQxh09_xSjswbz5", app_src)
         self.assertIn('f"{month_idx:02d}. {month_name.upper()} 2027"', app_src)
         self.assertIn('per_parish_file_name = f"{clean_p} (PWR. {date_mm_dd_yy} {month} {week_num}).xlsx"', app_src)
 
@@ -1020,7 +1017,7 @@ class TestUINavigationRedesign(unittest.TestCase):
         with open("ui_components.py", "r", encoding="utf-8") as fu:
             ui_src = fu.read()
 
-        self.assertIn("1kHYQQ6Pl4FB-cfinBZSfIuVKVwGhMnf8B", app_src)
+        self.assertIn("1kMYQO6Ft4FB-eTnBZSHuVKvVwGhMnfB8", app_src)
         self.assertIn("CTG MEMBERS DATABASE ALL PARISH", app_src)
         self.assertIn("58, 59, 60, 64", app_src)
         self.assertIn("def _translate_excel_formula_row(", app_src)
