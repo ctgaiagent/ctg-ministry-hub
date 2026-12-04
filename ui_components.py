@@ -525,10 +525,23 @@ def inject_enterprise_theme_css() -> None:
     st.markdown(
         f"""
         <style>
-        div[data-testid="stElementToolbar"] {{
+        div[data-testid="stElementToolbar"],
+        div[data-testid="stElementToolbarButton"],
+        div[data-testid="stElementToolbar"] button {{
             display: flex !important;
             visibility: visible !important;
             opacity: 1 !important;
+            pointer-events: auto !important;
+            z-index: 25 !important;
+        }}
+        div[data-testid="stElementToolbar"] {{
+            background-color: rgba(15, 23, 42, 0.92) !important;
+            border: 1px solid rgba(148, 163, 184, 0.35) !important;
+            border-radius: 6px !important;
+            padding: 2px 4px !important;
+        }}
+        div[data-testid="stElementToolbar"] button {{
+            color: #F8FAFC !important;
         }}
         /* 1. Completely remove native Streamlit header bar and all duplicate/floating sidebar toggles */
         header[data-testid="stHeader"],
@@ -609,6 +622,7 @@ def inject_enterprise_theme_css() -> None:
             background-color: {t["secondary"]} !important;
             padding: 10px 12px !important;
             border-top: 1px solid {t["border"]} !important;
+            overflow: visible !important;
         }}
 
         /* 4. Sidebar state & compact enterprise formatting */
@@ -767,7 +781,11 @@ def inject_enterprise_theme_css() -> None:
             gap: 12px;
             flex-wrap: wrap;
         }}
-        [data-testid="stDataFrame"], .record-table-wrap {{
+        [data-testid="stDataFrame"] {{
+            overflow: visible !important;
+            max-width: 100% !important;
+        }}
+        .record-table-wrap {{
             overflow-x: auto !important;
             max-width: 100% !important;
             -webkit-overflow-scrolling: touch !important;

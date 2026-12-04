@@ -1012,6 +1012,41 @@ class TestUINavigationRedesign(unittest.TestCase):
         self.assertIn("def sanitize_user_input_for_excel_cell(", app_src)
 
 
+
+    def test_census_formula_preservation_andabuen_drive_and_table_toolbar(self) -> None:
+        import openpyxl
+        with open("app.py", "r", encoding="utf-8") as f:
+            app_src = f.read()
+        with open("ui_components.py", "r", encoding="utf-8") as fu:
+            ui_src = fu.read()
+
+        self.assertIn("1kHYQQ6Pl4FB-cfinBZSfIuVKVwGhMnf8B", app_src)
+        self.assertIn("CTG MEMBERS DATABASE ALL PARISH", app_src)
+        self.assertIn("58, 59, 60, 64", app_src)
+        self.assertIn("def _translate_excel_formula_row(", app_src)
+        self.assertIn('div[data-testid="stElementToolbarButton"]', ui_src)
+        self.assertIn('[data-testid="stDataFrame"]', ui_src)
+        self.assertIn("overflow: visible !important;", ui_src)
+
+        # Verify _ensure_row_formulas_intact translates row references properly
+        ns = {"re": re, "Any": object}
+        s1 = app_src.find("MASTER_PROTECTED_FORMULA_COLS = ")
+        e1 = app_src.find("def _split_clean_house_street_for_master_excel(", s1)
+        exec(app_src[s1:e1], ns)
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "ANDABUEN PARISH"
+        ws.cell(5, 2, "=IF('ANDABUEN PARISH'!$A5=\"\",\"\",'ANDABUEN PARISH'!$A5)")
+        ws.cell(5, 8, "=IF('ANDABUEN PARISH'!$G5=\"\",\"\",DATEDIF('ANDABUEN PARISH'!$G5,TODAY(),\"Y\"))")
+        ws.cell(5, 9, "=IF(ISNUMBER('ANDABUEN PARISH'!$H5),\"ADULT\",\"\")")
+        ws.cell(5, 17, "=IF('ANDABUEN PARISH'!$A5=\"\",\"\",\"ADDR\")")
+        ns["_ensure_row_formulas_intact"](ws, 89, is_master_sheet=False)
+        self.assertIn("$A89", ws.cell(89, 2).value)
+        self.assertIn("$G89", ws.cell(89, 8).value)
+        self.assertIn("$H89", ws.cell(89, 9).value)
+        self.assertIn("$A89", ws.cell(89, 17).value)
+
+
 if __name__ == "__main__":
 
 
