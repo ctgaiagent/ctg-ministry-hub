@@ -26,7 +26,7 @@ SENSITIVE_LOCAL_FILES = (
     "baptismal_local.db",
     "ctg_baptismal_local.db",
     "OVERALL BAPTISMAL CERTIFICATE LIST.xlsx",
-    "CTG_HEADS_TOTAL_MASTER_ORDERED.xlsx",
+    "CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx",
     "CTG_HEADS_TOTAL_UPDATED FIXED.xlsx",
     "CTG_PWR_2027_CONSOLIDATION.xlsx",
     "ctg_app_cloud_config.json",

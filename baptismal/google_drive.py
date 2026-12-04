@@ -78,7 +78,7 @@ class GoogleDriveManager:
             try:
                 # Ensure vault token is extracted if Master Census Excel exists on disk
                 if hasattr(hub_mod, "_extract_vault_token_from_excel_bytes"):
-                    for xl_cand in ("CTG_HEADS_TOTAL_MASTER_ORDERED.xlsx", "CTG_HEADS_TOTAL_UPDATED FIXED.xlsx"):
+                    for xl_cand in ("CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx", "CTG_HEADS_TOTAL_UPDATED FIXED.xlsx"):
                         if os.path.exists(xl_cand):
                             try:
                                 with open(xl_cand, "rb") as xf:

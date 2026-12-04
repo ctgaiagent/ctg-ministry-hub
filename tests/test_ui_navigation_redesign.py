@@ -872,6 +872,117 @@ class TestUINavigationRedesign(unittest.TestCase):
                 self.assertIn("KIDS", inact_off.values())
 
 
+
+    def test_new_master_db_filename_combined_upload_notice_next_week_and_week_only_new_member_sync(self):
+        """Verify:
+        1. LOCAL_EXCEL_CACHE is 'CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx' and 'CTG_HEADS_TOTAL_MASTER_ORDERED.xlsx' is removed.
+        2. Upload confirmation merges '📂 Na-save sa Google Drive Folder ng ...' into st.success without external Drive link for Parish Leaders.
+        3. get_next_and_prev_month_week_2027 and '⏭️ Next Week: Mag-submit sa' button work across month boundaries.
+        4. Adding a new member in a submitted Weekly Report encodes Col A (sub_no), Col B (member_no), Col C (Full Name),
+           and Cols D-I (attendance marks) in THAT submitted week's Google Drive sheet ONLY."""
+        import io, os, re, openpyxl
+
+        with open("app.py", "r", encoding="utf-8") as f:
+            app_src = f.read()
+
+        self.assertIn('LOCAL_EXCEL_CACHE = "CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx"', app_src)
+        self.assertNotIn("CTG_HEADS_TOTAL_MASTER_ORDERED.xlsx", app_src)
+        self.assertIn("def get_next_and_prev_month_week_2027(", app_src)
+        self.assertIn("btn_up_next_week_nav", app_src)
+        self.assertIn("drive_folder_badge", app_src)
+        self.assertNotIn("[Buksan ang File sa Google Drive]", app_src)
+
+        PARISH_ORDER = [
+            "LIPAY NORTE PARISH", "MALANAS PARISH", "POBLACION PARISH",
+            "DUPLAS PARISH", "SANTIAGO PARISH", "CABA PARISH",
+            "MANILA PARISH", "ANDABUEN PARISH", "APAYAO PARISH", "HONGKONG PARISH"
+        ]
+        MONTHS_2027 = [
+            "January", "February", "March", "April", "May", "June",
+            "July", "August", "September", "October", "November", "December"
+        ]
+        WEEKS_2027 = ["1st Week", "2nd Week", "3rd Week", "4th Week", "5th Week"]
+
+        def normalize_parish_match(p1: str, p2: str) -> bool:
+            c1 = str(p1 or "").upper().replace("PARISH", "").replace("CHAPTER", "").replace("NORTE", "").strip()
+            c2 = str(p2 or "").upper().replace("PARISH", "").replace("CHAPTER", "").replace("NORTE", "").strip()
+            return bool(c1 and c2 and (c1 == c2 or c1 in c2 or c2 in c1))
+
+        ns = {
+            "re": re, "io": io, "os": os, "openpyxl": openpyxl,
+            "PARISH_ORDER": PARISH_ORDER, "MONTHS_2027": MONTHS_2027, "WEEKS_2027": WEEKS_2027,
+            "normalize_parish_match": normalize_parish_match,
+            "get_weeks_for_month_year": lambda m, y=2027: ["1st Week", "2nd Week", "3rd Week", "4th Week", "5th Week"] if m in ("January", "May", "July", "October") else ["1st Week", "2nd Week", "3rd Week", "4th Week"],
+        }
+        s1 = app_src.find("def parse_int_from_text(")
+        e1 = app_src.find("def count_families_and_people_from_text(", s1)
+        exec(app_src[s1:e1], ns)
+        s2 = app_src.find("def get_next_and_prev_month_week_2027(")
+        e2 = app_src.find("def sync_weekly_reports_from_google_drive_folder(", s2)
+        exec(app_src[s2:e2], ns)
+
+        # Verify Next Week navigation across week and month boundaries
+        prev_s, next_s = ns["get_next_and_prev_month_week_2027"]("January", "1st Week", 2027)
+        self.assertEqual(next_s, ("January", "2nd Week"))
+        _, next_s_end = ns["get_next_and_prev_month_week_2027"]("January", "5th Week", 2027)
+        self.assertEqual(next_s_end, ("February", "1st Week"))
+
+        # Verify week-only new member encoding in write_pwr_attendance_and_remarks
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "JANUARY"
+        # Week 1 block (Rows 3..51) and Week 2 block (Rows 53..101)
+        for b_start, wk_lbl in [(3, "1st Week"), (53, "2nd Week")]:
+            ws.cell(b_start, 1, f"(Weekly Report-{wk_lbl} of JANUARY 2027)")
+            ws.cell(b_start, 27, "REMARKS")
+            ws.cell(b_start + 1, 1, "DATE: 01-02-27")
+            ws.cell(b_start + 2, 1, "PARISH:"); ws.cell(b_start + 2, 2, "MALANAS")
+            att_r = b_start + 18
+            ws.cell(att_r, 2, "ADULTS")
+            ws.cell(att_r + 1, 2, 1); ws.cell(att_r + 1, 3, "Rey Jesus B. Macafe")
+            ws.cell(att_r + 11, 2, "YOUTHS")
+            ws.cell(att_r + 12, 1, 1); ws.cell(att_r + 12, 2, 9); ws.cell(att_r + 12, 3, "Christopher Rey B. Macafe")
+            ws.cell(att_r + 23, 2, "KIDS")
+            ws.cell(att_r + 24, 1, 1); ws.cell(att_r + 24, 2, 18); ws.cell(att_r + 24, 3, "Lance Russel B. Macafe")
+            ws.cell(b_start + 48, 1, "TOTAL:")
+
+        # Encode a new Youth and a new Kid in 1st Week ONLY
+        payload_wk1 = {
+            "from_excel_upload": True,
+            "parish": "MALANAS PARISH",
+            "month": "January",
+            "week": "1st Week",
+            "mass_a": 1, "pampamilya_a": 1, "online_a": 1, "adal_a": 1,
+            "mass_y": 2, "pampamilya_y": 2, "online_y": 2, "youth_y": 2, "adal_y": 2,
+            "kids_k": 2,
+            "adults_records": [{"name": "Rey Jesus B. Macafe", "mass": 1, "pampamilya": 1, "online": 1, "adal": 1}],
+            "youths_records": [
+                {"name": "Christopher Rey B. Macafe", "mass": 1, "pampamilya": 1, "online": 1, "youth": 1, "adal": 1},
+                {"name": "Bagong Youth Member", "mass": 1, "pampamilya": 1, "online": 1, "youth": 1, "adal": 1},
+            ],
+            "kids_records": [
+                {"name": "Lance Russel B. Macafe", "kids": 1},
+                {"name": "Bagong Kid Member", "kids": 1},
+            ],
+        }
+        ns["write_pwr_attendance_and_remarks"](ws, payload_wk1, parish_name="MALANAS PARISH", week_name="1st Week")
+
+        # 1st Week has the new Youth on Row 34 (att_r+13) with Col A=2, Col B=19, Col C='Bagong Youth Member'
+        self.assertEqual(ws.cell(34, 1).value, 2)
+        self.assertEqual(ws.cell(34, 2).value, 19)
+        self.assertEqual(ws.cell(34, 3).value, "Bagong Youth Member")
+        self.assertEqual(ws.cell(34, 7).value, 1)
+        # 1st Week has the new Kid on Row 46 (att_r+25) with Col A=2, Col B=20, Col C='Bagong Kid Member', Col H=1
+        self.assertEqual(ws.cell(46, 1).value, 2)
+        self.assertEqual(ws.cell(46, 2).value, 20)
+        self.assertEqual(ws.cell(46, 3).value, "Bagong Kid Member")
+        self.assertEqual(ws.cell(46, 8).value, 1)
+        # 2nd Week (Row 84 and Row 96) remains untouched!
+        self.assertIsNone(ws.cell(84, 3).value)
+        self.assertIsNone(ws.cell(96, 3).value)
+
+
 if __name__ == "__main__":
+
 
     unittest.main()
