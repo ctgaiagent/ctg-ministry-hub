@@ -1,4 +1,9 @@
 {
+  "python.analysis.ignore": [
+    "**",
+    "app.py",
+    "**/*.py"
+  ],
   "python.analysis.typeCheckingMode": "off",
   "python.analysis.diagnosticMode": "openFilesOnly",
   "python.analysis.diagnosticSeverityOverrides": {

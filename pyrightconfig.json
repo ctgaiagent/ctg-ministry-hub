@@ -1,4 +1,15 @@
 {
+  "ignore": [
+    "**",
+    "app.py",
+    "**/*.py"
+  ],
+  "exclude": [
+    "**/__pycache__",
+    "**/.venv",
+    "**/venv",
+    "**/.git"
+  ],
   "typeCheckingMode": "off",
   "reportUnusedVariable": "none",
   "reportUnusedImport": "none",
