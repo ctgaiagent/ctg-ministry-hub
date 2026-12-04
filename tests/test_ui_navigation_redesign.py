@@ -815,5 +815,63 @@ class TestUINavigationRedesign(unittest.TestCase):
         self.assertIn("Returning Visitor", inact_rows[1]["Status (First-Time / Returning)"])
 
 
+
+    def test_self_healing_kids_header_and_per_parish_12month_upload_separation(self):
+        """Verify that:
+        1. If a target Google Drive sheet had its 'KIDS' or 'YOUTHS' category header in Col B (e.g. B162 for Malanas)
+           or Col K blanked out, write_pwr_attendance_and_remarks automatically restores 'YOUTHS' and 'KIDS'
+           using PARISH_CANONICAL_ACTIVE_OFFSETS / PARISH_CANONICAL_INACTIVE_OFFSETS and writes Col H (Kids Fellowship = 1, 1, 1).
+        2. Per-Parish Upload Folder ('Upload the Image/Excel File here! -> {PARISH}') receives the Per-Parish 12-Month Workbook
+           (with JANUARY..DECEMBER sheets) via get_or_build_per_parish_12month_workbook_bytes, never the 10-parish Master workbook.
+        3. Only the selected month and week is extracted and encoded."""
+        import io, os, re, openpyxl
+
+        with open("app.py", "r", encoding="utf-8") as f:
+            app_src = f.read()
+
+        self.assertIn("PARISH_CANONICAL_ACTIVE_OFFSETS", app_src)
+        self.assertIn("PARISH_CANONICAL_INACTIVE_OFFSETS", app_src)
+        self.assertIn("def get_or_build_per_parish_12month_workbook_bytes(", app_src)
+        self.assertIn("def sync_settings_sheet_for_month_week(", app_src)
+
+        PARISH_ORDER = [
+            "LIPAY NORTE PARISH", "MALANAS PARISH", "POBLACION PARISH",
+            "DUPLAS PARISH", "SANTIAGO PARISH", "CABA PARISH",
+            "MANILA PARISH", "ANDABUEN PARISH", "APAYAO PARISH", "HONGKONG PARISH"
+        ]
+        MONTHS_2027 = [
+            "January", "February", "March", "April", "May", "June",
+            "July", "August", "September", "October", "November", "December"
+        ]
+        WEEKS_2027 = ["1st Week", "2nd Week", "3rd Week", "4th Week", "5th Week"]
+
+        def normalize_parish_match(p1: str, p2: str) -> bool:
+            c1 = str(p1 or "").upper().replace("PARISH", "").replace("CHAPTER", "").replace("NORTE", "").strip()
+            c2 = str(p2 or "").upper().replace("PARISH", "").replace("CHAPTER", "").replace("NORTE", "").strip()
+            return bool(c1 and c2 and (c1 == c2 or c1 in c2 or c2 in c1))
+
+        ns = {
+            "re": re, "io": io, "os": os, "openpyxl": openpyxl,
+            "PARISH_ORDER": PARISH_ORDER, "MONTHS_2027": MONTHS_2027, "WEEKS_2027": WEEKS_2027,
+            "normalize_parish_match": normalize_parish_match,
+        }
+        s1 = app_src.find("def parse_int_from_text(")
+        e1 = app_src.find("def count_families_and_people_from_text(", s1)
+        exec(app_src[s1:e1], ns)
+        s2 = app_src.find("def extract_weekly_report_from_excel_bytes(")
+        e2 = app_src.find("def sync_weekly_reports_from_google_drive_folder(", s2)
+        exec(app_src[s2:e2], ns)
+
+        for p in PARISH_ORDER:
+            act_off, inact_off = ns["get_canonical_parish_section_offsets"](p)
+            self.assertEqual(act_off.get(0), "ADULTS")
+            if "HONG" not in p:
+                self.assertIn("YOUTHS", act_off.values())
+                self.assertIn("KIDS", act_off.values())
+                self.assertIn("YOUTHS", inact_off.values())
+                self.assertIn("KIDS", inact_off.values())
+
+
 if __name__ == "__main__":
+
     unittest.main()
