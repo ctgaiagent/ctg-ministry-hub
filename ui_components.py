@@ -525,23 +525,17 @@ def inject_enterprise_theme_css() -> None:
     st.markdown(
         f"""
         <style>
-        div[data-testid="stElementToolbar"],
-        div[data-testid="stElementToolbarButton"],
-        div[data-testid="stElementToolbar"] button {{
+        div[data-testid="stElementToolbar"] {{
             display: flex !important;
             visibility: visible !important;
             opacity: 1 !important;
-            pointer-events: auto !important;
-            z-index: 25 !important;
         }}
-        div[data-testid="stElementToolbar"] {{
-            background-color: rgba(15, 23, 42, 0.92) !important;
-            border: 1px solid rgba(148, 163, 184, 0.35) !important;
-            border-radius: 6px !important;
-            padding: 2px 4px !important;
-        }}
-        div[data-testid="stElementToolbar"] button {{
-            color: #F8FAFC !important;
+        div[data-testid="stElementToolbar"] button,
+        div[data-testid="stElementToolbarButton"] button {{
+            min-height: 24px !important;
+            height: 24px !important;
+            width: 24px !important;
+            padding: 2px !important;
         }}
         /* 1. Completely remove native Streamlit header bar and all duplicate/floating sidebar toggles */
         header[data-testid="stHeader"],

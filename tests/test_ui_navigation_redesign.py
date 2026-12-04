@@ -1021,7 +1021,8 @@ class TestUINavigationRedesign(unittest.TestCase):
         self.assertIn("CTG MEMBERS DATABASE ALL PARISH", app_src)
         self.assertIn("58, 59, 60, 64", app_src)
         self.assertIn("def _translate_excel_formula_row(", app_src)
-        self.assertIn('div[data-testid="stElementToolbarButton"]', ui_src)
+        self.assertIn('div[data-testid="stElementToolbarButton"] button', ui_src)
+        self.assertIn("auto_fam_xlsx_b = build_populated_family_info_form_excel_bytes(ext_members)", app_src)
         self.assertIn('[data-testid="stDataFrame"]', ui_src)
         self.assertIn("overflow: visible !important;", ui_src)
 
