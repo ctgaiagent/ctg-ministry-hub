@@ -2390,11 +2390,16 @@ def render_inactive_attendance_portal(db: Optional[DatabaseManager] = None) -> N
         """,
         unsafe_allow_html=True,
     )
-    sw_c1, sw_c2 = st.columns([3.2, 1.2])
+    sw_c1, sw_c2, sw_c3 = st.columns([2.2, 1.2, 1.2])
     with sw_c2:
         if st.button("🧑‍🤝‍🧑 Open Visitor Attendance Dashboard", use_container_width=True, key="btn_jump_to_visitor_att_dash"):
             st.session_state["current_nav_page"] = "🧑‍🤝‍🧑 Visitor Attendance"
             st.rerun()
+    with sw_c3:
+        if is_master or "HONG" not in str(assigned_parish or "").upper():
+            if st.button("📖 Open Devotional Dashboard", use_container_width=True, key="btn_jump_to_devotional_dash"):
+                st.session_state["current_nav_page"] = "📖 Devotional Dashboard"
+                st.rerun()
 
     # Automatically pull & sync Attended Inactive Members reported in the parishes' Weekly Reports
     try:

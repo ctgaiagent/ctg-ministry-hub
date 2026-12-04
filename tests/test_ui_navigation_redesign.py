@@ -1045,6 +1045,66 @@ class TestUINavigationRedesign(unittest.TestCase):
         self.assertIn("$A89", ws.cell(89, 17).value)
 
 
+
+    def test_transferred_members_sheet_tab_and_devotional_dashboard_9_ph_parishes(self) -> None:
+        import os
+        import io
+        import zipfile
+        import openpyxl
+
+        with open("app.py", "r", encoding="utf-8") as f:
+            app_src = f.read()
+        with open("ui_components.py", "r", encoding="utf-8") as fu:
+            ui_src = fu.read()
+
+        # 1. Verify TRANSFERRED MEMBERS sheet in CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx right beside REMOVED & DECEASED MEMBERS
+        with zipfile.ZipFile("CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx", "r") as zf:
+            wb_xml = zf.read("xl/workbook.xml").decode("utf-8", errors="ignore")
+        self.assertIn("REMOVED &amp; DECEASED MEMBERS", wb_xml)
+        self.assertIn("TRANSFERRED MEMBERS", wb_xml)
+        self.assertLess(wb_xml.index("REMOVED &amp; DECEASED MEMBERS"), wb_xml.index("TRANSFERRED MEMBERS"))
+
+        # 2. Verify Status Filtering Dashboard has '🔵 Transferred / Lumipat ng Parokya' tab right beside '🔴 Removed & Deceased'
+        self.assertIn('f"🔴 Removed & Deceased ({len(df_removed_full)})",', app_src)
+        self.assertIn('f"🔵 Transferred / Lumipat ng Parokya ({len(df_transferred_full)})",', app_src)
+        self.assertLess(
+            app_src.index('f"🔴 Removed & Deceased ({len(df_removed_full)})",'),
+            app_src.index('f"🔵 Transferred / Lumipat ng Parokya ({len(df_transferred_full)})",'),
+        )
+        self.assertIn("def is_transferred_parish_record(", app_src)
+        self.assertIn("def load_transferred_sheet_members(", app_src)
+
+        # 3. Verify DEVOTIONAL DASHBOARD is below INACTIVE ATTENDANCE in sidebar & excluded for Hongkong Parish
+        self.assertEqual(PAGE_ID_TO_APP_MODE.get("devotional_dashboard"), "📖 Devotional Dashboard")
+        master_groups = get_role_navigation_groups(user_role="Master Admin", login_role="Master Admin")
+        grp1_ids = [it["page_id"] for it in master_groups[0]["items"]]
+        self.assertIn("inactive_attendance", grp1_ids)
+        self.assertIn("devotional_dashboard", grp1_ids)
+        self.assertEqual(grp1_ids.index("devotional_dashboard"), grp1_ids.index("inactive_attendance") + 1)
+
+        ui_components._BARE_SESSION_STATE["assigned_parish"] = "HONGKONG PARISH"
+        hk_groups = get_role_navigation_groups(user_role="Parish Leader", login_role="Parish Leader")
+        hk_grp1_ids = [it["page_id"] for it in hk_groups[0]["items"]]
+        self.assertNotIn("devotional_dashboard", hk_grp1_ids)
+        ui_components._BARE_SESSION_STATE["assigned_parish"] = "LIPAY NORTE PARISH"
+        ln_groups = get_role_navigation_groups(user_role="Parish Leader", login_role="Parish Leader")
+        ln_grp1_ids = [it["page_id"] for it in ln_groups[0]["items"]]
+        self.assertIn("devotional_dashboard", ln_grp1_ids)
+
+        # 4. Verify Standard Devotional Excel Template & Parser for the 9 Philippine parishes
+        self.assertTrue(os.path.exists("CTG_Standard_Devotional_Prayer_Meeting_Template_2027.xlsx"))
+        wb_dev = openpyxl.load_workbook("CTG_Standard_Devotional_Prayer_Meeting_Template_2027.xlsx", data_only=False)
+        self.assertIn("DEVOTION (ALL 9 PARISHES)", wb_dev.sheetnames)
+        self.assertIn("1. LIPAY NORTE", wb_dev.sheetnames)
+        self.assertIn("9. APAYAO", wb_dev.sheetnames)
+        self.assertEqual(len(wb_dev.sheetnames), 10)
+        ws_ln = wb_dev["1. LIPAY NORTE"]
+        self.assertEqual(ws_ln.cell(1, 1).value, "1. LIPAY NORTE PARISH — DEVOTIONAL & PRAYER MEETING LOG")
+        self.assertEqual(ws_ln.cell(3, 15).value, "=SUM(K3:N3)")
+        self.assertEqual(ws_ln.cell(10, 1).value, "SUB-TOTAL (LIPAY NORTE):")
+        wb_dev.close()
+
+
 if __name__ == "__main__":
 
 
