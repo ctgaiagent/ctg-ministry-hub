@@ -1005,6 +1005,12 @@ class TestUINavigationRedesign(unittest.TestCase):
             if isinstance(node, ast.If) and isinstance(node.test, ast.Constant) and node.test.value is False
         )
         self.assertEqual(if_false_cnt, 0)
+        bare_name_exprs = [
+            (node.lineno, node.value.id)
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Expr) and isinstance(node.value, ast.Name)
+        ]
+        self.assertEqual(bare_name_exprs, [])
         self.assertIn("def verify_server_side_authenticated_role_and_scope(", app_src)
         self.assertIn("def sanitize_user_input_for_excel_cell(", app_src)
 
