@@ -240,7 +240,7 @@ class TestUINavigationRedesign(unittest.TestCase):
         self.assertIn("1cG0_neGpx89MGYK4iGKhoFJ240R_SGRy", mar_cfg_src)
 
     def test_add_member_to_existing_family_grouped_row_insertion_and_formula_preservation(self) -> None:
-        import openpyxl
+        import os, openpyxl
         import pandas as pd
         with open("app.py", "r", encoding="utf-8") as f:
             app_src = f.read()
@@ -480,18 +480,18 @@ class TestUINavigationRedesign(unittest.TestCase):
         m_seed = re.search(r'EMBEDDED_MASTER_CENSUS_SEED_B64\s*=\s*"([^"]+)"', app_code)
         self.assertIsNotNone(m_seed)
         seed_data = json.loads(zlib.decompress(base64.b64decode(m_seed.group(1).encode("ascii"))).decode("utf-8"))
-        self.assertEqual(len(seed_data["hof_master"]), 102)
-        self.assertEqual(len(seed_data["members"]), 407)
+        self.assertEqual(len(seed_data["hof_master"]), 103)
+        self.assertEqual(len(seed_data["members"]), 420)
         ln_members = [m for m in seed_data["members"] if m.get("Parish") == "LIPAY NORTE PARISH"]
-        self.assertEqual(len(ln_members), 125)
+        self.assertEqual(len(ln_members), 138)
         ln_fids = {m.get("Family ID") for m in ln_members if m.get("Family ID")}
-        self.assertEqual(len(ln_fids), 22)
+        self.assertEqual(len(ln_fids), 23)
         ln_active = [m for m in ln_members if m.get("Status") == "ACTIVE" and m.get("Church Member") == "YES"]
-        self.assertEqual(len(ln_active), 87)
+        self.assertEqual(len(ln_active), 95)
 
-        # 3. Verify Lipay Norte baselines and Consolidation Column J match Lipay Norte live Census (73 SAY, 21 Youth, 14 Kids)
-        self.assertIn('"LIPAY NORTE PARISH": {"say": 73, "youth": 21, "kids": 14}', app_code)
-        self.assertIn('"LIPAY NORTE PARISH": [73, 73, 73, 21, 14, 73, 73, None]', app_code)
+        # 3. Verify Lipay Norte baselines and Consolidation Column J match Lipay Norte live Census (81 SAY, 23 Youth, 15 Kids)
+        self.assertIn('"LIPAY NORTE PARISH": {"say": 81, "youth": 23, "kids": 15}', app_code)
+        self.assertIn('"LIPAY NORTE PARISH": [81, 81, 81, 23, 15, 81, 81, None]', app_code)
         self.assertNotIn('classify_member_status(r.get("Status", ""), r.get("Church Member", ""))', app_code)
 
 
@@ -1017,7 +1017,7 @@ class TestUINavigationRedesign(unittest.TestCase):
 
 
     def test_census_formula_preservation_andabuen_drive_and_table_toolbar(self) -> None:
-        import openpyxl
+        import os, openpyxl
         with open("app.py", "r", encoding="utf-8") as f:
             app_src = f.read()
         with open("ui_components.py", "r", encoding="utf-8") as fu:
@@ -1056,7 +1056,7 @@ class TestUINavigationRedesign(unittest.TestCase):
         import os
         import io
         import zipfile
-        import openpyxl
+        import os, openpyxl
 
         with open("app.py", "r", encoding="utf-8") as f:
             app_src = f.read()
@@ -1125,6 +1125,64 @@ class TestUINavigationRedesign(unittest.TestCase):
             "def render_devotional_dashboard_portal(",
         ):
             self.assertIn(req_fn, app_src)
+
+
+
+    def test_v37_rev27_active_denominators_consolidation_sync_and_devotional_drive_folders(self):
+        """Verifies v37_rev27 requirements:
+        1. Active Adults + Active Youths combined ONLY for Mass, Pampamilya, Online Ministry, Adal ti Evangelio (and HOUSE VISIT in Consolidation);
+           Youth Fellowship uses ONLY Active Youths; Kids Fellowship uses ONLY Active Kids.
+        2. Live Active/Inactive rosters in PWR. 2027 MASTER TEMPLATE (JAN. TO DEC. 2027) - UPDATED.xlsx and CTG_PWR_2027_CONSOLIDATION.xlsx match live Census.
+        3. All 9 Philippine Parish subfolders inside 'Devotional & Prayer Meeting (Images/Excel File Here)' (15n_rAXggaYC5JB6OVA_DpCvGiRXbxGLS) are linked and routed."""
+        import os, openpyxl
+
+        with open("app.py", "r", encoding="utf-8") as f:
+            app_src = f.read()
+
+        # 1. Verify Devotional Parent Folder + 9 Philippine Parish Subfolder IDs
+        self.assertIn('"15n_rAXggaYC5JB6OVA_DpCvGiRXbxGLS"', app_src)
+        expected_dev_folders = {
+            "LIPAY NORTE PARISH": "1-yaGyGuW3EzLU1Q70v4M_4fDw5NKipiK",
+            "MALANAS PARISH": "1dAOP9rFqmfIioSj0JVshTD_cECqHMeu5",
+            "POBLACION PARISH": "13zqW6pXtOD3DE2SoWcDpI-ZfiCdapeTa",
+            "DUPLAS PARISH": "1tBmOxGyOHcQubAws2asMWaC0ljV1WkGe",
+            "SANTIAGO PARISH": "1SbVLDVEICg6UPzL0sbvelZZp33aBtDhr",
+            "CABA PARISH": "10uNg2KDN1eQ84AKT1HAEHmKnputpBrQu",
+            "MANILA PARISH": "1eT7AndyF1cVxkWb29N6MuSFUwr88-zhb",
+            "ANDABUEN PARISH": "139Ae0Ch2GCU2aoLz8_TWs9uBtllHxOzR",
+            "APAYAO PARISH": "1GTJB29-gBbpvc5pcJyWtj3enGYzKUyCR",
+        }
+        for p_nm, fid_val in expected_dev_folders.items():
+            self.assertIn(fid_val, app_src, f"Missing Devotional folder ID for {p_nm}")
+        self.assertIn("def get_devotional_parish_drive_folder_id_and_url(", app_src)
+        self.assertIn("def upload_devotional_file_to_google_drive(", app_src)
+
+        # 2. Verify Active Member Denominators (Active Adults+Youths vs Active Youths vs Active Kids)
+        self.assertIn('"LIPAY NORTE PARISH": {"say": 81, "youth": 23, "kids": 15}', app_src)
+        self.assertIn('"ANDABUEN PARISH": {"say": 36, "youth": 4, "kids": 7}', app_src)
+        self.assertIn('"LIPAY NORTE PARISH": [81, 81, 81, 23, 15, 81, 81, None]', app_src)
+        self.assertIn('"ANDABUEN PARISH": [36, 36, 36, 4, 7, 36, 36, None]', app_src)
+        self.assertIn("def get_live_consolidation_col_j_for_parish(", app_src)
+        self.assertIn('result["total_members_say"] = adults_cnt + youths_cnt', app_src)
+        self.assertIn('tot_say = int(data_row.get("total_members_say", 0)) or (len(adult_named_rows) + len(youth_named_rows))', app_src)
+
+        # 3. Verify CTG_PWR_2027_CONSOLIDATION.xlsx Column J has exact live denominators
+        self.assertTrue(os.path.exists("CTG_PWR_2027_CONSOLIDATION.xlsx"))
+        wb_c = openpyxl.load_workbook("CTG_PWR_2027_CONSOLIDATION.xlsx", data_only=True)
+        ws_jan = wb_c["JANUARY"]
+        # Lipay Norte rows 7..13: Mass=81, Pampamilya=81, Online=81, Youth=23, Kids=15, Adal=81, House Visit=81
+        self.assertEqual([ws_jan.cell(r, 10).value for r in range(7, 14)], [81, 81, 81, 23, 15, 81, 81])
+        # Andabuen rows 84..90: Mass=36, Pampamilya=36, Online=36, Youth=4, Kids=7, Adal=36, House Visit=36
+        self.assertEqual([ws_jan.cell(r, 10).value for r in range(84, 91)], [36, 36, 36, 4, 7, 36, 36])
+        wb_c.close()
+
+        # 4. Verify PWR. 2027 MASTER TEMPLATE (JAN. TO DEC. 2027) - UPDATED.xlsx SUMMARY FOR POSTING denominators
+        self.assertTrue(os.path.exists("PWR. 2027 MASTER TEMPLATE (JAN. TO DEC. 2027) - UPDATED.xlsx"))
+        wb_m = openpyxl.load_workbook("PWR. 2027 MASTER TEMPLATE (JAN. TO DEC. 2027) - UPDATED.xlsx", data_only=True)
+        ws_s = wb_m["SUMMARY FOR POSTING"]
+        # Lipay Norte TOTAL MEMBERS row 7: Mass(B)=81, Pampamilya(C)=81, Online(D)=81, Youth(E)=23, Kids(F)=15, Adal(G)=81
+        self.assertEqual([ws_s.cell(7, c).value for c in range(2, 8)], [81, 81, 81, 23, 15, 81])
+        wb_m.close()
 
 
 if __name__ == "__main__":
