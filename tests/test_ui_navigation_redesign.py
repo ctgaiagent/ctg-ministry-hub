@@ -1166,22 +1166,20 @@ class TestUINavigationRedesign(unittest.TestCase):
         self.assertIn('result["total_members_say"] = adults_cnt + youths_cnt', app_src)
         self.assertIn('tot_say = int(data_row.get("total_members_say", 0)) or (len(adult_named_rows) + len(youth_named_rows))', app_src)
 
-        # 3. Verify CTG_PWR_2027_CONSOLIDATION.xlsx Column J has exact live denominators
+        # 3. Verify CTG_PWR_2027_CONSOLIDATION.xlsx starts BLANK (Cols B..F and Col J empty) while preserving all formulas
         self.assertTrue(os.path.exists("CTG_PWR_2027_CONSOLIDATION.xlsx"))
-        wb_c = openpyxl.load_workbook("CTG_PWR_2027_CONSOLIDATION.xlsx", data_only=True)
+        wb_c = openpyxl.load_workbook("CTG_PWR_2027_CONSOLIDATION.xlsx", data_only=False)
         ws_jan = wb_c["JANUARY"]
-        # Lipay Norte rows 7..13: Mass=81, Pampamilya=81, Online=81, Youth=23, Kids=15, Adal=81, House Visit=81
-        self.assertEqual([ws_jan.cell(r, 10).value for r in range(7, 14)], [81, 81, 81, 23, 15, 81, 81])
-        # Andabuen rows 84..90: Mass=36, Pampamilya=36, Online=36, Youth=4, Kids=7, Adal=36, House Visit=36
-        self.assertEqual([ws_jan.cell(r, 10).value for r in range(84, 91)], [36, 36, 36, 4, 7, 36, 36])
+        self.assertTrue(all(ws_jan.cell(r, 10).value is None for r in range(7, 14)))
+        self.assertTrue(str(ws_jan.cell(7, 7).value).startswith("=SUM("))
         wb_c.close()
 
-        # 4. Verify PWR. 2027 MASTER TEMPLATE (JAN. TO DEC. 2027) - UPDATED.xlsx SUMMARY FOR POSTING denominators
+        # 4. Verify PWR. 2027 MASTER TEMPLATE (JAN. TO DEC. 2027) - UPDATED.xlsx starts BLANK (no pre-filled member names) with formulas intact
         self.assertTrue(os.path.exists("PWR. 2027 MASTER TEMPLATE (JAN. TO DEC. 2027) - UPDATED.xlsx"))
-        wb_m = openpyxl.load_workbook("PWR. 2027 MASTER TEMPLATE (JAN. TO DEC. 2027) - UPDATED.xlsx", data_only=True)
-        ws_s = wb_m["SUMMARY FOR POSTING"]
-        # Lipay Norte TOTAL MEMBERS row 7: Mass(B)=81, Pampamilya(C)=81, Online(D)=81, Youth(E)=23, Kids(F)=15, Adal(G)=81
-        self.assertEqual([ws_s.cell(7, c).value for c in range(2, 8)], [81, 81, 81, 23, 15, 81])
+        wb_m = openpyxl.load_workbook("PWR. 2027 MASTER TEMPLATE (JAN. TO DEC. 2027) - UPDATED.xlsx", data_only=False)
+        ws_pwr = wb_m["PARISH WEEKLY REPORT"]
+        self.assertIsNone(ws_pwr.cell(22, 3).value)
+        self.assertTrue(str(ws_pwr.cell(126, 4).value).startswith("=SUM("))
         wb_m.close()
 
 
