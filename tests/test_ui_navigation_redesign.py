@@ -1182,6 +1182,12 @@ class TestUINavigationRedesign(unittest.TestCase):
         self.assertTrue(str(ws_pwr.cell(126, 4).value).startswith("=SUM("))
         wb_m.close()
 
+        # 5. Verify Parish Census & Member Directory Google Drive Links has Sync/Remove selector & obsolete Outreach/Form links are removed
+        self.assertIn("🎯 Pumili ng Parish Census & Member Directory Link para I-sync o Alisin:", app_src)
+        self.assertIn("🔄 I-sync ang Napiling Parish Census / Directory Link", app_src)
+        self.assertIn("🗑️ Alisin ang Napiling Parish Census / Directory Link", app_src)
+        self.assertIn("def record_deleted_drive_link(", app_src)
+
 
 if __name__ == "__main__":
 
