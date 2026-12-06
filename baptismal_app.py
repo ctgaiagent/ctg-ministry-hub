@@ -35,6 +35,12 @@ from baptismal.authentication import AuthService, verify_password_pbkdf2
 from baptismal.authorization import AuthorizationService
 from baptismal.backup_manager import BackupManager
 from baptismal.certificates import CertificateService
+from templates.baptismal_certificate import (
+    OFFICIAL_BAPTISMAL_CERTIFICATE_TEMPLATES,
+    build_official_baptismal_certificate_excel_template_bytes,
+    render_baptismal_certificate_html_preview,
+    render_baptismal_certificate_pdf,
+)
 from baptismal.config import (
     BOOK9_EPSON_SCAN_MAP,
     CANONICAL_REQUEST_STATUSES,
@@ -71,7 +77,7 @@ from baptismal.security_crypto import (
 from baptismal.temporary_access import TemporaryAccessService
 from baptismal.validation import escape_html_text, validate_uploaded_file
 
-_BAP_SERVICES_VERSION = "2026-11-27-v6-clean-workflow"
+_BAP_SERVICES_VERSION = "2026-12-06-v7-templates-drive-sync"
 
 
 @st.cache_resource
@@ -410,6 +416,38 @@ def _render_parish_leader_admin_dashboard(
             f"📌 **Para sa {assigned_parish} Leader Admin:** I-fill up ang bagong na-baptize at i-upload ang Baptismal Image/File. "
             "Mapupunta ito sa **Master Admin Confirmation Queue** upang i-confirm ng Master Admin, i-encode sa `OVERALL BAPTISMAL CERTIFICATE LIST.xlsx` sa Google Drive, at i-save ang image/file sa Google Drive."
         )
+        avail_tpl_map_p = cert_svc.get_available_templates()
+        tpl_keys_p = list(avail_tpl_map_p.keys())
+        pt_c1, pt_c2, pt_c3 = st.columns([1.8, 1.0, 1.2])
+        with pt_c1:
+            sel_p_new_tpl = st.selectbox(
+                "🎨 Pumili ng Baptismal Certificate Template (Para Makita Kung Maayos Pagka-Encode):",
+                tpl_keys_p,
+                format_func=lambda k: avail_tpl_map_p.get(k, k),
+                key="p_new_bap_tpl_sel",
+            )
+        with pt_c2:
+            sel_p_new_orient = st.radio(
+                "📐 Layout Orientation:",
+                ["portrait", "landscape"],
+                horizontal=True,
+                key="p_new_bap_orient_sel",
+            )
+        with pt_c3:
+            st.write("")
+            blank_tpl_xlsx_p = build_official_baptismal_certificate_excel_template_bytes(
+                record={"Parish": assigned_parish},
+                template_key=sel_p_new_tpl,
+            )
+            st.download_button(
+                "📥 Download Official Certificate Template (.xlsx)",
+                data=blank_tpl_xlsx_p,
+                file_name="CTG_Official_Baptismal_Certificate_Template_2027.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                use_container_width=True,
+                key="dl_p_blank_bap_cert_tpl_xlsx",
+            )
+
         with st.form("parish_new_baptism_form"):
             payload: Dict[str, str] = {}
             cols = st.columns(3)
@@ -427,7 +465,15 @@ def _render_parish_leader_admin_dashboard(
                 type=["jpg", "jpeg", "png", "webp", "pdf"],
                 accept_multiple_files=True,
             )
-            if st.form_submit_button("📤 Ipasa ang Bagong Baptized sa Master Admin para I-confirm at I-encode sa Google Drive", type="primary"):
+            f_btn_c1, f_btn_c2 = st.columns([1.6, 1.2])
+            with f_btn_c1:
+                sub_new_bap_btn = st.form_submit_button("📤 Ipasa ang Bagong Baptized sa Master Admin para I-confirm at I-encode sa Google Drive", type="primary", use_container_width=True)
+            with f_btn_c2:
+                prev_new_bap_btn = st.form_submit_button("👁️ I-preview Muna sa Napiling Baptismal Certificate Template", use_container_width=True)
+
+            if prev_new_bap_btn:
+                st.session_state["_p_new_bap_live_preview_payload"] = dict(payload)
+            if sub_new_bap_btn:
                 img_list = [
                     {"bytes": uf.read(), "filename": uf.name, "mime_type": uf.type or "image/jpeg"}
                     for uf in (up_imgs or [])
@@ -436,6 +482,7 @@ def _render_parish_leader_admin_dashboard(
                     res = reg_svc.register_new_baptism(
                         account_id, payload, uploaded_images=img_list, sync_to_drive_excel=False
                     )
+                    st.session_state["_p_new_bap_live_preview_payload"] = {**payload, "Record ID": res["record_id"]}
                     st.success(
                         f"✅ Naipasa na sa Master Admin! Record ID: `{res['record_id']}` • Parish: `{res['parish']}` • "
                         f"Status: `{res['verification_status']}` (`{res['workbook_update_status']}`)"
@@ -444,6 +491,54 @@ def _render_parish_leader_admin_dashboard(
                 except Exception as ex:
                     st.error(redact_sensitive_text(ex))
 
+        if st.session_state.get("_p_new_bap_live_preview_payload"):
+            prev_rec_p = st.session_state["_p_new_bap_live_preview_payload"]
+            prev_rid_p = str(prev_rec_p.get("Record ID") or "NEW-BAPTISM-PREVIEW")
+            today_str_p = datetime.now().strftime("%Y-%m-%d")
+            with st.expander(f"📜 Live Baptismal Certificate Preview sa Napiling Template ({prev_rec_p.get('Name of the Child') or prev_rid_p})", expanded=True):
+                st.markdown(
+                    render_baptismal_certificate_html_preview(
+                        record=prev_rec_p,
+                        certificate_id=f"PREVIEW-{prev_rid_p}",
+                        issuance_date=today_str_p,
+                        template_key=sel_p_new_tpl,
+                        orientation=sel_p_new_orient,
+                    ),
+                    unsafe_allow_html=True,
+                )
+                pv_dl1, pv_dl2 = st.columns(2)
+                with pv_dl1:
+                    pv_pdf_b = render_baptismal_certificate_pdf(
+                        record=prev_rec_p,
+                        certificate_id=f"PREVIEW-{prev_rid_p}",
+                        issuance_date=today_str_p,
+                        orientation=sel_p_new_orient,
+                        template_key=sel_p_new_tpl,
+                    )
+                    st.download_button(
+                        "⬇️ Download Populated Certificate Preview (PDF)",
+                        data=pv_pdf_b,
+                        file_name=f"Baptismal_Certificate_{prev_rid_p}.pdf",
+                        mime="application/pdf",
+                        use_container_width=True,
+                        key="dl_p_prev_new_bap_pdf",
+                    )
+                with pv_dl2:
+                    pv_xlsx_b = build_official_baptismal_certificate_excel_template_bytes(
+                        record=prev_rec_p,
+                        certificate_id=f"PREVIEW-{prev_rid_p}",
+                        issuance_date=today_str_p,
+                        template_key=sel_p_new_tpl,
+                    )
+                    st.download_button(
+                        "⬇️ Download Populated Certificate Template (.xlsx)",
+                        data=pv_xlsx_b,
+                        file_name=f"Baptismal_Certificate_{prev_rid_p}.xlsx",
+                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        use_container_width=True,
+                        key="dl_p_prev_new_bap_xlsx",
+                    )
+
         st.divider()
         st.markdown(f"#### 📂 Mga Naipasa Kong Bagong Baptized sa Master Admin ({assigned_parish})")
         subs = reg_svc.list_submissions_for_actor(account_id)
@@ -451,6 +546,55 @@ def _render_parish_leader_admin_dashboard(
             st.info("Wala pang naipapasang new baptism submission mula sa iyong parokya.")
         else:
             st.dataframe(subs, use_container_width=True, hide_index=True)
+            with st.expander("🎨 Pumili ng Template at Tingnan ang Baptismal Certificate ng Na-encode na Bagong Baptized", expanded=True):
+                sub_opts_p = [f"{s['record_id']} — {s.get('child_name', '')} ({s.get('date_of_baptism', '')})" for s in subs]
+                picked_sub_lbl_p = st.selectbox("Piliin ang Na-encode na Bagong Baptized:", sub_opts_p, key="p_sub_cert_preview_sel")
+                picked_sub_id_p = picked_sub_lbl_p.split(" — ")[0].strip()
+                picked_sub_row_p = next((s for s in subs if s["record_id"] == picked_sub_id_p), subs[0])
+                picked_payload_p = json.loads(picked_sub_row_p["payload_json"])
+                picked_payload_p["Record ID"] = picked_sub_id_p
+                st.markdown(
+                    render_baptismal_certificate_html_preview(
+                        record=picked_payload_p,
+                        certificate_id=f"CERT-{picked_sub_id_p}",
+                        issuance_date=datetime.now().strftime("%Y-%m-%d"),
+                        template_key=sel_p_new_tpl,
+                        orientation=sel_p_new_orient,
+                    ),
+                    unsafe_allow_html=True,
+                )
+                sp_c1, sp_c2 = st.columns(2)
+                with sp_c1:
+                    sp_pdf = render_baptismal_certificate_pdf(
+                        record=picked_payload_p,
+                        certificate_id=f"CERT-{picked_sub_id_p}",
+                        issuance_date=datetime.now().strftime("%Y-%m-%d"),
+                        orientation=sel_p_new_orient,
+                        template_key=sel_p_new_tpl,
+                    )
+                    st.download_button(
+                        f"⬇️ Download Certificate PDF ({picked_sub_id_p})",
+                        data=sp_pdf,
+                        file_name=f"Certificate_{picked_sub_id_p}.pdf",
+                        mime="application/pdf",
+                        use_container_width=True,
+                        key=f"dl_sub_p_pdf_{picked_sub_id_p}",
+                    )
+                with sp_c2:
+                    sp_xlsx = build_official_baptismal_certificate_excel_template_bytes(
+                        record=picked_payload_p,
+                        certificate_id=f"CERT-{picked_sub_id_p}",
+                        issuance_date=datetime.now().strftime("%Y-%m-%d"),
+                        template_key=sel_p_new_tpl,
+                    )
+                    st.download_button(
+                        f"⬇️ Download Populated Excel Certificate ({picked_sub_id_p}.xlsx)",
+                        data=sp_xlsx,
+                        file_name=f"Certificate_{picked_sub_id_p}.xlsx",
+                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        use_container_width=True,
+                        key=f"dl_sub_p_xlsx_{picked_sub_id_p}",
+                    )
             editable_subs = [s for s in subs if s.get("verification_status") in EDITABLE_REGISTRATION_STATUSES]
             if editable_subs:
                 with st.expander("✏️ I-edit ang Submission Habang Pending Verification Pa sa Master Admin"):
@@ -554,17 +698,64 @@ def _render_parish_leader_admin_dashboard(
             st.info("Wala pang opisyal na certificate o dating copy na na-release ng Master Admin sa iyong parokya.")
         else:
             st.dataframe(rel_certs, use_container_width=True, hide_index=True)
-            sel_cid = st.selectbox("Piliin ang Approved Certificate Copy para I-print o I-download:", [c["certificate_id"] for c in rel_certs])
+            ap_c1, ap_c2, ap_c3 = st.columns([1.4, 1.6, 1.0])
+            with ap_c1:
+                sel_cid = st.selectbox("Piliin ang Approved Certificate Copy para I-print o I-download:", [c["certificate_id"] for c in rel_certs])
+            with ap_c2:
+                avail_tpls_ap = cert_svc.get_available_templates()
+                sel_ap_tpl = st.selectbox(
+                    "🎨 Pumili ng Certificate Template (Para Makita Kung Maayos):",
+                    list(avail_tpls_ap.keys()),
+                    format_func=lambda k: avail_tpls_ap.get(k, k),
+                    key="p_appr_cert_tpl_sel",
+                )
+            with ap_c3:
+                sel_ap_orient = st.radio("📐 Layout:", ["portrait", "landscape"], horizontal=True, key="p_appr_cert_orient_sel")
             if sel_cid:
                 try:
-                    pdf_bytes = cert_svc.download_released_certificate(account_id, sel_cid)
-                    st.download_button(
-                        "⬇️ Download Official Certified Baptismal Certificate (PDF)",
-                        data=pdf_bytes,
-                        file_name=f"{sel_cid}.pdf",
-                        mime="application/pdf",
-                        type="primary",
+                    cert_row_ap = next((c for c in rel_certs if c["certificate_id"] == sel_cid), rel_certs[0])
+                    rec_ap = hist_svc.get_record_by_id(cert_row_ap["record_id"]) or {}
+                    if rec_ap:
+                        st.markdown(
+                            render_baptismal_certificate_html_preview(
+                                record=rec_ap,
+                                certificate_id=sel_cid,
+                                issuance_date=str(cert_row_ap.get("issuance_date") or ""),
+                                template_key=sel_ap_tpl,
+                                orientation=sel_ap_orient,
+                            ),
+                            unsafe_allow_html=True,
+                        )
+                    pdf_bytes = cert_svc.download_released_certificate(
+                        account_id,
+                        sel_cid,
+                        template_key_override=sel_ap_tpl,
+                        orientation_override=sel_ap_orient,
                     )
+                    dl_ap1, dl_ap2 = st.columns(2)
+                    with dl_ap1:
+                        st.download_button(
+                            "⬇️ Download Official Certified Baptismal Certificate (PDF)",
+                            data=pdf_bytes,
+                            file_name=f"{sel_cid}.pdf",
+                            mime="application/pdf",
+                            type="primary",
+                            use_container_width=True,
+                        )
+                    with dl_ap2:
+                        xlsx_ap = build_official_baptismal_certificate_excel_template_bytes(
+                            record=rec_ap,
+                            certificate_id=sel_cid,
+                            issuance_date=str(cert_row_ap.get("issuance_date") or ""),
+                            template_key=sel_ap_tpl,
+                        )
+                        st.download_button(
+                            "⬇️ Download Editable Excel Certificate (.xlsx)",
+                            data=xlsx_ap,
+                            file_name=f"{sel_cid}.xlsx",
+                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                            use_container_width=True,
+                        )
                     _render_printable_certificate_or_image_modal(pdf_bytes=pdf_bytes, title=sel_cid)
                 except Exception as ex:
                     st.error(redact_sensitive_text(ex))
@@ -958,15 +1149,33 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
                         height=440,
                     )
 
+                    avail_tpls_s = cert_svc.get_available_templates()
+                    pr_tpl_sel = st.selectbox(
+                        "🎨 Pumili ng Baptismal Certificate Template (Para Makita Kung Maayos):",
+                        list(avail_tpls_s.keys()),
+                        format_func=lambda k: avail_tpls_s.get(k, k),
+                        key=f"pr_tpl_{sel_id}",
+                    )
                     pr_c1, pr_c2 = st.columns(2)
                     with pr_c1:
                         pr_orient = st.radio("Certificate Layout:", ["portrait", "landscape"], horizontal=True, key=f"pr_or_{sel_id}")
                     with pr_c2:
                         if st.button(f"🖨️ Generate & Print Certificate ({sel_id})", type="primary", use_container_width=True, key=f"btn_gen_pr_{sel_id}"):
                             cert_now = cert_svc.generate_certificate(
-                                account_id, sel_id, orientation=pr_orient, upload_to_drive=False
+                                account_id, sel_id, orientation=pr_orient, upload_to_drive=False, template_key=pr_tpl_sel
                             )
                             st.session_state["_active_printable_cert"] = cert_now
+                    with st.expander(f"👁️ Live Preview ng Baptismal Certificate sa Napiling Template ({sel_id})", expanded=False):
+                        st.markdown(
+                            render_baptismal_certificate_html_preview(
+                                record=detail,
+                                certificate_id=f"CERT-{sel_id}",
+                                issuance_date=datetime.now().strftime("%Y-%m-%d"),
+                                template_key=pr_tpl_sel,
+                                orientation=pr_orient,
+                            ),
+                            unsafe_allow_html=True,
+                        )
 
                     if st.session_state.get("_active_printable_cert") and st.session_state["_active_printable_cert"].get("record_id") == sel_id:
                         ac_cert = st.session_state["_active_printable_cert"]
@@ -1272,7 +1481,17 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
             )
             new_req_status = st.selectbox("Update Request Status:", CANONICAL_REQUEST_STATUSES)
             rev_notes = st.text_input("Master Admin Review Notes:")
-            orient_rel = st.radio("Certificate Layout (if issuing & releasing):", ["portrait", "landscape"], horizontal=True)
+            avail_tpls_rq = cert_svc.get_available_templates()
+            rq_c1, rq_c2 = st.columns([1.8, 1.0])
+            with rq_c1:
+                tpl_rel = st.selectbox(
+                    "🎨 Baptismal Certificate Template (para sa ire-release na Copy):",
+                    list(avail_tpls_rq.keys()),
+                    format_func=lambda k: avail_tpls_rq.get(k, k),
+                    key="req_release_tpl_sel",
+                )
+            with rq_c2:
+                orient_rel = st.radio("Certificate Layout (if issuing & releasing):", ["portrait", "landscape"], horizontal=True)
 
             b_st, b_rel, b_rj = st.columns(3)
             if b_st.button("🔄 Update Status Only", use_container_width=True):
@@ -1290,6 +1509,7 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
                             record_id=resolve_quick_record_id(verified_rec_id.strip()),
                             orientation=orient_rel,
                             review_notes=rev_notes,
+                            template_key=tpl_rel,
                         )
                         st.success(
                             f"✅ Official Certificate `{cert_out['certificate_id']}` generated, approved, and released to **`{sel_req_obj.get('assigned_parish')}`** para ma-print na nila!"
@@ -1304,6 +1524,37 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
 
     with tab_new_reg:
         st.subheader("✍️ Direct New Baptism Registration by Master Admin (9 Official Parishes — Hong Kong Excluded)")
+        st.info(
+            "📌 **Auto-Populated Sacramental Certificate Template:** Pagka-encode ng bagong na-baptize, awtomatikong mailalagay ang lahat ng 27 info sa napiling **Baptismal Certificate Template** at masa-save sa Google Drive!"
+        )
+        avail_tpl_map_m = cert_svc.get_available_templates()
+        m_nt1, m_nt2, m_nt3 = st.columns([1.8, 1.0, 1.2])
+        with m_nt1:
+            sel_m_new_tpl = st.selectbox(
+                "🎨 Pumili ng Baptismal Certificate Template para sa Bagong Na-Baptize:",
+                list(avail_tpl_map_m.keys()),
+                format_func=lambda k: avail_tpl_map_m.get(k, k),
+                key="m_new_bap_tpl_sel",
+            )
+        with m_nt2:
+            sel_m_new_orient = st.radio(
+                "📐 Certificate Layout:",
+                ["portrait", "landscape"],
+                horizontal=True,
+                key="m_new_bap_orient_sel",
+            )
+        with m_nt3:
+            st.write("")
+            m_blank_tpl_b = build_official_baptismal_certificate_excel_template_bytes(template_key=sel_m_new_tpl)
+            st.download_button(
+                "📥 Download Official Template (.xlsx)",
+                data=m_blank_tpl_b,
+                file_name="CTG_Official_Baptismal_Certificate_Template_2027.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                use_container_width=True,
+                key="dl_m_new_blank_tpl_xlsx",
+            )
+
         with st.form("new_baptism_reg_form"):
             payload: Dict[str, str] = {}
             cols = st.columns(3)
@@ -1316,29 +1567,191 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
                     else:
                         payload[col_name] = st.text_input(col_name, key=f"reg_f_{col_name}")
             up_imgs = st.file_uploader("Upload Baptismal Images (Private Drive Year Folder):", type=["jpg", "jpeg", "png", "webp"], accept_multiple_files=True)
-            sync_drive = st.checkbox("Direktang I-encode sa Google Drive Workbook (`NEW BAPTISMS - YYYY`)", value=True)
-            if st.form_submit_button("Register & Encode Baptism to Google Drive", type="primary"):
+            ck_c1, ck_c2 = st.columns(2)
+            with ck_c1:
+                sync_drive = st.checkbox("Direktang I-encode sa Google Drive Workbook (`NEW BAPTISMS - YYYY`)", value=True)
+            with ck_c2:
+                auto_gen_cert_drive = st.checkbox("📜 Auto-Generate & I-save ang Baptismal Certificate sa Google Drive", value=True)
+            mb_c1, mb_c2 = st.columns([1.6, 1.2])
+            with mb_c1:
+                m_reg_submit = st.form_submit_button("Register & Encode Baptism to Google Drive", type="primary", use_container_width=True)
+            with mb_c2:
+                m_reg_preview = st.form_submit_button("👁️ Preview Certificate sa Napiling Template Bago I-save", use_container_width=True)
+
+            if m_reg_preview:
+                st.session_state["_m_new_bap_preview_payload"] = dict(payload)
+            if m_reg_submit:
                 img_list = [{"bytes": uf.read(), "filename": uf.name, "mime_type": uf.type or "image/jpeg"} for uf in (up_imgs or [])]
                 try:
                     res = reg_svc.register_new_baptism(account_id, payload, uploaded_images=img_list, sync_to_drive_excel=sync_drive)
-                    st.success(f"Registered! Record ID: `{res['record_id']}` • Parish: `{res['parish']}` • Worksheet: `{res['worksheet_name']}`")
+                    cert_auto_res = None
+                    if auto_gen_cert_drive:
+                        cert_auto_res = cert_svc.generate_certificate(
+                            actor_account_id=account_id,
+                            record_id=res["record_id"],
+                            orientation=sel_m_new_orient,
+                            upload_to_drive=sync_drive,
+                            template_key=sel_m_new_tpl,
+                        )
+                    st.session_state["_m_new_bap_preview_payload"] = {
+                        **payload,
+                        "Record ID": res["record_id"],
+                        "_generated_cert": cert_auto_res,
+                    }
+                    st.success(
+                        f"✅ Registered! Record ID: `{res['record_id']}` • Parish: `{res['parish']}` • Worksheet: `{res['worksheet_name']}`"
+                        + (f" • Certificate ID: `{cert_auto_res['certificate_id']}`" if cert_auto_res else "")
+                    )
                 except Exception as ex:
                     st.error(redact_sensitive_text(ex))
 
+        if st.session_state.get("_m_new_bap_preview_payload"):
+            m_prev_rec = st.session_state["_m_new_bap_preview_payload"]
+            m_prev_rid = str(m_prev_rec.get("Record ID") or "NEW-BAPTISM-PREVIEW")
+            m_gen_c = m_prev_rec.get("_generated_cert") or {}
+            m_cid = str(m_gen_c.get("certificate_id") or f"CERT-{m_prev_rid}")
+            m_idate = str(m_gen_c.get("issuance_date") or datetime.now().strftime("%Y-%m-%d"))
+            st.markdown(f"#### 📜 Live Baptismal Certificate Preview (`{m_prev_rec.get('Name of the Child') or m_prev_rid}`)")
+            st.markdown(
+                render_baptismal_certificate_html_preview(
+                    record=m_prev_rec,
+                    certificate_id=m_cid,
+                    issuance_date=m_idate,
+                    template_key=sel_m_new_tpl,
+                    orientation=sel_m_new_orient,
+                ),
+                unsafe_allow_html=True,
+            )
+            m_pdf_b = m_gen_c.get("pdf_bytes") or render_baptismal_certificate_pdf(
+                record=m_prev_rec,
+                certificate_id=m_cid,
+                issuance_date=m_idate,
+                orientation=sel_m_new_orient,
+                template_key=sel_m_new_tpl,
+            )
+            m_xlsx_b = m_gen_c.get("excel_bytes") or build_official_baptismal_certificate_excel_template_bytes(
+                record=m_prev_rec,
+                certificate_id=m_cid,
+                issuance_date=m_idate,
+                template_key=sel_m_new_tpl,
+            )
+            mdl1, mdl2 = st.columns(2)
+            with mdl1:
+                st.download_button(
+                    f"⬇️ Download Official Baptismal Certificate PDF ({m_cid}.pdf)",
+                    data=m_pdf_b,
+                    file_name=f"{m_cid}_{m_prev_rid}.pdf",
+                    mime="application/pdf",
+                    type="primary",
+                    use_container_width=True,
+                    key="dl_m_new_bap_cert_pdf",
+                )
+            with mdl2:
+                st.download_button(
+                    f"⬇️ Download Populated Excel Certificate Template ({m_cid}.xlsx)",
+                    data=m_xlsx_b,
+                    file_name=f"{m_cid}_{m_prev_rid}.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    use_container_width=True,
+                    key="dl_m_new_bap_cert_xlsx",
+                )
+            _render_printable_certificate_or_image_modal(pdf_bytes=m_pdf_b, title=m_cid)
+
     with tab_cert_gen:
-        st.subheader("📜 Official CTG Certificate Generator, Print & Archive")
-        rec_id_in = st.text_input("Enter Record ID o Huling Number (hal. 743 o HIST-00743 o BAP-2026-...):")
-        orient = st.radio("Layout Orientation:", ["portrait", "landscape"], horizontal=True)
+        st.subheader("📜 Official CTG Certificate Generator, Template Selector, Google Drive Template Manager & Archive")
+
+        with st.expander("☁️ 1. Sacramental Certificate Template Manager (Download, I-save sa Google Drive, o Palitan ng Custom Template)", expanded=True):
+            st.caption(
+                "Lahat ng Baptismal Certificate Templates ay naka-save sa **Google Drive** upang hindi mapuno at hindi bumagal ang system. "
+                "Maaari mong i-download ang ready-made template (`CTG_Official_Baptismal_Certificate_Template_2027.xlsx`), i-save ito sa Google Drive, "
+                "o mag-upload ng sarili mong template (`.xlsx` na may `{{Name of the Child}}`, `{{Date of Baptism}}`, atbp. o background image `.png`/`.jpg`) para magamit sa buong app!"
+            )
+            tm_c1, tm_c2, tm_c3 = st.columns([1.3, 1.3, 1.4])
+            official_tpl_xlsx_bytes = build_official_baptismal_certificate_excel_template_bytes()
+            with tm_c1:
+                st.download_button(
+                    "📥 Download Official Certificate Template (.xlsx)",
+                    data=official_tpl_xlsx_bytes,
+                    file_name="CTG_Official_Baptismal_Certificate_Template_2027.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    type="primary",
+                    use_container_width=True,
+                    key="dl_master_official_bap_tpl_xlsx",
+                )
+            with tm_c2:
+                if st.button("☁️ I-save ang Official Template Direkta sa Google Drive", use_container_width=True, key="btn_push_official_tpl_drive"):
+                    try:
+                        up_t_res = cert_svc.upload_template_to_drive(
+                            official_tpl_xlsx_bytes,
+                            "CTG_Official_Baptismal_Certificate_Template_2027.xlsx",
+                        )
+                        st.success(f"✅ Na-save sa Google Drive! [Buksan sa Google Drive]({up_t_res['view_url']})")
+                    except Exception as ex:
+                        st.error(redact_sensitive_text(ex))
+            with tm_c3:
+                custom_tpl_up = st.file_uploader(
+                    "📤 Mag-upload / Magpalit ng Custom Template sa Google Drive (.xlsx, .png, .jpg):",
+                    type=["xlsx", "png", "jpg", "jpeg"],
+                    key="up_custom_bap_tpl_drive",
+                )
+                if custom_tpl_up is not None and st.button("🚀 I-upload ang Custom Template sa Google Drive", type="primary", use_container_width=True, key="btn_up_custom_tpl_drive"):
+                    try:
+                        c_res = cert_svc.upload_template_to_drive(
+                            custom_tpl_up.read(),
+                            custom_tpl_up.name,
+                            mime_type=custom_tpl_up.type or "application/octet-stream",
+                        )
+                        st.success(f"✅ Na-upload na ang `{custom_tpl_up.name}` sa Google Drive at magagamit na sa Template Selector! [Buksan]({c_res['view_url']})")
+                        st.rerun()
+                    except Exception as ex:
+                        st.error(redact_sensitive_text(ex))
+
+        st.markdown("#### 🎨 2. Generate, Preview & Print Baptismal Certificate Copy (Pumili ng Record at Template)")
+        avail_tpls_cg = cert_svc.get_available_templates()
+        cg_c1, cg_c2, cg_c3 = st.columns([1.4, 1.6, 1.0])
+        with cg_c1:
+            rec_id_in = st.text_input("Enter Record ID o Huling Number (hal. 743 o HIST-00743 o BAP-2026-...):")
+        with cg_c2:
+            cg_tpl_sel = st.selectbox(
+                "🎨 Pumili ng Baptismal Certificate Template (Para Makita Kung Maayos):",
+                list(avail_tpls_cg.keys()),
+                format_func=lambda k: avail_tpls_cg.get(k, k),
+                key="cg_template_selector",
+            )
+        with cg_c3:
+            orient = st.radio("Layout Orientation:", ["portrait", "landscape"], horizontal=True)
+
         heading_in = st.text_input("Certificate Heading:", value="CERTIFICATE OF BAPTISM")
         wording_in = st.text_area(
             "Certificate Wording:",
             value="This is to certify that the person named below received the Sacrament of Christian Baptism according to the rites of the Church of the Temple of God.",
         )
-        is_reissue = st.checkbox("Mark as Reissued Certificate")
-        reissue_why = st.text_input("Reissue Reason (Required if Reissued):") if is_reissue else ""
-        up_cert_drive = st.checkbox("Upload Private PDF to Google Drive (`GENERATED CERTIFICATES/<year>/`)", value=False)
+        cg_opt1, cg_opt2 = st.columns(2)
+        with cg_opt1:
+            is_reissue = st.checkbox("Mark as Reissued Certificate")
+            reissue_why = st.text_input("Reissue Reason (Required if Reissued):") if is_reissue else ""
+        with cg_opt2:
+            up_cert_drive = st.checkbox("Upload Private PDF & Excel Certificate to Google Drive (`GENERATED CERTIFICATES/<year>/`)", value=True)
 
-        if st.button("🖨️ Generate & Print Official Certificate PDF", type="primary") and rec_id_in.strip():
+        if rec_id_in.strip():
+            resolved_preview_id = resolve_quick_record_id(rec_id_in.strip())
+            preview_rec_obj = hist_svc.get_record_by_id(resolved_preview_id)
+            if preview_rec_obj:
+                st.markdown(f"##### 👁️ Live Preview sa Napiling Template: `{resolved_preview_id}` — **{escape_html_text(preview_rec_obj.get('Name of the Child', ''))}**")
+                st.markdown(
+                    render_baptismal_certificate_html_preview(
+                        record=preview_rec_obj,
+                        certificate_id=f"PREVIEW-{resolved_preview_id}",
+                        issuance_date=datetime.now().strftime("%Y-%m-%d"),
+                        template_key=cg_tpl_sel,
+                        orientation=orient,
+                        custom_heading=heading_in,
+                        custom_wording=wording_in,
+                    ),
+                    unsafe_allow_html=True,
+                )
+
+        if st.button("🖨️ Generate, Save to Google Drive & Print Official Certificate (PDF & Excel)", type="primary") and rec_id_in.strip():
             try:
                 cert_res = cert_svc.generate_certificate(
                     account_id,
@@ -1349,14 +1762,32 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
                     custom_heading=heading_in,
                     custom_wording=wording_in,
                     upload_to_drive=up_cert_drive,
+                    template_key=cg_tpl_sel,
                 )
-                st.success(f"Generated Certificate `{cert_res['certificate_id']}` ({cert_res['issuance_status']})")
-                st.download_button(
-                    "⬇️ Download Certificate PDF",
-                    data=cert_res["pdf_bytes"],
-                    file_name=f"{cert_res['certificate_id']}.pdf",
-                    mime="application/pdf",
-                )
+                st.success(f"✅ Generated Certificate `{cert_res['certificate_id']}` ({cert_res['issuance_status']}) using template `{avail_tpls_cg.get(cg_tpl_sel, cg_tpl_sel)}`!")
+                g_dl1, g_dl2 = st.columns(2)
+                with g_dl1:
+                    st.download_button(
+                        "⬇️ Download Certificate PDF",
+                        data=cert_res["pdf_bytes"],
+                        file_name=f"{cert_res['certificate_id']}.pdf",
+                        mime="application/pdf",
+                        type="primary",
+                        use_container_width=True,
+                    )
+                with g_dl2:
+                    st.download_button(
+                        "⬇️ Download Populated Excel Certificate (.xlsx)",
+                        data=cert_res.get("excel_bytes") or build_official_baptismal_certificate_excel_template_bytes(
+                            record=hist_svc.get_record_by_id(cert_res["record_id"]),
+                            certificate_id=cert_res["certificate_id"],
+                            issuance_date=cert_res["issuance_date"],
+                            template_key=cg_tpl_sel,
+                        ),
+                        file_name=f"{cert_res['certificate_id']}.xlsx",
+                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        use_container_width=True,
+                    )
                 _render_printable_certificate_or_image_modal(pdf_bytes=cert_res["pdf_bytes"], title=cert_res["certificate_id"])
             except Exception as ex:
                 st.error(redact_sensitive_text(ex))

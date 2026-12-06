@@ -1179,7 +1179,7 @@ class TestUINavigationRedesign(unittest.TestCase):
         wb_m = openpyxl.load_workbook("PWR. 2027 MASTER TEMPLATE (JAN. TO DEC. 2027) - UPDATED.xlsx", data_only=False)
         ws_pwr = wb_m["PARISH WEEKLY REPORT"]
         self.assertIsNone(ws_pwr.cell(22, 3).value)
-        self.assertTrue(str(ws_pwr.cell(126, 4).value).startswith("=SUM("))
+        self.assertTrue(str(ws_pwr.cell(172, 4).value).startswith("=SUM("))
         wb_m.close()
 
         # 5. Verify Parish Census & Member Directory Google Drive Links has Sync/Remove selector & obsolete Outreach/Form links are removed
@@ -1187,6 +1187,301 @@ class TestUINavigationRedesign(unittest.TestCase):
         self.assertIn("🔄 I-sync ang Napiling Parish Census / Directory Link", app_src)
         self.assertIn("🗑️ Alisin ang Napiling Parish Census / Directory Link", app_src)
         self.assertIn("def record_deleted_drive_link(", app_src)
+
+
+
+    def test_v37_rev32_150_50_20_blank_rows_and_kids_fellowship_only_rules(self):
+        """Verify v37_rev32 requirements:
+        1. PWR. 2027 MASTER TEMPLATE has 150 blank rows for Lipay Norte & Andabuen, 50 blank rows for the other 7 PH parishes,
+           and 20 blank rows for Hongkong, followed by TOTAL: and AVERAGE: at the bottom of each parish block.
+        2. PARISH MONITORING REPORT combines ONLY Seniors/Adults (A) and Youths (Y) in Mass, Pampamilya, Online Ministry,
+           and Adal ti Evangelio (no K-0!), Youths (Y) only in Youth Fellowship, and Kids (K) only in Kids Fellowship.
+        3. All 10 Per-Parish 12-Month Workbooks in pwr_2027_parish_templates.tar.xz have 12 sheets (JANUARY..DECEMBER)
+           with 150 / 50 / 20 blank rows + TOTAL: and AVERAGE: per weekly block.
+        4. In app.py, Kids (active_kids_rows and inactive_kids_rows) have ONLY Kids Fellowship (Kids Fell.) for all Parish Leaders."""
+        import io, lzma, tarfile, zipfile, openpyxl
+
+        wb_m = openpyxl.load_workbook("PWR. 2027 MASTER TEMPLATE (JAN. TO DEC. 2027) - UPDATED.xlsx", data_only=False)
+        ws_pwr = wb_m["PARISH WEEKLY REPORT"]
+        ws_pmr = wb_m["PARISH MONITORING REPORT"]
+
+        expected_capacities = [
+            ("LIPAY NORTE", 150),
+            ("MALANAS", 50),
+            ("POBLACION", 50),
+            ("DUPLAS", 50),
+            ("SANTIAGO", 50),
+            ("CABA", 50),
+            ("MANILA", 50),
+            ("ANDABUEN", 150),
+            ("APAYAO", 50),
+            ("HONGKONG CHAPTER", 20),
+        ]
+        found_parishes = []
+        for r in range(1, ws_pwr.max_row + 1):
+            if ws_pwr.cell(r, 1).value == "PARISH:":
+                p_name = ws_pwr.cell(r, 2).value
+                # Find ADULTS header row and TOTAL: / AVERAGE: rows
+                adults_r = None
+                tot_r = None
+                avg_r = None
+                for rr in range(r + 1, ws_pwr.max_row + 1):
+                    if adults_r is None and ws_pwr.cell(rr, 2).value == "ADULTS":
+                        adults_r = rr
+                    elif ws_pwr.cell(rr, 1).value == "TOTAL:":
+                        tot_r = rr
+                        avg_r = rr + 1
+                        break
+                self.assertIsNotNone(adults_r)
+                self.assertIsNotNone(tot_r)
+                self.assertEqual(ws_pwr.cell(avg_r, 1).value, "AVERAGE:")
+                blank_cnt = (tot_r - 1) - adults_r
+                found_parishes.append((p_name, blank_cnt))
+                # Verify all rows between adults_r+1 and tot_r-1 are 100% blank
+                for br in range(adults_r + 1, tot_r):
+                    for bc in range(1, 27):
+                        self.assertIsNone(ws_pwr.cell(br, bc).value)
+
+        self.assertEqual(found_parishes, expected_capacities)
+
+        # Verify PARISH MONITORING REPORT formulas have NO "K-" in Mass (3), Pampamilya (4), Online (5), Adal (8)
+        for pmr_r in (8, 10, 12, 14, 16, 18, 20, 22, 24):
+            for c_ay in (3, 4, 5, 8):
+                f_str = str(ws_pmr.cell(pmr_r, c_ay).value or "")
+                self.assertIn('"A-"', f_str)
+                self.assertIn('"Y-"', f_str)
+                self.assertNotIn('"K-"', f_str)
+            self.assertIn('"Y-"', str(ws_pmr.cell(pmr_r, 6).value or ""))
+            self.assertIn('"K-"', str(ws_pmr.cell(pmr_r, 7).value or ""))
+
+        # Verify all 10 Per-Parish 12-Month Workbooks in pwr_2027_parish_templates.tar.xz
+        with open("parish_templates_2027/pwr_2027_parish_templates.tar.xz", "rb") as _f_xz:
+            raw_tar = lzma.decompress(_f_xz.read())
+        key_to_cap = {
+            "LIPAY": 150, "MALANAS": 50, "POBLACION": 50, "DUPLAS": 50, "SANTIAGO": 50,
+            "CABA": 50, "MANILA": 50, "ANDABUEN": 150, "APAYAO": 50, "HONGKONG": 20,
+        }
+        for p_key, exp_cap in key_to_cap.items():
+            zbuf = io.BytesIO()
+            pfx = f"{p_key}/"
+            with tarfile.open(fileobj=io.BytesIO(raw_tar), mode="r") as tf:
+                with zipfile.ZipFile(zbuf, "w") as zf:
+                    for m in tf.getmembers():
+                        if m.name.startswith(pfx):
+                            zf.writestr(m.name[len(pfx):], tf.extractfile(m).read())
+            wb_p = openpyxl.load_workbook(io.BytesIO(zbuf.getvalue()), data_only=False)
+            self.assertEqual(len(wb_p.sheetnames), 12)
+            ws_jan = wb_p["JANUARY"]
+            # Check 1st Week block capacity + TOTAL: and AVERAGE:
+            self.assertEqual(ws_jan.cell(21 if p_key != "HONGKONG" else 17, 2).value, "ADULTS")
+            first_tot_r = (21 if p_key != "HONGKONG" else 17) + exp_cap + 1
+            self.assertEqual(ws_jan.cell(first_tot_r, 1).value, "TOTAL:")
+            self.assertEqual(ws_jan.cell(first_tot_r + 1, 1).value, "AVERAGE:")
+
+        with open("app.py", "r", encoding="utf-8") as f:
+            app_src = f.read()
+        self.assertIn('"Kids Fell.": st.column_config.CheckboxColumn("Kids Fellowship", default=False)', app_src)
+        self.assertIn('"LIPAY": {0: "ADULTS", 61: "YOUTHS", 87: "KIDS"}', app_src)
+
+
+
+    def test_v37_rev33_zero_undefined_variables_and_wb_pwr_live_fix(self):
+        """Verify v37_rev33:
+        1. Zero undefined variable references (NameError) across all scopes of app.py, ui_components.py, and visitor_attendance.py.
+        2. wb_pwr_live is properly initialized inside the _PWR_CONSOLIDATION_MEMO block in render_weekly_report_page().
+        3. OFFICIAL_CENSUS_MASTER_SPREADSHEET_URL and CENSUS_MASTER_WORKBOOK_ID ('12u2EioMKV6uiujuBf_M3qCHqRGbKrQ5g') remain untouched."""
+        import ast, builtins
+
+        with open("app.py", "r", encoding="utf-8") as f:
+            app_src = f.read()
+        self.assertIn(
+            'OFFICIAL_CENSUS_MASTER_SPREADSHEET_URL = "https://docs.google.com/spreadsheets/d/12u2EioMKV6uiujuBf_M3qCHqRGbKrQ5g/edit?usp=drive_link&ouid=107511419052324683693&rtpof=true&sd=true"',
+            app_src,
+        )
+        self.assertIn('CENSUS_MASTER_WORKBOOK_ID = get_secret("CENSUS_MASTER_WORKBOOK_ID", "12u2EioMKV6uiujuBf_M3qCHqRGbKrQ5g")', app_src)
+        self.assertNotIn("normalize_parish_match(x, upload_parish)", app_src)
+
+        builtin_names = set(dir(builtins)) | {"__file__", "__name__", "__doc__", "__package__"}
+
+        def collect_targets(node, target_set):
+            if isinstance(node, ast.Name):
+                target_set.add(node.id)
+            elif isinstance(node, (ast.Tuple, ast.List)):
+                for elt in node.elts:
+                    collect_targets(elt, target_set)
+            elif isinstance(node, ast.Starred):
+                collect_targets(node.value, target_set)
+
+        class DefCollector(ast.NodeVisitor):
+            def __init__(self):
+                self.defs = set()
+            def visit_FunctionDef(self, node): self.defs.add(node.name)
+            def visit_AsyncFunctionDef(self, node): self.defs.add(node.name)
+            def visit_ClassDef(self, node): self.defs.add(node.name)
+            def visit_Assign(self, node):
+                for t in node.targets: collect_targets(t, self.defs)
+            def visit_AnnAssign(self, node): collect_targets(node.target, self.defs)
+            def visit_AugAssign(self, node): collect_targets(node.target, self.defs)
+            def visit_For(self, node):
+                collect_targets(node.target, self.defs)
+                for s in node.body + node.orelse: self.visit(s)
+            def visit_With(self, node):
+                for item in node.items:
+                    if item.optional_vars: collect_targets(item.optional_vars, self.defs)
+                for s in node.body: self.visit(s)
+            def visit_Import(self, node):
+                for alias in node.names: self.defs.add((alias.asname or alias.name).split(".")[0])
+            def visit_ImportFrom(self, node):
+                for alias in node.names: self.defs.add(alias.asname or alias.name)
+            def visit_ExceptHandler(self, node):
+                if node.name: self.defs.add(node.name)
+                for s in node.body: self.visit(s)
+            def visit_NamedExpr(self, node): collect_targets(node.target, self.defs)
+
+        for fname in ("app.py", "ui_components.py", "visitor_attendance.py"):
+            with open(fname, "r", encoding="utf-8") as fh:
+                src = fh.read()
+            tree = ast.parse(src, filename=fname)
+            top_c = DefCollector()
+            for stmt in tree.body:
+                if not isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    top_c.visit(stmt)
+                else:
+                    top_c.defs.add(stmt.name)
+            mod_defs = set(builtin_names) | top_c.defs
+            undef = []
+
+            def check_scope(node, parent_scopes):
+                local_defs = set()
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    for arg in (node.args.posonlyargs + node.args.args + node.args.kwonlyargs):
+                        local_defs.add(arg.arg)
+                    if node.args.vararg: local_defs.add(node.args.vararg.arg)
+                    if node.args.kwarg: local_defs.add(node.args.kwarg.arg)
+
+                class LocalC(DefCollector):
+                    def visit_Global(self, n):
+                        for nm in n.names: self.defs.add(nm)
+                    def visit_Nonlocal(self, n):
+                        for nm in n.names: self.defs.add(nm)
+
+                lc = LocalC()
+                for ch in ast.iter_child_nodes(node):
+                    if not isinstance(ch, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                        lc.visit(ch)
+                    else:
+                        lc.defs.add(ch.name)
+                vis = parent_scopes | local_defs | lc.defs
+
+                def walk_loads(n, cur_vis):
+                    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n is not node:
+                        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                            for d in n.args.defaults + [x for x in n.args.kw_defaults if x is not None]:
+                                walk_loads(d, cur_vis)
+                        check_scope(n, cur_vis)
+                        return
+                    if isinstance(n, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
+                        c_defs = set()
+                        for gen in n.generators:
+                            collect_targets(gen.target, c_defs)
+                        n_vis = cur_vis | c_defs
+                        for gen in n.generators:
+                            walk_loads(gen.iter, cur_vis)
+                            for if_c in gen.ifs:
+                                walk_loads(if_c, n_vis)
+                        if isinstance(n, ast.DictComp):
+                            walk_loads(n.key, n_vis)
+                            walk_loads(n.value, n_vis)
+                        else:
+                            walk_loads(n.elt, n_vis)
+                        return
+                    if isinstance(n, ast.Lambda):
+                        l_defs = {a.arg for a in (n.args.posonlyargs + n.args.args + n.args.kwonlyargs)}
+                        if n.args.vararg: l_defs.add(n.args.vararg.arg)
+                        if n.args.kwarg: l_defs.add(n.args.kwarg.arg)
+                        for d in n.args.defaults + [x for x in n.args.kw_defaults if x is not None]:
+                            walk_loads(d, cur_vis)
+                        walk_loads(n.body, cur_vis | l_defs)
+                        return
+                    if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load):
+                        if n.id not in cur_vis:
+                            undef.append((n.lineno, n.id))
+                    for ch in ast.iter_child_nodes(n):
+                        walk_loads(ch, cur_vis)
+
+                walk_loads(node, vis)
+
+            check_scope(tree, mod_defs)
+            self.assertEqual(undef, [], f"Undefined variables in {fname}: {undef}")
+
+
+
+    def test_v37_rev34_outreach_links_devotional_sync_baptismal_templates_and_memory_optimization(self):
+        """Verifies all 6 v37_rev34 fixes:
+        1. Outreach links (1KbGaGTSszYkNcAronIeJiAmdrA-Ryfzk & 1FZLr3gFvU-YXWJMTrRkOqJ2X0hTAaQ3rRerX9cdUIb8) are pre-registered and never blocked by obsolete_ids.
+        2. Devotional Google Drive destination links in render_devotional_dashboard_portal are restricted to Master Admin (if is_master:).
+        3. StreamlitWidgetAlreadyInstantiatedError on dev_dash_month_sel is fixed via _pending_dev_dash_nav.
+        4. Devotional records submitted for any week/month sync into Parish Weekly Report DB (has_data=True, canonical week key) and PWR Excel (DEVOTION + PARISH MONITORING REPORT Devotion Pax + Remarks) without KeyError.
+        5. Sacramental Certificate multi-template engine, template selector on new baptism & certificate copy, and Google Drive template manager work cleanly.
+        6. Fast read-only openpyxl sheet reader replaces 570MB pd.ExcelFile and load_weekly_monitoring_records avoids repeated deepcopy.
+        """
+        with open("app.py", "r", encoding="utf-8") as f:
+            app_src = f.read()
+        with open("baptismal_app.py", "r", encoding="utf-8") as f:
+            bap_src = f.read()
+
+        # 1. Outreach Google Drive Folder & Spreadsheet links
+        self.assertIn('OUTREACH_UPLOAD_FOLDER_ID = get_secret("OUTREACH_UPLOAD_FOLDER_ID", "1KbGaGTSszYkNcAronIeJiAmdrA-Ryfzk")', app_src)
+        self.assertIn("https://drive.google.com/drive/folders/1KbGaGTSszYkNcAronIeJiAmdrA-Ryfzk?usp=drive_link", app_src)
+        self.assertIn("https://docs.google.com/spreadsheets/d/1FZLr3gFvU-YXWJMTrRkOqJ2X0hTAaQ3rRerX9cdUIb8/edit?usp=drive_link", app_src)
+
+        # 2. Devotional Google Drive destination links restricted to Master Admin Only & _pending_dev_dash_nav widget guard
+        self.assertIn('if "_pending_dev_dash_nav" in st.session_state:', app_src)
+        self.assertIn('st.session_state["_pending_dev_dash_nav"] = (next_mw[0], next_mw[1])', app_src)
+        self.assertIn("Google Drive Destination (Master Admin Only):", app_src)
+
+        # 3. Devotional-to-Weekly-Report sync across all weeks & months
+        self.assertIn("def _canonicalize_week_label_2027(", app_src)
+        self.assertIn("def has_submitted_devotional_record(", app_src)
+        self.assertIn('existing["devotion_summary_text"] =', app_src)
+        self.assertIn('set_excel_cell_safely(ws, r_idx + 1, 12, f"Devotion Pax: {_dev_pax_tot}", preserve_formula=True)', app_src)
+
+        # 4. Sacramental Certificate Templates & Template Selector
+        from templates.baptismal_certificate import (
+            OFFICIAL_BAPTISMAL_CERTIFICATE_TEMPLATES,
+            build_official_baptismal_certificate_excel_template_bytes,
+            populate_custom_drive_excel_baptismal_template,
+            render_baptismal_certificate_html_preview,
+            render_baptismal_certificate_pdf,
+        )
+        self.assertGreaterEqual(len(OFFICIAL_BAPTISMAL_CERTIFICATE_TEMPLATES), 5)
+        sample_rec = {
+            "Parish": "Lipay Norte Parish",
+            "Name of the Child": "Juan Dela Cruz",
+            "Date of Baptism": "January 10, 2027",
+            "Date of Birth": "December 1, 2026",
+            "Name of the Father": "Pedro Dela Cruz",
+            "Name of the Mother": "Maria Santos",
+            "Sponsors": "Jose Rizal, Gabriela Silang",
+            "Officiating Priest": "Rev. Fr. Jerald Claro",
+            "Book Number": "9",
+            "Page Number": "101",
+            "Cura Parocco": "Rev. Fr. Jerald Claro",
+        }
+        for tpl_k in ("TEMPLATE_1_CLASSIC_GOLD_NAVY", "TEMPLATE_2_EMERALD_SANCTUARY", "TEMPLATE_3_ROYAL_PARCHMENT_27", "TEMPLATE_4_MODERN_FORMAL"):
+            pdf_b = render_baptismal_certificate_pdf(sample_rec, "CTG-CERT-TEST", "2027-01-10", template_key=tpl_k)
+            self.assertTrue(pdf_b.startswith(b"%PDF-"))
+            html_prev = render_baptismal_certificate_html_preview(sample_rec, "CTG-CERT-TEST", "2027-01-10", template_key=tpl_k)
+            self.assertIn("Juan Dela Cruz", html_prev)
+        blank_xlsx = build_official_baptismal_certificate_excel_template_bytes()
+        filled_xlsx = populate_custom_drive_excel_baptismal_template(blank_xlsx, sample_rec, "CTG-CERT-TEST", "2027-01-10")
+        self.assertGreater(len(filled_xlsx), 5000)
+        self.assertIn("🎨 Pumili ng Baptismal Certificate Template", bap_src)
+        self.assertIn("Sacramental Certificate Template Manager", bap_src)
+
+        # 5. Memory optimization checks
+        self.assertIn("def _read_excel_sheet_fast_readonly(", app_src)
+        self.assertIn('return dict(_GLOBAL_WEEKLY_REPORTS_MEMO["db"])', app_src)
 
 
 if __name__ == "__main__":

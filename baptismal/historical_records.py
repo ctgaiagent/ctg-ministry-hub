@@ -264,6 +264,35 @@ class HistoricalRecordsService:
             tuple(params + [int(page_size), offset]),
         )
         results: List[Dict[str, Any]] = []
+        if int(page) == 1:
+            try:
+                new_rows = self.db.fetch_all(
+                    "SELECT record_id, parish, payload_json FROM new_baptism_registrations ORDER BY created_at DESC LIMIT 200"
+                )
+                for nr in new_rows or []:
+                    np_str = str(nr.get("parish") or "").lower()
+                    if not include_excluded_source_records and ("hong kong" in np_str or "hongkong" in np_str):
+                        continue
+                    n_rid = str(nr.get("record_id") or "")
+                    n_raw = str(nr.get("payload_json") or "{}")
+                    if rid_q and rid_q.lower() not in n_rid.lower():
+                        continue
+                    if kw and (kw not in n_raw.lower() and kw not in n_rid.lower()):
+                        continue
+                    n_parsed = json.loads(n_raw)
+                    flt_ok = True
+                    for f_key, f_val in (filters or {}).items():
+                        fv = str(f_val or "").strip().lower()
+                        if fv and fv not in str(n_parsed.get(f_key, "")).lower():
+                            flt_ok = False
+                            break
+                    if flt_ok:
+                        n_parsed["Record ID"] = n_rid
+                        n_parsed["_source_row"] = 0
+                        results.append(n_parsed)
+                        total_cnt += 1
+            except Exception:
+                pass
         for r in rows:
             parsed = json.loads(r["raw_json"])
             parsed["Record ID"] = r["record_id"]
