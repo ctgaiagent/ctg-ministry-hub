@@ -337,6 +337,20 @@ class VisitorAttendanceService:
                 data_map = {}
 
         if not data_map:
+            try:
+                self.db.execute(
+                    "DELETE FROM visitor_attendance_records WHERE visitor_id LIKE %s OR visitor_id LIKE %s OR encoded_by IN (%s, %s)",
+                    ("VIS-PWR-%", "VIS-INA-%", "weekly_report_auto_sync", "weekly_report_inactive_sync"),
+                )
+            except Exception:
+                pass
+            try:
+                InactiveAttendanceService(db=self.db, audit=self.audit).sync_inactive_from_weekly_reports(
+                    weekly_records_path=weekly_records_path,
+                    weekly_records_dict={},
+                )
+            except Exception:
+                pass
             return 0
 
         synced_count = 0
@@ -1839,6 +1853,13 @@ class InactiveAttendanceService:
                 data_map = {}
 
         if not data_map:
+            try:
+                self.db.execute(
+                    "DELETE FROM inactive_attendance_records WHERE inactive_id LIKE %s OR encoded_by = %s",
+                    ("INA-PWR-%", "weekly_report_inactive_sync"),
+                )
+            except Exception:
+                pass
             return 0
 
         synced_count = 0
@@ -2809,3 +2830,16 @@ def render_inactive_attendance_portal(db: Optional[DatabaseManager] = None) -> N
                     )
                     st.success("✅ Inactive Attendance settings updated!")
                     st.rerun()
+
+
+def reset_all_visitor_and_inactive_attendance_records(db_path: Optional[str] = None) -> Tuple[int, int]:
+    """Clears all uploaded/saved records in Visitor Attendance and Inactive Attendance tables
+    (part of 1. Parish Operations & Reports reset) without touching any Sacramental or Census records."""
+    svc = VisitorAttendanceService(db=DatabaseManager(db_path) if db_path else None)
+    db = svc.db
+    vis_rows = db.fetch_all("SELECT visitor_id FROM visitor_attendance_records")
+    ina_rows = db.fetch_all("SELECT * FROM inactive_attendance_records")
+    db.execute("DELETE FROM visitor_attendance_records")
+    db.execute("DELETE FROM inactive_attendance_records")
+    return len(vis_rows), len(ina_rows)
+

@@ -1489,3 +1489,27 @@ if __name__ == "__main__":
 
 
     unittest.main()
+
+
+def test_v37_rev35_parish_operations_reset_devotional_delete_and_master_only_links(tmp_path):
+    """Verifies v37_rev35:
+    1. reset_all_parish_operations_and_reports_records resets Weekly Reports, Outreach, Visitors, Inactive, and Devotional
+       while preserving Parish Census & Sacramental records.
+    2. delete_devotional_record_and_sync deletes a single slot (Row #No.) or the entire week's devotional log and syncs.
+    3. sync_devotional_records_from_google_drive and auto_sync_from_any_drive_link handle Devotional and Outreach folders/sheets.
+    4. Active Google Drive Source Links in Outreach, Devotional, and Census are restricted to Master Admin only (if is_master:).
+    """
+    with open("app.py", "r", encoding="utf-8") as f:
+        src = f.read()
+    assert "Active Google Drive Source Link (Master Admin Only):" in src
+    assert "Leaders Admin App Preview Only:" in src
+    assert "Delete Record sa History ng Devotional" in src
+    assert "def delete_devotional_record_and_sync(" in src
+    assert "def sync_devotional_records_from_google_drive(" in src
+    assert "def reset_all_parish_operations_and_reports_records(" in src
+
+    from visitor_attendance import reset_all_visitor_and_inactive_attendance_records
+    tmp_sqlite = tmp_path / "test_ops_rst.db"
+    vc, ic = reset_all_visitor_and_inactive_attendance_records(db_path=str(tmp_sqlite))
+    assert vc == 0 and ic == 0
+

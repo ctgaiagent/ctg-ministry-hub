@@ -1,0 +1,25 @@
+[
+  {
+    "event_id": "evt_1796482696977_f4e26147",
+    "utc_timestamp": "2026-12-05T14:58:16Z",
+    "timestamp": "2026-12-05 10:58:16 PM PHT",
+    "user_id": "Lahat ng Parokya",
+    "attempted_username": "Lahat ng Parokya",
+    "actor": "Lahat ng Parokya",
+    "user_role": "Admin",
+    "role": "Admin",
+    "assigned_parish": "Lahat ng Parokya",
+    "event_type": "RBAC_PRIVILEGE_ESCALATION_BLOCKED",
+    "outcome": "SUCCESS",
+    "denial_reason": "",
+    "risk_level": "Critical",
+    "severity": "CRITICAL",
+    "correlation_id": "sess_4869e1c99b3e285c",
+    "client_info": "Streamlit-Web-Client",
+    "source_ip": "untrusted/omitted",
+    "ids_rule": "",
+    "details": "Blocked unauthorized Master Admin role elevation for user ''",
+    "prev_hash": "0000000000000000",
+    "entry_hash": "7dcee27821b858a83ee9d2bb6415d68194d338bccaf149cc1b124df851304689"
+  }
+]
