@@ -17869,9 +17869,9 @@ def render_weekly_report_page():
             _non_active_census_names_up = set()
             try:
                 if master_members_df is not None and not master_members_df.empty and "Parish" in master_members_df.columns:
-                    _p_all_c = master_members_df[master_members_df["Parish"].astype(str).apply(lambda x: normalize_parish_match(x, upload_parish))]
+                    _p_all_c = master_members_df[master_members_df["Parish"].astype(str).apply(lambda x: normalize_parish_match(x, v_parish))]
                     for _, _r_c in _p_all_c.iterrows():
-                        if not _is_member_row_active_for_weekly_report(_r_c, upload_parish):
+                        if not _is_member_row_active_for_weekly_report(_r_c, v_parish):
                             _fn_na = str(_r_c.get("Full Name", "") or "").strip().upper()
                             if _fn_na:
                                 _non_active_census_names_up.add(_fn_na)
@@ -20143,12 +20143,22 @@ def render_weekly_report_page():
             # Memoize the populated 13-sheet download bytes so wb_pwr_live.save() only runs when data actually changes!
             _pwr_memo_key = (hashlib.md5(raw_pwr_wb_bytes).hexdigest() if raw_pwr_wb_bytes else "", len(db_live), str(selected_year))
             if _PWR_CONSOLIDATION_MEMO.get("key") != _pwr_memo_key:
+                try:
+                    wb_pwr_live = (
+                        openpyxl.load_workbook(io.BytesIO(raw_pwr_wb_bytes), data_only=False)
+                        if raw_pwr_wb_bytes
+                        else _build_clean_pwr_2027_consolidation_workbook()
+                    )
+                except Exception:
+                    wb_pwr_live = _build_clean_pwr_2027_consolidation_workbook()
                 for m_u, p_map_u in all_year_computed_cache.items():
                     if m_u in wb_pwr_live.sheetnames:
                         ws_u = wb_pwr_live[m_u]
                         for p_full, r_list_u in p_map_u.items():
                             for r_item in r_list_u:
                                 r_ex = r_item["excel_row"]
+                                if r_item.get("TOTAL MEMBERS") is not None:
+                                    ws_u.cell(r_ex, 10).value = int(r_item["TOTAL MEMBERS"])
                                 for w_i, wk_k in enumerate(["W-1", "W-2", "W-3", "W-4", "W-5"]):
                                     wv = r_item[wk_k]
                                     ws_u.cell(r_ex, 2 + w_i).value = int(wv) if wv is not None else None
