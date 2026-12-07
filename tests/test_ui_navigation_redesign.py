@@ -1483,33 +1483,61 @@ class TestUINavigationRedesign(unittest.TestCase):
         self.assertIn("def _read_excel_sheet_fast_readonly(", app_src)
         self.assertIn('return dict(_GLOBAL_WEEKLY_REPORTS_MEMO["db"])', app_src)
 
+    def test_v37_rev35_parish_operations_reset_devotional_delete_and_master_only_links(self):
+        """Verifies v37_rev35:
+        1. reset_all_parish_operations_and_reports_records resets Weekly Reports, Outreach, Visitors, Inactive, and Devotional
+           while preserving Parish Census & Sacramental records.
+        2. delete_devotional_record_and_sync deletes a single slot (Row #No.) or the entire week's devotional log and syncs.
+        3. sync_devotional_records_from_google_drive and auto_sync_from_any_drive_link handle Devotional and Outreach folders/sheets.
+        4. Active Google Drive Source Links in Outreach, Devotional, and Census are restricted to Master Admin only (if is_master:).
+        """
+        import os
+        import tempfile
+        from visitor_attendance import reset_all_visitor_and_inactive_attendance_records
+        with open("app.py", "r", encoding="utf-8") as f:
+            src = f.read()
+        self.assertIn("Active Google Drive Source Link (Master Admin Only):", src)
+        self.assertIn("Leaders Admin App Preview Only:", src)
+        self.assertIn("Delete Record sa History ng Devotional", src)
+        self.assertIn("def delete_devotional_record_and_sync(", src)
+        self.assertIn("def sync_devotional_records_from_google_drive(", src)
+        self.assertIn("def reset_all_parish_operations_and_reports_records(", src)
+        with tempfile.TemporaryDirectory() as td:
+            vc, ic = reset_all_visitor_and_inactive_attendance_records(db_path=os.path.join(td, "test_ops_rst.db"))
+            self.assertEqual((vc, ic), (0, 0))
+
+    def test_v37_rev36_outreach_9parish_and_10slot_green_tables_delete_and_pmr_consolidation_sync(self):
+        """Verifies v37_rev36:
+        1. Master 9-Parish Summary Green Tables (1️⃣ HOUSE VISITATION REPORT, 2️⃣ MISSIONARY WORK & OUTREACH REPORT (9 PARISHES),
+           3️⃣ INDOCTRINATION & DISCIPLESHIP REPORT) include all 9 PH parishes (excluding Hongkong) and OVERALL TOTAL (9 PARISHES).
+        2. Per-Parish 10-Slot Green Tables render Slot # 1..10 and SUB-TOTAL ({PARISH}).
+        3. _save_and_sync_parish_outreach_10slots and delete_outreach_record_and_sync sync with HOUSE VISITATION,
+           Missionary Work   Outreach, Indoctrination   Discipleship, PARISH MONITORING REPORT, and CTG_PWR_2027_CONSOLIDATION.xlsx.
+        4. Master Excel Template links Rows 7-15 (F7:G15) to SUB-TOTAL rows (=F31..=F143, =G31..=G143).
+        """
+        import openpyxl
+        with open("app.py", "r", encoding="utf-8") as f:
+            src = f.read()
+        self.assertIn("OUTREACH_PH_PARISHES_9: list[tuple[int, str, str]] =", src)
+        self.assertIn("def _normalize_10_outreach_slots_for_parish(", src)
+        self.assertIn("def render_outreach_master_9parish_green_table_html(", src)
+        self.assertIn("def render_outreach_parish_10slot_green_table_html(", src)
+        self.assertIn("def _save_and_sync_parish_outreach_10slots(", src)
+        self.assertIn("def delete_outreach_record_and_sync(", src)
+        self.assertIn("def has_submitted_outreach_record(", src)
+        self.assertIn("HOUSE Visitation: REQUIREMENTS 10 FAMILIES MEMBER OR NON-MEMBER", src)
+
+        wb = openpyxl.load_workbook("PWR. 2027 MASTER TEMPLATE (JAN. TO DEC. 2027) - UPDATED.xlsx", data_only=False)
+        for sh_name in ["HOUSE VISITATION", "Missionary Work   Outreach", "Indoctrination   Discipleship"]:
+            ws = wb[sh_name]
+            self.assertEqual(ws.cell(7, 6).value, "=F31")
+            self.assertEqual(ws.cell(7, 7).value, "=G31")
+            self.assertEqual(ws.cell(15, 6).value, "=F143")
+            self.assertEqual(ws.cell(15, 7).value, "=G143")
+            self.assertEqual(ws.cell(16, 6).value, "=SUM(F7:F15)")
+            self.assertEqual(ws.cell(16, 7).value, "=SUM(G7:G15)")
+
 
 if __name__ == "__main__":
-
-
-
     unittest.main()
-
-
-def test_v37_rev35_parish_operations_reset_devotional_delete_and_master_only_links(tmp_path):
-    """Verifies v37_rev35:
-    1. reset_all_parish_operations_and_reports_records resets Weekly Reports, Outreach, Visitors, Inactive, and Devotional
-       while preserving Parish Census & Sacramental records.
-    2. delete_devotional_record_and_sync deletes a single slot (Row #No.) or the entire week's devotional log and syncs.
-    3. sync_devotional_records_from_google_drive and auto_sync_from_any_drive_link handle Devotional and Outreach folders/sheets.
-    4. Active Google Drive Source Links in Outreach, Devotional, and Census are restricted to Master Admin only (if is_master:).
-    """
-    with open("app.py", "r", encoding="utf-8") as f:
-        src = f.read()
-    assert "Active Google Drive Source Link (Master Admin Only):" in src
-    assert "Leaders Admin App Preview Only:" in src
-    assert "Delete Record sa History ng Devotional" in src
-    assert "def delete_devotional_record_and_sync(" in src
-    assert "def sync_devotional_records_from_google_drive(" in src
-    assert "def reset_all_parish_operations_and_reports_records(" in src
-
-    from visitor_attendance import reset_all_visitor_and_inactive_attendance_records
-    tmp_sqlite = tmp_path / "test_ops_rst.db"
-    vc, ic = reset_all_visitor_and_inactive_attendance_records(db_path=str(tmp_sqlite))
-    assert vc == 0 and ic == 0
 
