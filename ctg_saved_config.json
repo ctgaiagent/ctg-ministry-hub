@@ -1,9 +1,20 @@
 {
-  "DELETED_OUTREACH_DRIVE_ROW_SIGS": [],
+  "DELETED_OUTREACH_DRIVE_ROW_SIGS": [
+    "2026-12-06 16:05:22",
+    "2026-12-06 16:05:22|Malanas Parish|House Visitation|Mylene Padilla, John Mark Padilla, Judy||",
+    "2026-12-06 16:05:22|Malanas Parish||Mylene Padilla, John Mark Padilla, Judy||",
+    "2026-12-06 16:09:20",
+    "2026-12-06 16:09:20|Malanas Parish|Missionary Work||Judy Padilla Sr.|",
+    "2026-12-06 16:09:20|Malanas Parish|||Judy Padilla Sr.|",
+    "2026-12-06 16:13:03",
+    "2026-12-06 16:13:03|Malanas Parish|Indoctrination|||Judy Padilla Sr.",
+    "2026-12-06 16:13:03|Malanas Parish||||Judy Padilla Sr."
+  ],
   "SAVED_PERFORMANCE_REPORTS": {},
   "_v37_rev35_parish_operations_reset_done": true,
   "_v37_rev37_parish_operations_reset_done": true,
   "_v37_rev38_parish_operations_reset_done": true,
   "_v37_rev39_outreach_sigs_restored": true,
-  "_outreach_auto_pull_paused_after_reset": false
+  "_outreach_auto_pull_paused_after_reset": false,
+  "_v37_rev40_parish_operations_and_notifications_reset_done": true
 }

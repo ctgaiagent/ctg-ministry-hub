@@ -1973,5 +1973,47 @@ class TestUINavigationRedesign(unittest.TestCase):
             self.assertEqual(jan_rec["ind_slots"][0]["names"], "Judy Padilla Sr.")
 
 
+
+    def test_v37_rev40_remove_adjust_attendance_outreach_summary_readable_remarks_combined_visitor_inactive_and_clean_reset(self):
+        """Verifies v37_rev40:
+        1. 'Adjust Weekly Attendance & Auto-Sync Active Roster to Google Drive' is completely removed from app.py.
+        2. 'Interactive 10-Slot Direct Editor & Submission Form' is replaced with '📊 Summary ng House Visitation, Missionary Work, Indoctrination & Buong Remarks'
+           (render_outreach_full_summary_and_readable_remarks_html) with wrapped full-text remarks and a TOTAL SUMMARY row at the bottom.
+        3. Visitors Attendance and Inactive Attendance are combined via render_combined_visitors_and_inactive_summary_portal showing ONLY:
+           - 1. Summary Record para sa Lahat ng Weeks & Buwan sa Buong Taon ng 2027 ({p_up} — Jan–Dec 2027) — 🧑‍🤝‍🧑 Visitors Attendance
+           - 2. Summary Record para sa Lahat ng Weeks & Buwan sa Buong Taon ng 2027 ({p_up} — Jan–Dec 2027) — 🟡 Inactive Attendance
+           with NO 'Pumili ng Saklaw (Buong Taon ng 2027 o Partikular na Buwan):', ONLY Parokya (PARISH):, Buwan (2027):, Linggo (WEEK):, DATE (MM-DD-YY):,
+           and a TOTAL row at the bottom of each summary.
+        4. All old test records and old notifications (ctg_live_notifications.json) are cleared on reset.
+        """
+        with open("app.py", "r", encoding="utf-8") as f:
+            app_src = f.read()
+        with open("visitor_attendance.py", "r", encoding="utf-8") as vf:
+            vis_src = vf.read()
+
+        # 1. Verify 'Adjust Weekly Attendance & Auto-Sync Active Roster to Google Drive' is removed
+        self.assertNotIn("Adjust Weekly Attendance & Auto-Sync Active Roster to Google Drive", app_src)
+
+        # 2. Verify 'Interactive 10-Slot Direct Editor & Submission Form' is replaced by Summary & Readable Remarks
+        self.assertNotIn("✏️ Interactive 10-Slot Direct Editor & Submission Form", app_src)
+        self.assertIn("def render_outreach_full_summary_and_readable_remarks_html(", app_src)
+        self.assertIn("📊 Summary ng House Visitation, Missionary Work, Indoctrination & Buong Remarks", app_src)
+        self.assertIn("TOTAL SUMMARY (", app_src)
+
+        # 3. Verify Combined Visitors & Inactive Attendance Summary Portal with NO 'Pumili ng Saklaw' and TOTAL row at bottom
+        self.assertIn("def render_combined_visitors_and_inactive_summary_portal(", vis_src)
+        self.assertNotIn("Pumili ng Saklaw (Buong Taon ng 2027 o Partikular na Buwan):", vis_src)
+        self.assertIn('"🏛️ Parokya (PARISH):"', vis_src)
+        self.assertIn('"📅 Buwan (2027):"', vis_src)
+        self.assertIn('"🗓️ Linggo (WEEK):"', vis_src)
+        self.assertIn('"📆 DATE (MM-DD-YY):"', vis_src)
+        self.assertIn('f"{section_number}. Summary Record para sa Lahat ng Weeks & Buwan sa Buong Taon ng 2027 ({p_up} — Jan–Dec 2027) — {mode_badge}"', vis_src)
+        self.assertIn('"No.": "TOTAL"', vis_src)
+
+        # 4. Verify Notifications reset & 2026-12-06 old test row signatures hidden on reset
+        self.assertIn('cleared_summary.append("Live Notifications (0 notifications)")', app_src)
+        self.assertIn('"_v37_rev40_parish_operations_and_notifications_reset_done"', app_src)
+
+
 if __name__ == "__main__":
     unittest.main()

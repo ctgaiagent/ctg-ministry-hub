@@ -1370,6 +1370,15 @@ def _build_2027_full_year_person_attendance_summary_rows(
 
                 rows_out.append({
                     "_month": m_it,
+                    "_week": w_it,
+                    "_date": sat_dt,
+                    "_is_first_time": (visit_no == 1),
+                    "_mass": 1 if int(it.get("mass", 0) or 0) > 0 else 0,
+                    "_pampamilya": 1 if int(it.get("pampamilya", 0) or 0) > 0 else 0,
+                    "_online": 1 if int(it.get("online", 0) or 0) > 0 else 0,
+                    "_youth": 0 if is_hk else (1 if int(it.get("youth", 0) or 0) > 0 else 0),
+                    "_kids": 0 if is_hk else (1 if int(it.get("kids", 0) or 0) > 0 else 0),
+                    "_adal": 1 if int(it.get("adal", 0) or 0) > 0 else 0,
                     "Pangalan (Name)": disp_name,
                     "Ministry Areas na Dinaluhan": areas_str,
                     "Petsa ng Pagdalo (Date & Week)": f"{sat_dt} ({m_it} — {w_it})",
@@ -1390,65 +1399,228 @@ def _render_weekly_attendance_summary_auto_calculated_card(
     mode: str = "visitors",
     live_current_items: Optional[List[Dict[str, Any]]] = None,
     key_prefix: str = "sum2027",
+    section_number: int = 1,
 ) -> None:
     """Renders the focused 2027 All-Weeks & All-Months Summary Record (WEEKLY ATTENDANCE SUMMARY (AUTO-CALCULATED)):
-    Shows ONLY Name, Ministry Areas Attended, Date Attended, and Auto-Detected First-Time vs Returning status."""
+    Shows ONLY Name, Ministry Areas Attended, Date Attended, and Auto-Detected First-Time vs Returning status,
+    without 'Pumili ng Saklaw' and with a TOTAL row & Total Summary bar at the bottom of each summary."""
     if st is None:
         return
-    _, _, all_db = _load_weekly_report_entry_for_grid(parish_name or str(rec.get("parish") or "Lipay Norte Parish"), current_month, current_week)
+    eff_month_for_load = current_month if current_month in MONTHS_2027_LIST else "January"
+    eff_week_for_load = current_week if current_week in WEEKS_2027_LIST else "1st Week"
+    _, _, all_db = _load_weekly_report_entry_for_grid(
+        parish_name or str(rec.get("parish") or "Lipay Norte Parish"),
+        eff_month_for_load,
+        eff_week_for_load,
+    )
     p_up = "HONGKONG PARISH" if (is_hk or "HONG" in str(parish_name or rec.get("parish", "")).upper()) else (str(parish_name or rec.get("parish") or "LIPAY NORTE PARISH").upper())
+    mode_badge = "🧑‍🤝‍🧑 Visitors Attendance" if mode == "visitors" else "🟡 Inactive Attendance"
 
-    with st.expander(f"📊 Summary Record para sa Lahat ng Weeks & Buwan sa Buong Taon ng 2027 ({p_up} — Jan–Dec 2027)", expanded=True):
-        scope_opts = [
-            "🗓️ Buong Taon ng 2027 — Lahat ng Weeks & Buwan (January – December 2027)",
-            f"📅 Lahat ng Weeks sa {current_month} 2027 (1st Week – 5th Week)",
-        ] + [f"📆 {m_item} 2027 (1st–5th Week)" for m_item in MONTHS_2027_LIST if m_item != current_month]
-        sel_scope = st.selectbox(
-            "🔽 Pumili ng Saklaw (Buong Taon ng 2027 o Partikular na Buwan):",
-            scope_opts,
-            index=0,
-            key=f"{key_prefix}_scope_sel_{p_up}_{current_month}_{current_week}",
-        )
-
+    with st.expander(
+        f"{section_number}. Summary Record para sa Lahat ng Weeks & Buwan sa Buong Taon ng 2027 ({p_up} — Jan–Dec 2027) — {mode_badge}",
+        expanded=True,
+    ):
         full_year_rows = _build_2027_full_year_person_attendance_summary_rows(
             all_db=all_db,
             p_up=p_up,
             is_hk=is_hk,
             mode=mode,
-            current_month=current_month,
-            current_week=current_week,
+            current_month=eff_month_for_load,
+            current_week=eff_week_for_load,
             current_date=current_date,
             live_current_items=live_current_items,
         )
 
-        if "Lahat ng Weeks sa " in sel_scope:
-            filtered_rows = [r for r in full_year_rows if r["_month"] == current_month]
-        elif "📆 " in sel_scope:
-            picked_m = sel_scope.replace("📆 ", "").split(" 2027")[0].strip()
-            filtered_rows = [r for r in full_year_rows if r["_month"] == picked_m]
-        else:
-            filtered_rows = full_year_rows
+        # Filter by selected Month & Week if specific Month/Week is selected; fallback to full_year_rows if specific week has 0 rows
+        filtered_rows = list(full_year_rows)
+        if current_month in MONTHS_2027_LIST:
+            m_matched = [r for r in filtered_rows if r.get("_month") == current_month]
+            if current_week in WEEKS_2027_LIST:
+                mw_matched = [r for r in m_matched if r.get("_week") == current_week]
+                if mw_matched:
+                    filtered_rows = mw_matched
+                elif m_matched:
+                    filtered_rows = m_matched
+            elif m_matched:
+                filtered_rows = m_matched
+
+        tot_entries = len(filtered_rows)
+        tot_first_time = sum(1 for r in filtered_rows if r.get("_is_first_time"))
+        tot_returning = tot_entries - tot_first_time
+        tot_mass = sum(int(r.get("_mass", 0) or 0) for r in filtered_rows)
+        tot_pamp = sum(int(r.get("_pampamilya", 0) or 0) for r in filtered_rows)
+        tot_onl = sum(int(r.get("_online", 0) or 0) for r in filtered_rows)
+        tot_yth = sum(int(r.get("_youth", 0) or 0) for r in filtered_rows)
+        tot_kds = sum(int(r.get("_kids", 0) or 0) for r in filtered_rows)
+        tot_adl = sum(int(r.get("_adal", 0) or 0) for r in filtered_rows)
+
+        ministry_tot_str = (
+            f"Mass: {tot_mass} | Pampamilya: {tot_pamp} | Online Ministry: {tot_onl} | "
+            + ("" if is_hk else f"Youth Fellowship: {tot_yth} | Kids Fellowship: {tot_kds} | ")
+            + f"Adal ti Evangelio: {tot_adl}"
+        )
 
         display_rows = []
         for idx_r, r_item in enumerate(filtered_rows, 1):
             display_rows.append({
-                "No.": idx_r,
+                "No.": str(idx_r),
+                "Parokya (PARISH)": p_up,
+                "Buwan (2027)": str(r_item.get("_month") or eff_month_for_load),
+                "Linggo (WEEK)": str(r_item.get("_week") or eff_week_for_load),
+                "DATE (MM-DD-YY)": str(r_item.get("_date") or current_date),
                 "Pangalan (Name)": r_item["Pangalan (Name)"],
                 "Ministry Areas na Dinaluhan": r_item["Ministry Areas na Dinaluhan"],
-                "Petsa ng Pagdalo (Date & Week)": r_item["Petsa ng Pagdalo (Date & Week)"],
                 "Status (First-Time / Returning)": r_item["Status (First-Time / Returning)"],
             })
 
-        if display_rows:
-            st.dataframe(display_rows, use_container_width=True, hide_index=True)
-        else:
-            st.info(f"Wala pang naitalang {'Visitor' if mode == 'visitors' else 'Inactive Member'} attendance para sa napiling saklaw ({p_up}).")
+        # Add TOTAL row at the bottom of the Summary table
+        display_rows.append({
+            "No.": "TOTAL",
+            "Parokya (PARISH)": f"TOTAL ({'VISITORS' if mode == 'visitors' else 'INACTIVE'}):",
+            "Buwan (2027)": current_month,
+            "Linggo (WEEK)": current_week,
+            "DATE (MM-DD-YY)": current_date,
+            "Pangalan (Name)": f"Kabuuang Bilang: {tot_entries} Attendee(s)",
+            "Ministry Areas na Dinaluhan": ministry_tot_str,
+            "Status (First-Time / Returning)": f"First-Time: {tot_first_time} | Returning: {tot_returning}",
+        })
+
+        st.dataframe(display_rows, use_container_width=True, hide_index=True)
+        st.markdown(
+            f"<div style='background:#10213D;border:1px solid #34445E;border-left:4px solid #10B981;border-radius:8px;padding:10px 14px;margin-top:6px;color:#F8FAFC;font-size:0.86rem;'>"
+            f"<b>📊 TOTAL ({mode_badge.upper()} — {_html_esc(p_up)}):</b> "
+            f"<b>{tot_entries}</b> Total Record(s) &bull; "
+            f"🟢 First-Time: <b>{tot_first_time}</b> &bull; "
+            f"🔵 Returning: <b>{tot_returning}</b> &bull; "
+            f"<b>{_html_esc(ministry_tot_str)}</b>"
+            f"</div>",
+            unsafe_allow_html=True,
+        )
+
+
+def render_combined_visitors_and_inactive_summary_portal(db: Optional[DatabaseManager] = None) -> None:
+    """Renders the unified Visitors Attendance & Inactive Attendance Summary Dashboard:
+    - Top Filters ONLY: Parokya (PARISH):, Buwan (2027):, Linggo (WEEK):, DATE (MM-DD-YY): (NO 'Pumili ng Saklaw')
+    - Section 1: 1. Summary Record para sa Lahat ng Weeks & Buwan sa Buong Taon ng 2027 ({PARISH} — Jan–Dec 2027) — Visitors Attendance (with TOTAL at bottom)
+    - Section 2: 2. Summary Record para sa Lahat ng Weeks & Buwan sa Buong Taon ng 2027 ({PARISH} — Jan–Dec 2027) — Inactive Attendance (with TOTAL at bottom)
+    """
+    if st is None:
+        return
+    vis_svc = VisitorAttendanceService(db=db)
+    inact_svc = InactiveAttendanceService(db=vis_svc.db)
+    actor = build_current_hub_actor()
+    try:
+        is_master, assigned_parish, _ = vis_svc._verify_actor_context(actor)
+    except PermissionError as ex:
+        st.error(f"🚫 {ex}")
+        return
+
+    try:
+        vis_svc.sync_visitors_from_weekly_reports()
+        inact_svc.sync_inactive_from_weekly_reports()
+    except Exception:
+        pass
+
+    parish_choices = ALL_TEN_CTG_PARISHES if is_master else [assigned_parish]
+    scope_badge = "All 10 CTG Parishes (Master Admin)" if is_master else f"{assigned_parish} (Parish Leader Scope)"
+
+    st.markdown(
+        f"""
+        <div style="background-color:#10213D;border:1px solid #34445E;border-left:4px solid #D4A640;border-radius:10px;padding:14px 16px;margin-bottom:12px;">
+            <div style="font-size:0.74rem;color:#F2D58A;font-weight:800;text-transform:uppercase;letter-spacing:0.04em;">
+                🧑‍🤝‍🧑🟡 CTG VISITORS ATTENDANCE &amp; INACTIVE ATTENDANCE SUMMARY (2027) &bull; {_html_esc(scope_badge)}
+            </div>
+            <h2 style="margin:4px 0;color:#F8FAFC;font-size:1.25rem;font-weight:800;">
+                🧑‍🤝‍🧑 Visitors Attendance &amp; 🟡 Inactive Attendance — 2027 Summary Records (Jan–Dec 2027)
+            </h2>
+            <p style="margin:0;color:#AAB7CA;font-size:0.84rem;">
+                Pinagsamang Summary Record para sa Lahat ng Weeks at Buwan sa Buong Taon ng 2027 (1. Visitors Attendance Summary &amp; 2. Inactive Attendance Summary) na may Total sa ibaba ng bawat summary.
+            </p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    month_filter_options = list(MONTHS_2027_LIST) + ["Lahat ng Buwan (Jan–Dec 2027)"]
+    week_filter_options = list(WEEKS_2027_LIST) + ["Lahat ng Weeks (1st–5th Week)"]
+
+    fg_c1, fg_c2, fg_c3, fg_c4 = st.columns([1.4, 1.0, 1.0, 1.0])
+    with fg_c1:
+        sel_parish = st.selectbox(
+            "🏛️ Parokya (PARISH):",
+            parish_choices,
+            disabled=(not is_master),
+            key="combined_vis_inact_2027_parish",
+        )
+    with fg_c2:
+        sel_month = st.selectbox(
+            "📅 Buwan (2027):",
+            month_filter_options,
+            index=0,
+            key="combined_vis_inact_2027_month",
+        )
+    with fg_c3:
+        sel_week = st.selectbox(
+            "🗓️ Linggo (WEEK):",
+            week_filter_options,
+            index=0,
+            key="combined_vis_inact_2027_week",
+        )
+
+    eff_m = sel_month if sel_month in MONTHS_2027_LIST else "January"
+    eff_w = sel_week if sel_week in WEEKS_2027_LIST else "1st Week"
+    _, cur_rec, _ = _load_weekly_report_entry_for_grid(sel_parish, eff_m, eff_w)
+    default_dt_str = _resolve_2027_grid_date(cur_rec, eff_m, eff_w)
+
+    with fg_c4:
+        sel_date = st.text_input(
+            "📆 DATE (MM-DD-YY):",
+            value=default_dt_str,
+            key=f"combined_vis_inact_2027_date_{sel_parish}_{eff_m}_{eff_w}",
+        )
+
+    is_hk_sel = ("HONG" in str(sel_parish).upper())
+    _, inact_sums_card, vis_sums_card = _compute_record_inact_and_vis_totals(cur_rec, is_hk_sel)
+
+    # 1. Summary Record para sa Lahat ng Weeks & Buwan sa Buong Taon ng 2027 — Visitors Attendance
+    _render_weekly_attendance_summary_auto_calculated_card(
+        cur_rec,
+        is_hk_sel,
+        inact_sums_card,
+        vis_sums_card,
+        parish_name=sel_parish,
+        current_month=sel_month,
+        current_week=sel_week,
+        current_date=sel_date,
+        mode="visitors",
+        live_current_items=None,
+        key_prefix="vis_sum2027",
+        section_number=1,
+    )
+
+    # 2. Summary Record para sa Lahat ng Weeks & Buwan sa Buong Taon ng 2027 — Inactive Attendance
+    _render_weekly_attendance_summary_auto_calculated_card(
+        cur_rec,
+        is_hk_sel,
+        inact_sums_card,
+        vis_sums_card,
+        parish_name=sel_parish,
+        current_month=sel_month,
+        current_week=sel_week,
+        current_date=sel_date,
+        mode="inactive",
+        live_current_items=None,
+        key_prefix="inact_sum2027",
+        section_number=2,
+    )
 
 
 def render_visitor_attendance_portal(db: Optional[DatabaseManager] = None) -> None:
-    """Renders the dedicated VISITOR ATTENDANCE page in Streamlit."""
+    """Renders the unified Visitors & Inactive Attendance 2027 Summary Records page in Streamlit."""
     if st is None:
         return
+    render_combined_visitors_and_inactive_summary_portal(db=db)
+    return
     svc = VisitorAttendanceService(db=db)
     actor = build_current_hub_actor()
     try:
@@ -2365,9 +2537,11 @@ class InactiveAttendanceService:
 
 
 def render_inactive_attendance_portal(db: Optional[DatabaseManager] = None) -> None:
-    """Renders the dedicated INACTIVE ATTENDANCE Dashboard page in Streamlit (matching Visitor Attendance workflow)."""
+    """Renders the unified Visitors & Inactive Attendance 2027 Summary Records page in Streamlit."""
     if st is None:
         return
+    render_combined_visitors_and_inactive_summary_portal(db=db)
+    return
     svc = InactiveAttendanceService(db=db)
     actor = build_current_hub_actor()
     try:
