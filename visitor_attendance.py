@@ -336,14 +336,17 @@ class VisitorAttendanceService:
             except Exception:
                 data_map = {}
 
+        # Always clear all auto-synced Weekly Report visitor rows first (including legacy 'Inactive Member (Weekly Report)' / 'weekly_report_inactive_sync')
+        # so Total Attendance Entries and Total Visitors Headcount match ONLY the exact current Visitors count in Weekly Reports!
+        try:
+            self.db.execute(
+                "DELETE FROM visitor_attendance_records WHERE visitor_id LIKE %s OR visitor_id LIKE %s OR encoded_by IN (%s, %s) OR visitor_type = %s",
+                ("VIS-PWR-%", "VIS-INA-%", "weekly_report_auto_sync", "weekly_report_inactive_sync", "Inactive Member (Weekly Report)"),
+            )
+        except Exception:
+            pass
+
         if not data_map:
-            try:
-                self.db.execute(
-                    "DELETE FROM visitor_attendance_records WHERE visitor_id LIKE %s OR visitor_id LIKE %s OR encoded_by IN (%s, %s)",
-                    ("VIS-PWR-%", "VIS-INA-%", "weekly_report_auto_sync", "weekly_report_inactive_sync"),
-                )
-            except Exception:
-                pass
             try:
                 InactiveAttendanceService(db=self.db, audit=self.audit).sync_inactive_from_weekly_reports(
                     weekly_records_path=weekly_records_path,
@@ -353,9 +356,20 @@ class VisitorAttendanceService:
                 pass
             return 0
 
+        _month_rank = {m.upper(): i for i, m in enumerate(MONTHS_2027_LIST)}
+        _week_rank = {w.upper(): i for i, w in enumerate(WEEKS_2027_LIST)}
+        def _sort_rec_key(item_kv):
+            rk_s, r_d = item_kv
+            if not isinstance(r_d, dict):
+                return (99, 99, rk_s)
+            m_s = str(r_d.get("month") or (rk_s.split("__")[1] if "__" in rk_s else "JANUARY")).strip().upper()
+            w_s = str(r_d.get("week") or (rk_s.split("__")[2] if rk_s.count("__") >= 2 else "1ST WEEK")).strip().upper()
+            return (_month_rank.get(m_s, 99), _week_rank.get(w_s, 99), rk_s)
+
+        seen_visitors_by_parish: Dict[str, set] = {}
         synced_count = 0
         now_iso = datetime.now(timezone.utc).isoformat()
-        for rec_key, rec in data_map.items():
+        for rec_key, rec in sorted(data_map.items(), key=_sort_rec_key):
             if not isinstance(rec, dict) or not rec.get("has_data") or rec.get("no_report_locked") or rec.get("explicitly_deleted"):
                 continue
             raw_parish = str(rec.get("parish") or rec_key.split("__")[0]).strip()
@@ -441,55 +455,25 @@ class VisitorAttendanceService:
                     if str(v_nm or '').strip():
                         vis_entries.append((str(v_nm or '').strip(), activity_lbl, rem_lbl))
 
+            p_seen = seen_visitors_by_parish.setdefault(canon_parish, set())
             for idx, (v_nm, v_act, v_rem) in enumerate(vis_entries, start=1):
+                norm_v_nm = re.sub(r"\s+", " ", v_nm.strip().lower())
+                v_type_lbl = "Returning Visitor" if norm_v_nm in p_seen else "First-Time Visitor"
+                if norm_v_nm:
+                    p_seen.add(norm_v_nm)
                 _upsert_synced_row(
                     f"VIS-PWR-{p_code}-{w_code}-{idx:02d}",
                     v_nm,
                     v_act,
-                    "First-Time Visitor",
+                    v_type_lbl,
                     v_rem,
                     "weekly_report_auto_sync",
                 )
                 synced_count += 1
 
-            # 2. Sync Attended Inactive Members from Weekly Report
-            inact_entries = []
-            inact_buckets = [("Adult", rec.get("inactive_adults_records") or [])]
-            if canon_parish != "HONGKONG PARISH":
-                inact_buckets.extend([
-                    ("Youth", rec.get("inactive_youths_records") or []),
-                    ("Kid", rec.get("inactive_kids_records") or []),
-                ])
-            for grp_lbl_i, grp_list_i in inact_buckets:
-                for i_rec in grp_list_i:
-                    if not isinstance(i_rec, dict) or not str(i_rec.get("name", "") or "").strip():
-                        continue
-                    acts_i = []
-                    if int(i_rec.get("mass", 0) or 0) > 0: acts_i.append("Mass")
-                    if int(i_rec.get("pampamilya", 0) or 0) > 0: acts_i.append("Pampamilya")
-                    if int(i_rec.get("online", 0) or 0) > 0: acts_i.append("Online")
-                    if canon_parish != "HONGKONG PARISH":
-                        if int(i_rec.get("youth", 0) or 0) > 0: acts_i.append("Youth Fell.")
-                        if int(i_rec.get("kids", 0) or 0) > 0: acts_i.append("Kids Fell.")
-                    if int(i_rec.get("adal", 0) or 0) > 0: acts_i.append("Adal")
-                    if not acts_i:
-                        continue
-                    inact_entries.append((
-                        str(i_rec.get("name", "") or "").strip(),
-                        f"Inactive Member Attendance — {month_str} {week_str} [{', '.join(acts_i)}]",
-                        f"Inactive Member ({grp_lbl_i}) Attended — {canon_parish} {month_str} {week_str} ({rec.get('report_date') or iso_date})",
-                    ))
-
-            for idx_i, (i_nm, i_act, i_rem) in enumerate(inact_entries, start=1):
-                _upsert_synced_row(
-                    f"VIS-INA-{p_code}-{w_code}-{idx_i:02d}",
-                    i_nm,
-                    i_act,
-                    "Inactive Member (Weekly Report)",
-                    i_rem,
-                    "weekly_report_inactive_sync",
-                )
-                synced_count += 1
+            # Note: Attended Inactive Members ('Inactive Member (Weekly Report)' / 'weekly_report_inactive_sync')
+            # are synced exclusively into inactive_attendance_records below so Visitor Attendance KPI totals
+            # (Total Attendance Entries & Total Visitors Headcount) reflect ONLY actual Visitors!
         try:
             InactiveAttendanceService(db=self.db, audit=self.audit).sync_inactive_from_weekly_reports(
                 weekly_records_path=weekly_records_path,
@@ -1852,14 +1836,14 @@ class InactiveAttendanceService:
             except Exception:
                 data_map = {}
 
+        try:
+            self.db.execute(
+                "DELETE FROM inactive_attendance_records WHERE inactive_id LIKE %s OR encoded_by = %s",
+                ("INA-PWR-%", "weekly_report_inactive_sync"),
+            )
+        except Exception:
+            pass
         if not data_map:
-            try:
-                self.db.execute(
-                    "DELETE FROM inactive_attendance_records WHERE inactive_id LIKE %s OR encoded_by = %s",
-                    ("INA-PWR-%", "weekly_report_inactive_sync"),
-                )
-            except Exception:
-                pass
             return 0
 
         synced_count = 0

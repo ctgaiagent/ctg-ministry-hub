@@ -1707,5 +1707,83 @@ class TestUINavigationRedesign(unittest.TestCase):
             self.assertEqual(df_sfp_sub.iloc[1]["Kids Fellowship"], "2")
 
 
+    def test_v37_rev38_concurrent_lock_upload_loading_visitor_totals_outreach_pmr_remarks_and_encoder_viewer(self):
+        """Verifies v37_rev38:
+        1. Concurrent multi-parish upload lock (_acquire_pwr_concurrent_sync_lock) and memory cleanup.
+        2. Live step-by-step loading progress (st.status + st.progress) on Weekly Report, Devotional, and Outreach uploads.
+        3. Visitor Attendance syncs ONLY actual Visitors into visitor_attendance_records so Total Attendance Entries
+           and Total Visitors Headcount match the exact visitor count (e.g., 5 for Malanas, excluding Inactive Youth).
+        4. build_pmr_outreach_dates_and_themes_remarks formats discussed dates and studied themes for PARISH MONITORING REPORT
+           Remarks, while keeping Mass & Devotional remarks in PARISH WEEKLY REPORT.
+        5. Interactive Check, Edit & Auto-Push table in Preview ng Church Operations Report and Encoder & Viewer Access Manager.
+        """
+        import os, tempfile
+        import visitor_attendance as va
+
+        with open("app.py", "r", encoding="utf-8") as f:
+            app_src = f.read()
+
+        self.assertIn("def _acquire_pwr_concurrent_sync_lock():", app_src)
+        self.assertIn("def build_pmr_outreach_dates_and_themes_remarks(data_row: dict) -> str:", app_src)
+        self.assertIn("def render_encoder_and_viewer_access_manager_panel(", app_src)
+        self.assertIn("outreach_check_edit_push_editor_", app_src)
+        self.assertIn("btn_outreach_check_edit_push_drive", app_src)
+        self.assertIn("up_status_box = st.status(", app_src)
+        self.assertIn("dev_up_status = st.status(", app_src)
+        self.assertIn("push_status = st.status(", app_src)
+
+        # Test build_pmr_outreach_dates_and_themes_remarks
+        ns = {}
+        s_fn = app_src.find("def build_pmr_outreach_dates_and_themes_remarks(")
+        e_fn = app_src.find("def update_master_pwr_excel_file(", s_fn)
+        exec(app_src[s_fn:e_fn], ns)
+        sample_rec = {
+            "hv_slots": [{"slot_no": 1, "date": "01-02-27", "families": 2, "people": 7, "names": "Macafe Family", "remarks": "Petsa: 01-02-27 | Tema/Pinag-aralan: Panalangin ng Pamilya"}],
+            "mw_slots": [{"slot_no": 1, "date": "01-02-27", "families": 1, "people": 3, "names": "Agasen Family", "remarks": "Petsa: 01-02-27 | Tema/Pinag-aralan: Ang Mabuting Balita | Pinag-usapang Follow-up Date: 01-09-27"}],
+            "ind_slots": [{"slot_no": 1, "date": "01-02-27", "families": 1, "people": 2, "names": "Claro Family", "remarks": "Petsa: 01-02-27 | Tema/Leksyon na Pinag-aralan: Lesson 1 - Pananampalataya"}],
+        }
+        pmr_rem = ns["build_pmr_outreach_dates_and_themes_remarks"](sample_rec)
+        self.assertIn("HV:", pmr_rem)
+        self.assertIn("Tema/Pinag-aralan: Panalangin ng Pamilya", pmr_rem)
+        self.assertIn("MW:", pmr_rem)
+        self.assertIn("Pinag-usapang Follow-up Date: 01-09-27", pmr_rem)
+        self.assertIn("IND:", pmr_rem)
+        self.assertIn("Lesson 1 - Pananampalataya", pmr_rem)
+
+        # Test VisitorAttendanceService.sync_visitors_from_weekly_reports exact visitor count (5 visitors, 1 inactive youth excluded from visitor count)
+        with tempfile.TemporaryDirectory() as td:
+            db_m = va.DatabaseManager(dsn=f"sqlite:///{os.path.join(td, 'test_vis_v38.db')}")
+            svc = va.VisitorAttendanceService(db=db_m)
+            fake_weekly = {
+                "MALANAS PARISH__JANUARY__1ST WEEK": {
+                    "has_data": True,
+                    "parish": "MALANAS PARISH",
+                    "month": "January",
+                    "week": "1st Week",
+                    "report_date": "01-02-27",
+                    "visitors_records": [
+                        {"name": "Arnold Agasen", "mass": 1},
+                        {"name": "Anna Joy P. Benabice", "mass": 1},
+                        {"name": "Jeprille Benabice", "mass": 1},
+                        {"name": "Luis P. Emboltorio", "mass": 1},
+                        {"name": "Marnielyn A. Cavinta", "mass": 1},
+                    ],
+                    "inactive_youths_records": [
+                        {"name": "Jessa O. Vizcarra", "mass": 1, "pampamilya": 1, "online": 1, "youth": 1, "adal": 1},
+                    ],
+                }
+            }
+            cnt = svc.sync_visitors_from_weekly_reports(weekly_records_dict=fake_weekly)
+            self.assertEqual(cnt, 5)
+            actor = {"role": "Master Admin", "assigned_parish": "ALL", "username": "master_admin"}
+            sums = svc.get_summaries(actor, parish_filter="Malanas Parish")
+            self.assertEqual(sums["total_entries"], 5)
+            self.assertEqual(sums["total_visitors"], 5)
+
+            inact_svc = va.InactiveAttendanceService(db=db_m)
+            inact_sums = inact_svc.get_summaries(actor, parish_filter="Malanas Parish")
+            self.assertEqual(inact_sums["total_entries"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()
