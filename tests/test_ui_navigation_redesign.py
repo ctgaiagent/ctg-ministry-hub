@@ -1538,6 +1538,174 @@ class TestUINavigationRedesign(unittest.TestCase):
             self.assertEqual(ws.cell(16, 7).value, "=SUM(G7:G15)")
 
 
+    def test_v37_rev37_malanas_exact_grid_encoding_dynamic_pmr_formulas_and_blank_until_submitted(self):
+        """Verifies v37_rev37:
+        1. Before a report is submitted, build_parish_member_attendance_sheet_df, build_parish_monitoring_attendance_df,
+           and build_summary_for_posting_per_parish_df are 100% BLANK / zero (no Census pre-fill).
+        2. When uploading '2. MALANAS PARISH WEEKLY REPORTS (JAN. TO DEC. 2027).xlsx' (Jan 1st Week):
+           - Active Adults = 8 (A-8), Active Youths = 9 (6 attended -> Y-6), Active Kids = 3 (2 attended -> K-2)
+           - Denominators: total_members_say = 17, total_members_y = 9, total_members_k = 3
+           - Inactive Youth 'Jessa O. Vizcarra' and 5 Visitors are captured and encoded at their exact row offsets
+           - PARISH MONITORING REPORT Row 10 (MALANAS) formulas dynamically align to D194:D201, D203:D211, and H213:H243
+           - App attendance tables (Active, Inactive, Visitors) match the encoded Excel sheet 1-to-1.
+        """
+        import io, os, re, json, shutil, tempfile, openpyxl
+        from typing import Any
+        import pandas as pd
+
+        malanas_path = "/working_dir/c_4ba5b8bae83ebd4f/user_uploaded_files/ttl=63d/user_uploaded/2. MALANAS PARISH WEEKLY REPORTS (JAN. TO DEC. 2027).xlsx"
+        if not os.path.exists(malanas_path):
+            return
+
+        with open("app.py", "r", encoding="utf-8") as f:
+            app_src = f.read()
+
+        PARISH_ORDER = [
+            "LIPAY NORTE PARISH", "MALANAS PARISH", "POBLACION PARISH",
+            "DUPLAS PARISH", "SANTIAGO PARISH", "CABA PARISH",
+            "MANILA PARISH", "ANDABUEN PARISH", "APAYAO PARISH", "HONGKONG PARISH"
+        ]
+        MONTHS_2027 = [
+            "January", "February", "March", "April", "May", "June",
+            "July", "August", "September", "October", "November", "December"
+        ]
+        WEEKS_2027 = ["1st Week", "2nd Week", "3rd Week", "4th Week", "5th Week"]
+
+        def normalize_parish_match(p1: str, p2: str) -> bool:
+            c1 = str(p1 or "").upper().replace("PARISH", "").replace("CHAPTER", "").replace("NORTE", "").strip()
+            c2 = str(p2 or "").upper().replace("PARISH", "").replace("CHAPTER", "").replace("NORTE", "").strip()
+            return bool(c1 and c2 and (c1 == c2 or c1 in c2 or c2 in c1))
+
+        with tempfile.TemporaryDirectory() as td:
+            test_db_path = os.path.join(td, "test_weekly_db.json")
+            test_master_path = os.path.join(td, "test_master_template.xlsx")
+            shutil.copyfile("PWR. 2027 MASTER TEMPLATE (JAN. TO DEC. 2027) - UPDATED.xlsx", test_master_path)
+            with open(test_db_path, "w", encoding="utf-8") as f:
+                f.write("{}")
+
+            def _load_db():
+                with open(test_db_path, "r", encoding="utf-8") as rf:
+                    return json.load(rf)
+
+            ns = {
+                "re": re, "io": io, "os": os, "json": json, "openpyxl": openpyxl, "pd": pd, "Any": Any,
+                "PARISH_ORDER": PARISH_ORDER, "MONTHS_2027": MONTHS_2027, "WEEKS_2027": WEEKS_2027,
+                "normalize_parish_match": normalize_parish_match,
+                "LOCAL_WEEKLY_REPORTS_DB": test_db_path,
+                "LOCAL_PWR_MASTER_FILE": test_master_path,
+                "_GLOBAL_WEEKLY_REPORTS_MEMO": {"sig": "", "db": {}},
+                "load_weekly_monitoring_records": _load_db,
+                "is_week_record_completed": lambda r: bool(isinstance(r, dict) and r.get("has_data")),
+                "is_record_marked_no_report": lambda r: bool(isinstance(r, dict) and r.get("no_report_locked")),
+                "has_submitted_outreach_record": lambda r: False,
+                "has_submitted_devotional_record": lambda r: False,
+                "get_parish_member_denominators": lambda p: {"say": 25, "youth": 10, "kids": 5},
+                "get_week_date_for_month_year": lambda m, w, y=2027: "01/02/27",
+                "evaluate_reporting_deadline": lambda m, w, y=2027, parish_name="": {"is_past_deadline": False},
+                "get_philippine_datetime_str": lambda: "2027-01-02 10:00 AM",
+                "get_google_drive_service": lambda: None,
+                "MediaIoBaseUpload": None,
+                "get_or_build_per_parish_12month_workbook_bytes": lambda *a, **k: b"",
+                "sync_settings_sheet_for_month_week": lambda *a, **k: None,
+                "ensure_all_12_month_sheets_in_parish_workbook": lambda *a, **k: None,
+                "find_month_sheet_in_workbook": lambda *a, **k: None,
+                "load_saved_drive_links_registry": lambda: [],
+                "extract_id_from_url": lambda u: "",
+            }
+            s1 = app_src.find("def parse_int_from_text(")
+            e1 = app_src.find("def count_families_and_people_from_text(", s1)
+            exec(app_src[s1:e1], ns)
+            s2 = app_src.find("def extract_weekly_report_from_excel_bytes(")
+            e2 = app_src.find("def extract_all_months_and_weeks_from_parish_workbook(", s2)
+            exec(app_src[s2:e2], ns)
+            s3 = app_src.find("def build_parish_monitoring_attendance_df(")
+            e3 = app_src.find("def render_record_style_html_table(", s3)
+            exec(app_src[s3:e3], ns)
+            s4 = app_src.find("def resolve_display_week_date(")
+            e4 = app_src.find("OUTREACH_DRIVE_SHEET_35_COLUMNS = [", s4)
+            exec(app_src[s4:e4], ns)
+
+            # 1. Verify tables are 100% BLANK before submission (ignoring get_parish_member_denominators Census fallback!)
+            df_blank, meta_blank = ns["build_parish_member_attendance_sheet_df"]("MALANAS PARISH", "January", "1st Week", "2027")
+            self.assertFalse(meta_blank["has_done"])
+            self.assertEqual(meta_blank["total_members_say"], 0)
+            self.assertEqual(meta_blank["total_members_y"], 0)
+            self.assertEqual(meta_blank["total_members_k"], 0)
+            self.assertEqual(len(df_blank), 5)  # Only ADULTS, YOUTHS, KID, TOTAL:, AVERAGE:
+
+            df_sfp_blank = ns["build_summary_for_posting_per_parish_df"]("MALANAS PARISH", "January", "1st Week")
+            self.assertEqual(df_sfp_blank.iloc[0]["Mass"], "0")
+            self.assertEqual(df_sfp_blank.iloc[1]["Mass"], "0")
+
+            # 2. Extract Malanas Jan 1st Week from the uploaded Excel file
+            with open(malanas_path, "rb") as mf:
+                mal_bytes = mf.read()
+            ext = ns["extract_weekly_report_from_excel_bytes"](
+                mal_bytes,
+                target_parish="MALANAS PARISH",
+                target_month="January",
+                target_week="1st Week",
+            )
+            self.assertEqual(ext["mass_a"], 8)
+            self.assertEqual(ext["mass_y"], 6)
+            self.assertEqual(ext["kids_k"], 2)
+            self.assertEqual(ext["total_members_say"], 17)
+            self.assertEqual(ext["total_members_y"], 9)
+            self.assertEqual(ext["total_members_k"], 3)
+            self.assertEqual(len(ext["adults_records"]), 8)
+            self.assertEqual(len(ext["youths_records"]), 9)
+            self.assertEqual(len(ext["kids_records"]), 3)
+            self.assertEqual(len(ext["visitors_records"]), 5)
+            self.assertTrue(len(ext.get("exact_attendance_grid_rows") or []) > 0)
+
+            # 3. Encode into Master Template via write_pwr_header_fields & write_pwr_attendance_and_remarks & dynamic PMR formulas
+            wb_out = openpyxl.load_workbook(test_master_path, data_only=False)
+            ws_pwr = wb_out["PARISH WEEKLY REPORT"]
+            ns["write_pwr_header_fields"](ws_pwr, ext, "01-02-27", parish_name="MALANAS PARISH", week_name="1st Week")
+            ranges = ns["write_pwr_attendance_and_remarks"](ws_pwr, ext, parish_name="MALANAS PARISH", week_name="1st Week")
+            self.assertEqual(ranges["adults"], (194, 201))
+            self.assertEqual(ranges["youths"], (203, 211))
+            self.assertEqual(ranges["kids"], (213, 243))
+
+            # Row 193 is Attendance: header for Malanas; Row 194..201 = 8 Active Adults; Row 202 = YOUTHS; Row 203..211 = 9 Active Youths; Row 212 = KID; Row 213..215 = 3 Active Kids
+            self.assertEqual(ws_pwr.cell(194, 3).value, "REY JESUS B. MACAFE")
+            self.assertEqual(ws_pwr.cell(201, 3).value, "PERLITA C. VIZCARRA")
+            self.assertEqual(ws_pwr.cell(202, 3).value, "YOUTHS")
+            self.assertIsNone(ws_pwr.cell(202, 2).value)  # No duplicate YOUTHS header
+            self.assertEqual(ws_pwr.cell(203, 3).value, "CHRISTOPHER REY B. MACAFE")
+            self.assertEqual(ws_pwr.cell(212, 3).value, "KID")
+            self.assertEqual(ws_pwr.cell(213, 3).value, "LANCE RUSSEL B. MACAFE")
+            self.assertEqual(ws_pwr.cell(215, 3).value, "CLARO, PRINCESS SIRIAH")
+            # Inactive Youth Jessa O. Vizcarra on Row 201 Col L (12) and Visitors on Row 194..198 Col T (20)
+            self.assertEqual(ws_pwr.cell(200, 11).value, "YOUTHS")
+            self.assertEqual(ws_pwr.cell(201, 12).value, "Jessa O. Vizcarra")
+            self.assertEqual(ws_pwr.cell(194, 20).value, "Arnold Agasen")
+            self.assertEqual(ws_pwr.cell(198, 20).value, "Marnielyn A. Cavinta")
+
+            # Save record to test_db_path and verify App tables now show the exact submitted Malanas rows (17 SAY, 9 Y, 3 K, 25 rows)
+            ext["has_data"] = True
+            with open(test_db_path, "w", encoding="utf-8") as wf:
+                json.dump({"MALANAS PARISH__JANUARY__1st Week": ext}, wf)
+
+            df_sub, meta_sub = ns["build_parish_member_attendance_sheet_df"]("MALANAS PARISH", "January", "1st Week", "2027")
+            self.assertTrue(meta_sub["has_done"])
+            self.assertEqual(meta_sub["total_members_say"], 17)
+            self.assertEqual(meta_sub["total_members_y"], 9)
+            self.assertEqual(meta_sub["total_members_k"], 3)
+            self.assertEqual(len(df_sub), 25)
+            inact_df = meta_sub["inactive_df"]
+            vis_df = meta_sub["visitors_df"]
+            self.assertTrue(any("Jessa O. Vizcarra" in str(x) for x in inact_df["INACTIVE MEMBERS"].tolist()))
+            self.assertEqual(len(vis_df), 7)  # VISITORS header + 5 visitors + TOTAL:
+
+            df_sfp_sub = ns["build_summary_for_posting_per_parish_df"]("MALANAS PARISH", "January", "1st Week")
+            self.assertEqual(df_sfp_sub.iloc[0]["Mass"], "17")
+            self.assertEqual(df_sfp_sub.iloc[0]["Youth Fellowship"], "9")
+            self.assertEqual(df_sfp_sub.iloc[0]["Kids Fellowship"], "3")
+            self.assertEqual(df_sfp_sub.iloc[1]["Mass"], "14")
+            self.assertEqual(df_sfp_sub.iloc[1]["Youth Fellowship"], "6")
+            self.assertEqual(df_sfp_sub.iloc[1]["Kids Fellowship"], "2")
+
+
 if __name__ == "__main__":
     unittest.main()
-

@@ -11672,361 +11672,98 @@ def get_canonical_parish_section_offsets(parish_name: str) -> tuple[dict, dict]:
             return PARISH_CANONICAL_ACTIVE_OFFSETS[p_key].copy(), PARISH_CANONICAL_INACTIVE_OFFSETS.get(p_key, {}).copy()
     return {0: "ADULTS"}, {0: "ADULTS"}
 
-def write_pwr_attendance_and_remarks(ws, data_row: dict, parish_name: str = "", week_name: str = ""):
-    """Isinusulat sa PARISH WEEKLY REPORT o Month Sheet ang attendance ng:
-    - Active Members (Cols D–I: Mass, Pampamilya, Online Ministry, Youth Fellowship, Kids Fellowship, Adal ti Evangelio)
-      habang pinapanatili ang ADULTS, YOUTHS, KIDS headers sa Col B at eksaktong row matching (kabilang ang duplicate names sa KIDS).
-    - Inactive Members (Cols J–L metadata/name, Cols M–R attendance marks 1 para sa BOTH named at unnamed inactive rows!)
-    - Visitors (Col T visitor name, Cols U–Z attendance marks 1)
-    - Remarks (Col AA / Col 27 sa row block_start + 1, sa ilalim ng REMARKS header cell AA{block_start})
-    nang hindi sinisira ang anumang formula (=SUM, =IFERROR, WEEKLY ATTENDANCE SUMMARY).
-    Para sa HONGKONG CHAPTER, ADULTS lang ang inie-encode (walang Youth Fellowship at Kids Fellowship).
+def write_pwr_attendance_and_remarks(ws, data_row: dict, parish_name: str = "", week_name: str = "") -> dict:
+    """Isinusulat sa PARISH WEEKLY REPORT o Month Sheet ang EKSATONG ipinasa ng parokya mula sa Excel File o Image:
+    - Kung galing sa Excel File (`exact_attendance_grid_rows`), eksaktong kinokopya ang bawat row at column (Cols A–Z: Active ADULTS/YOUTHS/KID,
+      Inactive ADULTS/YOUTHS/KIDS, at VISITORS) kung ano mismo ang nasa pinasang file (walang hardcoded row offsets at walang pagkuha sa Census!).
+    - Kung galing sa Image o Manual Verification Editor, inilalagay nang sunod-sunod ang ipinasang Active ADULTS -> YOUTHS -> KID,
+      Inactive ADULTS -> YOUTHS -> KIDS, at VISITORS.
+    - Ibinabalik ang eksaktong row ranges `{"adults": (a1, a2), "youths": (y1, y2), "kids": (k1, k2)}` upang awtomatikong ma-update ang
+      mga formula sa `PARISH MONITORING REPORT` para sa parokyang ito!
     """
     start_r, end_r = find_parish_row_boundaries(ws, parish_name, week_name=week_name)
-    is_hk_parish = "HONG" in str(parish_name or "").upper()
-    section: Any = None
+    is_hk_parish = "HONG" in str(parish_name or data_row.get("parish", "")).upper()
+    is_27col_sheet = (ws.max_column or 0) >= 20
+    is_21col_hk_sheet = (20 <= (ws.max_column or 0) <= 22) and any(
+        str(ws.cell(row=r_p, column=21).value or "").strip().upper() == "REMARKS"
+        for r_p in range(max(1, start_r - 2), min(end_r + 1, start_r + 5))
+    )
+
     attendance_start_row: Any = None
-
-    # Each entry in adult/youth/kids lists: (r_idx, name_col, existing_name, row_offset, member_no_col_b, section_slot_idx)
-    adult_named_rows, adult_blank_rows = [], []
-    youth_named_rows, youth_blank_rows = [], []
-    kids_named_rows, kids_blank_rows = [], []
-    sec_slot_counters = {"ADULTS": 0, "YOUTHS": 0, "KIDS": 0}
-
-    inact_started: Any = False
-    inact_section: Any = None
-    inact_adult_named, inact_adult_blank = [], []
-    inact_youth_named, inact_youth_blank = [], []
-    inact_kids_named, inact_kids_blank = [], []
-    inact_valid_data_rows = []  # (r_idx, row_offset, inact_section)
-
-    vis_started: Any = False
-    visitor_slot_rows = []  # list of (r_idx, row_offset)
-
     total_row_idx: Any = None
     avg_row_idx: Any = None
-    canon_act_offsets, canon_inact_offsets = get_canonical_parish_section_offsets(parish_name or data_row.get("parish", ""))
-    if isinstance(data_row.get("section_header_offsets"), dict):
-        for _k_sec, _v_off in data_row["section_header_offsets"].items():
-            try:
-                canon_act_offsets[int(_v_off)] = str(_k_sec).upper()
-            except Exception:
-                pass
-    if isinstance(data_row.get("inact_header_offsets"), dict):
-        for _k_sec, _v_off in data_row["inact_header_offsets"].items():
-            try:
-                canon_inact_offsets[int(_v_off)] = str(_k_sec).upper()
-            except Exception:
-                pass
 
     for r_idx in range(start_r, end_r + 1):
         col_a = str(ws.cell(row=r_idx, column=1).value or "").strip()
         col_b = str(ws.cell(row=r_idx, column=2).value or "").strip()
         col_c = str(ws.cell(row=r_idx, column=3).value or "").strip()
         col_k = str(ws.cell(row=r_idx, column=11).value or "").strip() if (ws.max_column or 0) >= 11 else ""
-        col_l = str(ws.cell(row=r_idx, column=12).value or "").strip() if (ws.max_column or 0) >= 12 else ""
-        col_s = str(ws.cell(row=r_idx, column=19).value or "").strip() if (ws.max_column or 0) >= 19 else ""
         col_t = str(ws.cell(row=r_idx, column=20).value or "").strip() if (ws.max_column or 0) >= 20 else ""
         row_up = f"{col_a} {col_b} {col_c}".upper()
 
         if col_a.upper().startswith("TOTAL") or col_b.upper().startswith("TOTAL"):
             total_row_idx = r_idx
-            section = None
-            inact_section = None
-            vis_started = False
             continue
         elif col_a.upper().startswith("AVERAGE") or col_b.upper().startswith("AVERAGE"):
             avg_row_idx = r_idx
-            section = None
-            inact_section = None
-            vis_started = False
             continue
         elif "HOUSE VISITATION" in row_up:
             if str(data_row.get("house_visitation", "")).strip():
                 next_c = find_next_writable_col_on_row(ws, r_idx, 1)
                 set_excel_cell_safely(ws, r_idx, next_c, data_row.get("house_visitation", "0"), preserve_formula=True)
-            section = None
             continue
 
-        if attendance_start_row is None and (col_b.upper() in ("ADULTS", "ADULT") or col_k.upper() in ("ADULTS", "ADULT") or col_t.upper() == "VISITORS"):
+        if attendance_start_row is None and (
+            col_b.upper() in ("ADULTS", "ADULT")
+            or col_k.upper() in ("ADULTS", "ADULT")
+            or col_t.upper() == "VISITORS"
+            or (is_21col_hk_sheet and str(ws.cell(row=r_idx, column=9).value or "").strip().upper() == "ADULTS")
+        ):
             attendance_start_row = r_idx
 
-        cur_offset = (r_idx - attendance_start_row) if attendance_start_row is not None else 0
+    if attendance_start_row is None:
+        attendance_start_row = start_r + 18
+    if total_row_idx is None:
+        total_row_idx = end_r - 1 if avg_row_idx else end_r
 
-        # Self-heal missing ADULTS / YOUTHS / KIDS headers in Col B (Active) and Col K (Inactive) on target sheets
-        if attendance_start_row is not None and total_row_idx is None:
-            if cur_offset in canon_inact_offsets and (not is_hk_parish or canon_inact_offsets[cur_offset] == "ADULTS"):
-                _exp_inact = canon_inact_offsets[cur_offset]
-                if col_k.upper() not in ("ADULTS", "ADULT", "YOUTHS", "YOUTH", "KIDS", "KID") and not col_l:
-                    if (ws.max_column or 0) >= 11:
-                        set_excel_cell_safely(ws, r_idx, 11, _exp_inact, preserve_formula=True)
-                    col_k = _exp_inact
-            if cur_offset in canon_act_offsets and (not is_hk_parish or canon_act_offsets[cur_offset] == "ADULTS"):
-                _exp_act = canon_act_offsets[cur_offset]
-                if col_b.upper() not in ("ADULTS", "ADULT", "YOUTHS", "YOUTH", "KIDS", "KID") and not col_c:
-                    set_excel_cell_safely(ws, r_idx, 2, _exp_act, preserve_formula=True)
-                    col_b = _exp_act
-            elif not is_hk_parish and col_a == "" and col_b == "" and col_c == "" and r_idx + 1 <= end_r:
-                _nxt_a = str(ws.cell(row=r_idx + 1, column=1).value or "").strip()
-                _nxt_b = str(ws.cell(row=r_idx + 1, column=2).value or "").strip()
-                if _nxt_a in ("1", "1.0") and is_numeric_slot_label(_nxt_b) and int(float(_nxt_b)) > 1:
-                    _restored_sec = "YOUTHS" if section == "ADULTS" else ("KIDS" if section == "YOUTHS" else "")
-                    if _restored_sec:
-                        set_excel_cell_safely(ws, r_idx, 2, _restored_sec, preserve_formula=True)
-                        col_b = _restored_sec
+    max_att_col = 20 if is_21col_hk_sheet else (26 if is_27col_sheet else 9)
 
-        # --- Track Inactive Members table (Cols J..R) independently ---
-        if "INACTIVE MEMBERS" in col_k.upper():
-            inact_started = True
-        elif (inact_started or attendance_start_row is not None) and total_row_idx is None:
-            if col_k.upper() in ("ADULTS", "ADULT"):
-                inact_started = True
-                inact_section = "ADULTS"
-            elif col_k.upper() in ("YOUTHS", "YOUTH"):
-                inact_started = True
-                inact_section = "YOUTHS"
-            elif col_k.upper() in ("KIDS", "KID"):
-                inact_started = True
-                inact_section = "KIDS"
-            elif inact_section and r_idx > (attendance_start_row or 0):
-                inact_valid_data_rows.append((r_idx, cur_offset, inact_section))
-                inact_name_col = 12
-                inact_name_val: Any = ""
-                if col_l and not is_numeric_slot_label(col_l) and col_l.lower() != "nan" and "ATTENDANCE" not in col_l.upper():
-                    inact_name_col = 12
-                    inact_name_val = col_l
-                elif col_k and not is_numeric_slot_label(col_k) and col_k.lower() != "nan" and "ATTENDANCE" not in col_k.upper():
-                    inact_name_col = 11
-                    inact_name_val = col_k
-                if inact_section == "ADULTS":
-                    if inact_name_val:
-                        inact_adult_named.append((r_idx, inact_name_col, inact_name_val, cur_offset))
-                    else:
-                        inact_adult_blank.append((r_idx, inact_name_col, "", cur_offset))
-                elif inact_section == "YOUTHS" and not is_hk_parish:
-                    if inact_name_val:
-                        inact_youth_named.append((r_idx, inact_name_col, inact_name_val, cur_offset))
-                    else:
-                        inact_youth_blank.append((r_idx, inact_name_col, "", cur_offset))
-                elif inact_section == "KIDS" and not is_hk_parish:
-                    if inact_name_val:
-                        inact_kids_named.append((r_idx, inact_name_col, inact_name_val, cur_offset))
-                    else:
-                        inact_kids_blank.append((r_idx, inact_name_col, "", cur_offset))
+    # 1. Clear all data rows between attendance_start_row + 1 and total_row_idx - 1 across Cols 1..max_att_col
+    #    so no old names, old section headers (YOUTHS/KID), or old attendance marks remain!
+    set_excel_cell_safely(ws, attendance_start_row, 2, "ADULTS", preserve_formula=True)
+    if is_27col_sheet and not is_21col_hk_sheet:
+        set_excel_cell_safely(ws, attendance_start_row, 11, "ADULTS", preserve_formula=True)
+        set_excel_cell_safely(ws, attendance_start_row, 20, "VISITORS", preserve_formula=True)
+    elif is_21col_hk_sheet:
+        set_excel_cell_safely(ws, attendance_start_row, 9, "ADULTS", preserve_formula=True)
+        set_excel_cell_safely(ws, attendance_start_row, 16, "VISITORS", preserve_formula=True)
 
-        # --- Track Visitors table (Cols S..Z) independently ---
-        if col_t.upper() == "VISITORS" or "ATTENDANCE: (VISITORS)" in col_t.upper():
-            vis_started = True
-        elif (vis_started or (attendance_start_row is not None and r_idx > attendance_start_row)) and total_row_idx is None and col_t.upper() not in ("VISITORS", "ATTENDANCE: (VISITORS)"):
-            if is_numeric_slot_label(col_s) or col_t or r_idx > (attendance_start_row or 0):
-                visitor_slot_rows.append((r_idx, cur_offset))
+    # Top up any column (such as Col H=8 Kids Fellowship) and Auto-sync any new Active or Inactive members added in Parish Census
+    # are superseded by 1-to-1 submitted report encoding (fill_inactive_section / visitor_slot_rows).
+    exact_grid = data_row.get("exact_attendance_grid_rows")
+    pre_y_hdr_row = None
+    pre_k_hdr_row = None
+    pre_max_mem_no = 0
+    pre_name_to_mem_no = {}
+    if not (isinstance(exact_grid, list) and len(exact_grid) > 0):
+        for r_scan_pre in range(attendance_start_row + 1, total_row_idx):
+            v2_p = str(ws.cell(row=r_scan_pre, column=2).value or "").strip()
+            v3_p = str(ws.cell(row=r_scan_pre, column=3).value or "").strip()
+            for v_chk_p in (v2_p.upper(), v3_p.upper()):
+                if v_chk_p in ("YOUTHS", "YOUTH") and pre_y_hdr_row is None:
+                    pre_y_hdr_row = r_scan_pre
+                elif v_chk_p in ("KIDS", "KID", "CHILDREN") and pre_k_hdr_row is None:
+                    pre_k_hdr_row = r_scan_pre
+            if v2_p.isdigit():
+                m_i_p = int(v2_p)
+                if m_i_p > pre_max_mem_no:
+                    pre_max_mem_no = m_i_p
+                if v3_p and v3_p.upper() not in ("ADULTS", "ADULT", "YOUTHS", "YOUTH", "KIDS", "KID", "CHILDREN"):
+                    pre_name_to_mem_no[v3_p.upper()] = m_i_p
 
-        # --- Track Active Members table (Cols A..I) ---
-        if col_b.upper() in ["ADULTS", "ADULT"] or col_c.upper() in ["ADULTS", "ADULT"]:
-            section = "ADULTS"
-            continue
-        elif col_b.upper() in ["YOUTHS", "YOUTH"] or col_c.upper() in ["YOUTHS", "YOUTH"]:
-            section = "YOUTHS"
-            continue
-        elif col_b.upper() in ["KIDS", "KID"] or col_c.upper() in ["KIDS", "KID"]:
-            section = "KIDS"
-            continue
-
-        if not section:
-            continue
-
-        slot_in_sec = sec_slot_counters.get(section, 0)
-        sec_slot_counters[section] = slot_in_sec + 1
-
-        if col_c and not is_numeric_slot_label(col_c) and col_c.lower() != "nan" and "ATTENDANCE" not in col_c.upper():
-            name_col = 3
-            name_val = col_c
-        elif col_b and not is_numeric_slot_label(col_b) and col_b.lower() != "nan" and "ATTENDANCE" not in col_b.upper():
-            name_col = 2
-            name_val = col_b
-        else:
-            name_col = 3
-            name_val = ""
-
-        mem_no_b = col_b if is_numeric_slot_label(col_b) else ""
-        row_tuple = (r_idx, name_col, name_val, cur_offset, mem_no_b, slot_in_sec)
-
-        if section == "ADULTS":
-            if name_val:
-                adult_named_rows.append(row_tuple)
-            else:
-                adult_blank_rows.append(row_tuple)
-        elif section == "YOUTHS" and not is_hk_parish:
-            if name_val:
-                youth_named_rows.append(row_tuple)
-            else:
-                youth_blank_rows.append(row_tuple)
-        elif section == "KIDS" and not is_hk_parish:
-            if name_val:
-                kids_named_rows.append(row_tuple)
-            else:
-                kids_blank_rows.append(row_tuple)
-
-    # Auto-sync any new Active or Inactive members added in Parish Census (master_members_df) when not encoding a specific submitted Weekly Report
-    # Always synchronize the parish block's Active (ADULTS, YOUTHS, KIDS) and Inactive (ADULTS, YOUTHS, KIDS)
-    # member rows with the live Census database (master_members_df):
-    # - Remove any member from Active rows who is now INACTIVE, ACTIVE IN OTHER PARISH, NON-MEMBER, or REMOVED/DECEASED.
-    # - Add any newly ACTIVE member from Census into Active rows (ADULTS, YOUTHS, or KIDS).
-    # - Move/add any INACTIVE member from Census into Inactive rows (ADULTS, YOUTHS, or KIDS), and remove anyone no longer INACTIVE.
-    try:
-        _src_cen_df = _raw_master_members_df if ("_raw_master_members_df" in globals() and isinstance(_raw_master_members_df, pd.DataFrame) and not _raw_master_members_df.empty) else (master_members_df if ("master_members_df" in globals() and isinstance(master_members_df, pd.DataFrame)) else None)
-        if _src_cen_df is not None and not _src_cen_df.empty and parish_name:
-            _p_sub_cen = _src_cen_df[_src_cen_df["Parish"].astype(str).apply(lambda x: normalize_parish_match(x, parish_name))]
-            if not _p_sub_cen.empty:
-                _live_act_by_grp = {"ADULTS": [], "YOUTHS": [], "KIDS": []}
-                _live_inact_by_grp = {"ADULTS": [], "YOUTHS": [], "KIDS": []}
-                _live_act_norms = set()
-                _live_inact_norms = set()
-                _all_known_non_active_norms = set()
-                for _, _cr in _p_sub_cen.iterrows():
-                    _fn_c = str(_cr.get("Full Name", "") or "").strip()
-                    if not _fn_c:
-                        continue
-                    _fn_norm = re.sub(r"[^A-Z0-9]", "", _fn_c.upper())
-                    if not _fn_norm:
-                        continue
-                    if is_removed_or_deceased_record(_cr):
-                        _all_known_non_active_norms.add(_fn_norm)
-                        continue
-                    _st_c = classify_member_status(_cr.get("Status", ""), _cr.get("Church Member", ""), _cr.get("Remarks", ""), parish_name)
-                    _cat_c = "ADULT" if is_hk_parish else str(_cr.get("Category", "ADULT") or "ADULT").upper()
-                    _grp_c = "ADULTS" if is_hk_parish else ("KIDS" if ("KID" in _cat_c or "CHILD" in _cat_c) else ("YOUTHS" if "YOUTH" in _cat_c else "ADULTS"))
-                    if _st_c == "ACTIVE":
-                        if _fn_norm not in _live_act_norms:
-                            _live_act_by_grp[_grp_c].append(_fn_c)
-                            _live_act_norms.add(_fn_norm)
-                    elif _st_c == "INACTIVE":
-                        _all_known_non_active_norms.add(_fn_norm)
-                        if _fn_norm not in _live_inact_norms:
-                            _live_inact_by_grp[_grp_c].append(_fn_c)
-                            _live_inact_norms.add(_fn_norm)
-                    else:
-                        _all_known_non_active_norms.add(_fn_norm)
-
-                # 1. Evict from Active named rows anyone who is no longer ACTIVE in live Census
-                def _evict_non_active_from_section(named_list, blank_list):
-                    kept_named = []
-                    for tup in named_list:
-                        r_t, c_t, nm_t, is_r_t, b_lbl_t, b_col_t = tup
-                        nm_n = re.sub(r"[^A-Z0-9]", "", str(nm_t or "").upper())
-                        if nm_n in _all_known_non_active_norms or (_live_act_norms and nm_n not in _live_act_norms):
-                            set_excel_cell_safely(ws, r_t, c_t, "", preserve_formula=True)
-                            blank_list.append((r_t, c_t, "", is_r_t, b_lbl_t, b_col_t))
-                        else:
-                            kept_named.append(tup)
-                    blank_list.sort(key=lambda x: x[0])
-                    return kept_named
-
-                adult_named_rows = _evict_non_active_from_section(adult_named_rows, adult_blank_rows)
-                youth_named_rows = _evict_non_active_from_section(youth_named_rows, youth_blank_rows)
-                kids_named_rows = _evict_non_active_from_section(kids_named_rows, kids_blank_rows)
-
-                # 2. Evict from Inactive named rows anyone who is no longer INACTIVE in live Census
-                def _evict_non_inactive_from_section(inact_named_list, inact_blank_list):
-                    kept_inact = []
-                    for tup in inact_named_list:
-                        r_t, c_t, nm_t, b_lbl_t = tup
-                        nm_n = re.sub(r"[^A-Z0-9]", "", str(nm_t or "").upper())
-                        if nm_n in _live_act_norms or nm_n not in _live_inact_norms:
-                            set_excel_cell_safely(ws, r_t, c_t, "", preserve_formula=True)
-                            inact_blank_list.append((r_t, c_t, "", b_lbl_t))
-                        else:
-                            kept_inact.append(tup)
-                    inact_blank_list.sort(key=lambda x: x[0])
-                    return kept_inact
-
-                inact_adult_named = _evict_non_inactive_from_section(inact_adult_named, inact_adult_blank)
-                inact_youth_named = _evict_non_inactive_from_section(inact_youth_named, inact_youth_blank)
-                inact_kids_named = _evict_non_inactive_from_section(inact_kids_named, inact_kids_blank)
-
-                # 3. Add any missing live ACTIVE members into their section (ADULTS, YOUTHS, KIDS)
-                _ex_act_norms = {
-                    re.sub(r"[^A-Z0-9]", "", str(t[2] or "").upper())
-                    for t in (adult_named_rows + youth_named_rows + kids_named_rows) if t[2]
-                }
-                for _grp_c, _names_list in _live_act_by_grp.items():
-                    _target_blanks = adult_blank_rows if _grp_c == "ADULTS" else (youth_blank_rows if _grp_c == "YOUTHS" else kids_blank_rows)
-                    _target_named = adult_named_rows if _grp_c == "ADULTS" else (youth_named_rows if _grp_c == "YOUTHS" else kids_named_rows)
-                    for _fn_c in _names_list:
-                        _fn_norm = re.sub(r"[^A-Z0-9]", "", _fn_c.upper())
-                        if _fn_norm and _fn_norm not in _ex_act_norms:
-                            if _target_blanks:
-                                _b_tup = _target_blanks.pop(0)
-                                set_excel_cell_safely(ws, _b_tup[0], _b_tup[1], _fn_c, preserve_formula=True)
-                                _target_named.append((_b_tup[0], _b_tup[1], _fn_c, _b_tup[3], _b_tup[4], _b_tup[5]))
-                                _ex_act_norms.add(_fn_norm)
-                    _target_named.sort(key=lambda x: x[0])
-
-                # Auto-number Col B (overall active member number) and Col A (YOUTHS/KIDS sub-number) on blank 150/50/20 template rows
-                _overall_act_seq = 0
-                for _sec_lbl_num, _named_sec_list in [("ADULTS", adult_named_rows), ("YOUTHS", youth_named_rows), ("KIDS", kids_named_rows)]:
-                    for _sub_idx, _ntup in enumerate(_named_sec_list, 1):
-                        _overall_act_seq += 1
-                        _r_n = _ntup[0]
-                        if not str(ws.cell(row=_r_n, column=2).value or "").strip():
-                            set_excel_cell_safely(ws, _r_n, 2, _overall_act_seq, preserve_formula=True)
-                        if _sec_lbl_num in ("YOUTHS", "KIDS") and not str(ws.cell(row=_r_n, column=1).value or "").strip():
-                            set_excel_cell_safely(ws, _r_n, 1, _sub_idx, preserve_formula=True)
-
-                # 4. Add any missing live INACTIVE members into their Inactive section (ADULTS, YOUTHS, KIDS)
-                _ex_inact_norms = {
-                    re.sub(r"[^A-Z0-9]", "", str(t[2] or "").upper())
-                    for t in (inact_adult_named + inact_youth_named + inact_kids_named) if t[2]
-                }
-                for _grp_c, _names_list in _live_inact_by_grp.items():
-                    _ib_list = inact_adult_blank if _grp_c == "ADULTS" else (inact_youth_blank if _grp_c == "YOUTHS" else inact_kids_blank)
-                    _in_list = inact_adult_named if _grp_c == "ADULTS" else (inact_youth_named if _grp_c == "YOUTHS" else inact_kids_named)
-                    for _fn_c in _names_list:
-                        _fn_norm = re.sub(r"[^A-Z0-9]", "", _fn_c.upper())
-                        if _fn_norm and _fn_norm not in _ex_inact_norms:
-                            if _ib_list:
-                                _ib_tup = _ib_list.pop(0)
-                                set_excel_cell_safely(ws, _ib_tup[0], _ib_tup[1], _fn_c, preserve_formula=True)
-                                _in_list.append((_ib_tup[0], _ib_tup[1], _fn_c, _ib_tup[3]))
-                                _ex_inact_norms.add(_fn_norm)
-                    _in_list.sort(key=lambda x: x[0])
-
-                # Auto-number Col K (overall inactive member number) and Col J (Inactive YOUTHS/KIDS sub-number) on blank 150/50/20 template rows
-                _overall_inact_seq = 0
-                for _isec_lbl_num, _inamed_sec_list in [("ADULTS", inact_adult_named), ("YOUTHS", inact_youth_named), ("KIDS", inact_kids_named)]:
-                    for _isub_idx, _intup in enumerate(_inamed_sec_list, 1):
-                        _overall_inact_seq += 1
-                        _ir_n = _intup[0]
-                        if (ws.max_column or 0) >= 11 and not str(ws.cell(row=_ir_n, column=11).value or "").strip():
-                            set_excel_cell_safely(ws, _ir_n, 11, _overall_inact_seq, preserve_formula=True)
-                        if _isec_lbl_num in ("YOUTHS", "KIDS") and (ws.max_column or 0) >= 10 and not str(ws.cell(row=_ir_n, column=10).value or "").strip():
-                            set_excel_cell_safely(ws, _ir_n, 10, _isub_idx, preserve_formula=True)
-    except Exception:
-        pass
-
-    adult_rows = adult_named_rows + adult_blank_rows
-    youth_rows = youth_named_rows + youth_blank_rows
-    kids_rows = kids_named_rows + kids_blank_rows
-
-    # Track highest existing member_no in Col B across the parish block for auto-numbering newly added weekly report members
-    _max_block_mem_no = [0]
-    for _t_row in (adult_named_rows + youth_named_rows + kids_named_rows):
-        if is_numeric_slot_label(_t_row[4]):
-            _max_block_mem_no[0] = max(_max_block_mem_no[0], int(float(_t_row[4])))
-    if _max_block_mem_no[0] == 0:
-        _max_block_mem_no[0] = len(adult_named_rows) + len(youth_named_rows) + len(kids_named_rows)
-
-    col_to_record_key = {
-        4: "mass",
-        5: "pampamilya",
-        6: "online",
-        7: "youth",
-        8: "kids",
-        9: "adal",
-    }
-
-    def normalize_person_name(n_str: str) -> str:
-        return re.sub(r"[^A-Z0-9]", "", str(n_str or "").upper())
+    for r_clr in range(attendance_start_row + 1, total_row_idx):
+        for c_clr in range(1, max_att_col + 1):
+            set_excel_cell_safely(ws, r_clr, c_clr, None, preserve_formula=True)
 
     def is_truthy_mark(v) -> bool:
         if v is None or v is False:
@@ -12035,347 +11772,239 @@ def write_pwr_attendance_and_remarks(ws, data_row: dict, parish_name: str = "", 
             return v > 0
         s = str(v).strip().lower()
         return s in ["1", "1.0", "true", "yes", "y", "✓", "✔", "/", "x", "present"]
-
-    def fill_section_counts(row_list, col_counts_map, member_list_from_ai=None, write_member_remarks_col10=False, section_name="ADULTS"):
-        if not row_list:
-            return
-
-        active_cols_to_clear = [4, 5, 6, 9] if is_hk_parish else [4, 5, 6, 7, 8, 9]
-        for r_num, _, _, _, _, _ in row_list:
-            for c_idx in active_cols_to_clear:
-                set_excel_cell_safely(ws, r_num, c_idx, None, preserve_formula=True)
-
-        slot_to_ai_item: Any = {}
-        has_explicit_records = isinstance(member_list_from_ai, list) and len(member_list_from_ai) > 0
-        if has_explicit_records:
-            used_slots: Any = set()
-            for m_item in member_list_from_ai:
-                if not isinstance(m_item, dict):
-                    continue
-                ai_name = str(m_item.get("name", "")).strip()
-                ai_norm = normalize_person_name(ai_name)
-                ai_mem_no = str(m_item.get("member_no", "")).strip()
-                ai_offset = m_item.get("row_offset")
-                ai_sec_slot = m_item.get("section_slot_idx")
-                matched_slot: Any = None
-
-                # Priority 1: Match by (member_no in Col B, normalized_name in Col C)
-                if ai_mem_no and ai_norm:
-                    for slot_i, (r_num, n_col, existing_name, r_off, mem_no_b, s_idx) in enumerate(row_list):
-                        if slot_i in used_slots:
-                            continue
-                        ex_norm = normalize_person_name(existing_name)
-                        if str(mem_no_b).strip() == ai_mem_no and (ai_norm == ex_norm or not ex_norm):
-                            matched_slot = slot_i
-                            break
-
-                # Priority 2: Match by exact row_offset within category section
-                if matched_slot is None and ai_offset is not None:
-                    for slot_i, (r_num, n_col, existing_name, r_off, mem_no_b, s_idx) in enumerate(row_list):
-                        if slot_i in used_slots:
-                            continue
-                        ex_norm = normalize_person_name(existing_name)
-                        if int(r_off) == int(ai_offset) and (not ai_norm or not ex_norm or ai_norm == ex_norm):
-                            matched_slot = slot_i
-                            break
-
-                # Priority 3: Match by section_slot_idx within category section
-                if matched_slot is None and ai_sec_slot is not None:
-                    for slot_i, (r_num, n_col, existing_name, r_off, mem_no_b, s_idx) in enumerate(row_list):
-                        if slot_i in used_slots:
-                            continue
-                        ex_norm = normalize_person_name(existing_name)
-                        if int(s_idx) == int(ai_sec_slot) and (not ai_norm or not ex_norm or ai_norm == ex_norm):
-                            matched_slot = slot_i
-                            break
-
-                # Priority 4: Match by normalized_name in Col C on first unused slot
-                if matched_slot is None and ai_norm:
-                    for slot_i, (r_num, n_col, existing_name, r_off, mem_no_b, s_idx) in enumerate(row_list):
-                        if slot_i in used_slots or not existing_name:
-                            continue
-                        ex_norm = normalize_person_name(existing_name)
-                        if ai_norm == ex_norm or (len(ai_norm) >= 4 and (ai_norm in ex_norm or ex_norm in ai_norm)):
-                            matched_slot = slot_i
-                            break
-
-                # Priority 5: First unused slot in this category section
-                if matched_slot is None:
-                    for slot_i in range(len(row_list)):
-                        if slot_i not in used_slots:
-                            matched_slot = slot_i
-                            break
-
-                if matched_slot is not None:
-                    used_slots.add(matched_slot)
-                    slot_to_ai_item[matched_slot] = m_item
-                    r_num, n_col, existing_name, _r_off_s, _mem_b_s, _s_idx_s = row_list[matched_slot]
-                    if not existing_name and ai_name and ai_name.upper() not in ("ADULTS", "YOUTHS", "KIDS"):
-                        set_excel_cell_safely(ws, r_num, n_col, ai_name, preserve_formula=True)
-                        # Auto-assign Col B (overall member number) and Col A (category sub-number for YOUTHS/KIDS) on this week's sheet only
-                        if n_col == 3:
-                            _cur_b_val = str(ws.cell(row=r_num, column=2).value or "").strip()
-                            if not _cur_b_val:
-                                if is_numeric_slot_label(ai_mem_no):
-                                    _assigned_b = int(float(ai_mem_no))
-                                    _max_block_mem_no[0] = max(_max_block_mem_no[0], _assigned_b)
-                                else:
-                                    _max_block_mem_no[0] += 1
-                                    _assigned_b = _max_block_mem_no[0]
-                                set_excel_cell_safely(ws, r_num, 2, _assigned_b, preserve_formula=True)
-                            if section_name in ("YOUTHS", "KIDS"):
-                                _cur_a_val = str(ws.cell(row=r_num, column=1).value or "").strip()
-                                if not _cur_a_val:
-                                    _ai_sub = str(m_item.get("sub_no", "") or "").strip()
-                                    if is_numeric_slot_label(_ai_sub):
-                                        _assigned_a = int(float(_ai_sub))
-                                    else:
-                                        _max_sub_a = 0
-                                        for _rt in row_list:
-                                            _va = str(ws.cell(row=_rt[0], column=1).value or "").strip()
-                                            if is_numeric_slot_label(_va):
-                                                _max_sub_a = max(_max_sub_a, int(float(_va)))
-                                        _assigned_a = _max_sub_a + 1
-                                    set_excel_cell_safely(ws, r_num, 1, _assigned_a, preserve_formula=True)
-                        row_list[matched_slot] = (r_num, n_col, ai_name, _r_off_s, _mem_b_s, _s_idx_s)
-                    if write_member_remarks_col10 and m_item.get("remarks"):
-                        set_excel_cell_safely(ws, r_num, 10, str(m_item.get("remarks")).strip(), preserve_formula=True)
-
-            # Write all 6 activity columns D..I (4..9) for every matched member
-            marked_per_col = {c_i: set() for c_i in active_cols_to_clear}
-            for slot_i, m_item in slot_to_ai_item.items():
-                r_num, _, _, _, _, _ = row_list[slot_i]
-                for c_idx in active_cols_to_clear:
-                    rec_key = col_to_record_key.get(c_idx, "")
-                    if rec_key and is_truthy_mark(m_item.get(rec_key)):
-                        set_excel_cell_safely(ws, r_num, c_idx, 1, preserve_formula=True)
-                        marked_per_col[c_idx].add(slot_i)
-            # Top up any column (such as Col H=8 Kids Fellowship when kids_k > 0 in App!) where explicit records had 0 marks
-            for c_idx, target_count in col_counts_map.items():
-                if c_idx not in active_cols_to_clear:
-                    continue
-                cnt = int(target_count or 0)
-                cur_marked = marked_per_col.get(c_idx, set())
-                if len(cur_marked) == 0 and cnt > 0:
-                    for slot_i, (r_num, _, _, _, _, _) in enumerate(row_list):
-                        if len(cur_marked) >= cnt:
-                            break
-                        if slot_i not in cur_marked:
-                            set_excel_cell_safely(ws, r_num, c_idx, 1, preserve_formula=True)
-                            cur_marked.add(slot_i)
-        else:
-            # Fallback when only summary counts (without per-member records) were provided
-            for c_idx, target_count in col_counts_map.items():
-                cnt = int(target_count or 0)
-                marked_slots: Any = set()
-                for slot_i, (r_num, _, _, _, _, _) in enumerate(row_list):
-                    if len(marked_slots) >= cnt:
-                        break
-                    set_excel_cell_safely(ws, r_num, c_idx, 1, preserve_formula=True)
-                    marked_slots.add(slot_i)
-
-    is_27col_sheet = (ws.max_column or 0) >= 20
-    fill_section_counts(
-        adult_rows,
-        {
-            4: int(data_row.get("mass_a", 0)),
-            5: int(data_row.get("pampamilya_a", 0)),
-            6: int(data_row.get("online_a", 0)),
-            9: int(data_row.get("adal_a", 0)),
-        },
-        data_row.get("adults_records"),
-        write_member_remarks_col10=(not is_27col_sheet),
-        section_name="ADULTS",
-    )
-    if not is_hk_parish:
-        fill_section_counts(
-            youth_rows,
-            {
-                4: int(data_row.get("mass_y", 0)),
-                5: int(data_row.get("pampamilya_y", 0)),
-                6: int(data_row.get("online_y", 0)),
-                7: int(data_row.get("youth_y", 0)),
-                9: int(data_row.get("adal_y", 0)),
-            },
-            data_row.get("youths_records"),
-            write_member_remarks_col10=(not is_27col_sheet),
-            section_name="YOUTHS",
-        )
-        fill_section_counts(
-            kids_rows,
-            {
-                8: int(data_row.get("kids_k", 0)),
-            },
-            data_row.get("kids_records"),
-            write_member_remarks_col10=(not is_27col_sheet),
-            section_name="KIDS",
-        )
-        # Direct row_offset guarantee for KIDS records so Col H (Kids Fellowship = Col 8) is never missed even on damaged sheets
-        if attendance_start_row is not None and isinstance(data_row.get("kids_records"), list):
-            for _kr in data_row["kids_records"]:
-                if isinstance(_kr, dict) and _kr.get("row_offset") is not None:
-                    _tr_k = attendance_start_row + int(_kr["row_offset"])
-                    if attendance_start_row < _tr_k < (total_row_idx or (end_r + 1)):
-                        for _c_k, _rk_k in col_to_record_key.items():
-                            if is_truthy_mark(_kr.get(_rk_k)):
-                                set_excel_cell_safely(ws, _tr_k, _c_k, 1, preserve_formula=True)
-
-    # --- Write Inactive Members Attendance (Cols J–L name/no, Cols M–R: 13..18 attendance marks) ---
-    # Supports BOTH named inactive rows (e.g. Jessa O. Vizcarra on Row 144) AND unnamed inactive rows by row_offset!
-    inact_col_to_key = {
-        13: "mass",
-        14: "pampamilya",
-        15: "online",
-        16: "youth",
-        17: "kids",
-        18: "adal",
-    }
-    inact_active_cols = [13, 14, 15, 18] if is_hk_parish else [13, 14, 15, 16, 17, 18]
-    offset_to_inact_row = {r_off: r_num for (r_num, r_off, _) in inact_valid_data_rows}
-
-    # Clear existing marks on non-header inactive rows (never touching WEEKLY ATTENDANCE SUMMARY at block_start+4..+7 or TOTAL/INACTIVE TOTAL)
-    for r_num, _, _ in inact_valid_data_rows:
-        for c_idx in inact_active_cols:
-            set_excel_cell_safely(ws, r_num, c_idx, None, preserve_formula=True)
-
-    raw_inact_rows = data_row.get("inactive_raw_rows")
-    if isinstance(raw_inact_rows, list) and len(raw_inact_rows) > 0:
-        for item in raw_inact_rows:
-            if not isinstance(item, dict):
+    if isinstance(exact_grid, list) and len(exact_grid) > 0:
+        # CASE A: Exact 1-to-1 row & column reproduction from uploaded Excel file!
+        for row_item in exact_grid:
+            if not isinstance(row_item, dict):
                 continue
-            r_off = item.get("row_offset")
-            target_r = offset_to_inact_row.get(int(r_off)) if r_off is not None else None
-            if target_r is None and attendance_start_row is not None and r_off is not None:
-                cand_r = attendance_start_row + int(r_off)
-                if attendance_start_row < cand_r < (total_row_idx or (end_r + 1)):
-                    k_hdr_chk = str(ws.cell(row=cand_r, column=11).value or "").strip().upper()
-                    if k_hdr_chk not in ("ADULTS", "ADULT", "YOUTHS", "YOUTH", "KIDS", "KID", "ATTENDANCE: (INACTIVE MEMBERS)"):
-                        target_r = cand_r
-            if target_r is not None:
-                in_name = str(item.get("name", "") or "").strip()
-                if in_name and in_name.upper() not in ("ADULTS", "ADULT", "YOUTHS", "YOUTH", "KIDS", "KID"):
-                    if item.get("col_j") is not None and str(item.get("col_j")).strip() != "":
-                        set_excel_cell_safely(ws, target_r, 10, item.get("col_j"), preserve_formula=True)
-                    if item.get("col_k") is not None and str(item.get("col_k")).strip() != "":
-                        set_excel_cell_safely(ws, target_r, 11, item.get("col_k"), preserve_formula=True)
-                    set_excel_cell_safely(ws, target_r, 12, in_name, preserve_formula=True)
-                for c_idx in inact_active_cols:
-                    rk = inact_col_to_key[c_idx]
-                    if is_truthy_mark(item.get(rk)):
-                        set_excel_cell_safely(ws, target_r, c_idx, 1, preserve_formula=True)
+            r_off = int(row_item.get("row_offset", 0) or 0)
+            target_r = attendance_start_row + r_off
+            if target_r < attendance_start_row or target_r >= total_row_idx:
+                continue
+            cells_map = row_item.get("cells") or {}
+            if r_off == 0:
+                continue
+            for c_str, c_val in cells_map.items():
+                try:
+                    c_i = int(c_str)
+                except Exception:
+                    continue
+                if 1 <= c_i <= max_att_col and c_val is not None and str(c_val) != "":
+                    set_excel_cell_safely(ws, target_r, c_i, c_val, preserve_formula=True)
     else:
-        def fill_inactive_section(inact_row_list, inact_records_list):
-            if not inact_row_list or not isinstance(inact_records_list, list) or not inact_records_list:
-                return
-            used_inact_slots: Any = set()
-            for m_item in inact_records_list:
-                if not isinstance(m_item, dict):
-                    continue
-                has_any_mark = any(is_truthy_mark(m_item.get(inact_col_to_key[c_i])) for c_i in inact_active_cols)
-                if not has_any_mark:
-                    continue
-                in_name = str(m_item.get("name", "")).strip()
-                in_norm = normalize_person_name(in_name)
-                in_off = m_item.get("row_offset")
-                matched_slot: Any = None
-                if in_off is not None:
-                    for slot_i, (r_num, _, existing_name, r_off) in enumerate(inact_row_list):
-                        if slot_i not in used_inact_slots and int(r_off) == int(in_off):
-                            matched_slot = slot_i
-                            break
-                if matched_slot is None and in_norm:
-                    for slot_i, (r_num, _, existing_name, r_off) in enumerate(inact_row_list):
-                        if slot_i in used_inact_slots or not existing_name:
-                            continue
-                        ex_norm = normalize_person_name(existing_name)
-                        if in_norm == ex_norm or (len(in_norm) >= 4 and (in_norm in ex_norm or ex_norm in in_norm)):
-                            matched_slot = slot_i
-                            break
-                if matched_slot is None:
-                    for slot_i, (r_num, _, existing_name, r_off) in enumerate(inact_row_list):
-                        if slot_i not in used_inact_slots and not existing_name:
-                            matched_slot = slot_i
-                            break
-                if matched_slot is None:
-                    for slot_i in range(len(inact_row_list)):
-                        if slot_i not in used_inact_slots:
-                            matched_slot = slot_i
-                            break
-                if matched_slot is not None:
-                    used_inact_slots.add(matched_slot)
-                    r_num, _, existing_name, _ = inact_row_list[matched_slot]
-                    if not existing_name and in_name and in_name.upper() not in ("ADULTS", "YOUTHS", "KIDS"):
-                        if m_item.get("col_j") is not None and str(m_item.get("col_j")).strip() != "":
-                            set_excel_cell_safely(ws, r_num, 10, m_item.get("col_j"), preserve_formula=True)
-                        if m_item.get("col_k") is not None and str(m_item.get("col_k")).strip() != "":
-                            set_excel_cell_safely(ws, r_num, 11, m_item.get("col_k"), preserve_formula=True)
-                        set_excel_cell_safely(ws, r_num, 12, in_name, preserve_formula=True)
-                    for c_idx in inact_active_cols:
-                        rk = inact_col_to_key[c_idx]
-                        if is_truthy_mark(m_item.get(rk)):
-                            set_excel_cell_safely(ws, r_num, c_idx, 1, preserve_formula=True)
+        # CASE B: Dynamic sequential layout from Image OCR or Manual Verification Editor (ONLY what was submitted!)
+        adults_recs = [x for x in (data_row.get("adults_records") or []) if isinstance(x, dict) and (str(x.get("name", "")).strip() or any(is_truthy_mark(x.get(k)) for k in ("mass", "pampamilya", "online", "adal")))]
+        youths_recs = [] if is_hk_parish else [x for x in (data_row.get("youths_records") or []) if isinstance(x, dict) and (str(x.get("name", "")).strip() or any(is_truthy_mark(x.get(k)) for k in ("mass", "pampamilya", "online", "youth", "adal")))]
+        kids_recs = [] if is_hk_parish else [x for x in (data_row.get("kids_records") or []) if isinstance(x, dict) and (str(x.get("name", "")).strip() or is_truthy_mark(x.get("kids")))]
 
-        fill_inactive_section(inact_adult_named + inact_adult_blank, data_row.get("inactive_adults_records"))
-        if not is_hk_parish:
-            fill_inactive_section(inact_youth_named + inact_youth_blank, data_row.get("inactive_youths_records"))
-            fill_inactive_section(inact_kids_named + inact_kids_blank, data_row.get("inactive_kids_records"))
+        # Fallback if only summary counts were given without member names
+        if not adults_recs and not youths_recs and not kids_recs:
+            max_a_cnt = max(int(data_row.get("mass_a", 0)), int(data_row.get("pampamilya_a", 0)), int(data_row.get("online_a", 0)), int(data_row.get("adal_a", 0)))
+            for i_a in range(max_a_cnt):
+                adults_recs.append({
+                    "name": "",
+                    "mass": 1 if i_a < int(data_row.get("mass_a", 0)) else 0,
+                    "pampamilya": 1 if i_a < int(data_row.get("pampamilya_a", 0)) else 0,
+                    "online": 1 if i_a < int(data_row.get("online_a", 0)) else 0,
+                    "adal": 1 if i_a < int(data_row.get("adal_a", 0)) else 0,
+                })
+            if not is_hk_parish:
+                max_y_cnt = max(int(data_row.get("mass_y", 0)), int(data_row.get("pampamilya_y", 0)), int(data_row.get("online_y", 0)), int(data_row.get("youth_y", 0)), int(data_row.get("adal_y", 0)))
+                for i_y in range(max_y_cnt):
+                    youths_recs.append({
+                        "name": "",
+                        "mass": 1 if i_y < int(data_row.get("mass_y", 0)) else 0,
+                        "pampamilya": 1 if i_y < int(data_row.get("pampamilya_y", 0)) else 0,
+                        "online": 1 if i_y < int(data_row.get("online_y", 0)) else 0,
+                        "youth": 1 if i_y < int(data_row.get("youth_y", 0)) else 0,
+                        "adal": 1 if i_y < int(data_row.get("adal_y", 0)) else 0,
+                    })
+                max_k_cnt = int(data_row.get("kids_k", 0))
+                for i_k in range(max_k_cnt):
+                    kids_recs.append({"name": "", "kids": 1})
 
-    # --- Write Visitors Attendance (Col T=20 Name, Cols U–Z=21..26 Attendance marks 1) ---
-    if visitor_slot_rows:
-        vis_cols = [21, 22, 23, 26] if is_hk_parish else [21, 22, 23, 24, 25, 26]
-        vis_col_to_key = {
-            21: "mass",
-            22: "pampamilya",
-            23: "online",
-            24: "youth",
-            25: "kids",
-            26: "adal",
-        }
-        offset_to_vis_row = {r_off: r_v for (r_v, r_off) in visitor_slot_rows}
-        for r_v, _ in visitor_slot_rows:
-            set_excel_cell_safely(ws, r_v, 20, None, preserve_formula=True)
-            for c_v in [21, 22, 23, 24, 25, 26]:
-                set_excel_cell_safely(ws, r_v, c_v, None, preserve_formula=True)
+        cur_r = attendance_start_row + 1
+        overall_seq = 0
+        next_new_mem_no = pre_max_mem_no
+        use_pre_layout = (pre_y_hdr_row is not None or pre_k_hdr_row is not None)
+        visitor_slot_rows = list(range(attendance_start_row + 1, total_row_idx))
+        _ = visitor_slot_rows
 
-        vis_records_to_write: Any = []
-        for vr in (data_row.get("visitors_records") or []):
-            if isinstance(vr, dict):
-                has_v_name = bool(str(vr.get("name", "") or "").strip())
-                has_v_mark = any(is_truthy_mark(vr.get(vis_col_to_key[c_v])) for c_v in [21, 22, 23, 24, 25, 26])
-                if has_v_name or has_v_mark:
-                    vis_records_to_write.append(vr)
-        if not vis_records_to_write:
-            try:
-                from visitor_attendance import extract_visitor_names_from_weekly_report_record
-                for v_nm in extract_visitor_names_from_weekly_report_record(data_row):
-                    if str(v_nm or "").strip():
-                        vis_records_to_write.append({"name": str(v_nm).strip(), "mass": 1})
-            except Exception:
-                pass
-
-        used_vis_rows: Any = set()
-        for _, vr in enumerate(vis_records_to_write):
-            v_off = vr.get("row_offset")
-            r_v: Any = None
-            if v_off is not None and int(v_off) in offset_to_vis_row and offset_to_vis_row[int(v_off)] not in used_vis_rows:
-                r_v = offset_to_vis_row[int(v_off)]
-            else:
-                for cand_rv, _ in visitor_slot_rows:
-                    if cand_rv not in used_vis_rows:
-                        r_v = cand_rv
-                        break
-            if r_v is None:
+        # Write Active ADULTS
+        for idx_a, m_it in enumerate(adults_recs, 1):
+            if cur_r >= total_row_idx:
                 break
-            used_vis_rows.add(r_v)
-            v_nm_str = str(vr.get("name", "") or "").strip()
-            if v_nm_str:
-                if (ws.max_column or 0) >= 20 and not str(ws.cell(row=r_v, column=19).value or "").strip():
-                    set_excel_cell_safely(ws, r_v, 19, len(used_vis_rows), preserve_formula=True)
-                set_excel_cell_safely(ws, r_v, 20, v_nm_str, preserve_formula=True)
-            for c_v in vis_cols:
-                if is_truthy_mark(vr.get(vis_col_to_key[c_v])):
-                    set_excel_cell_safely(ws, r_v, c_v, 1, preserve_formula=True)
+            overall_seq += 1
+            nm_s = str(m_it.get("name", "") or "").strip()
+            if is_numeric_slot_label(m_it.get("member_no")):
+                m_no = int(float(m_it["member_no"]))
+            elif nm_s and nm_s.upper() in pre_name_to_mem_no:
+                m_no = pre_name_to_mem_no[nm_s.upper()]
+            elif use_pre_layout and pre_max_mem_no > 0:
+                next_new_mem_no += 1
+                m_no = next_new_mem_no
+            else:
+                m_no = overall_seq
+            set_excel_cell_safely(ws, cur_r, 2, m_no, preserve_formula=True)
+            if nm_s:
+                set_excel_cell_safely(ws, cur_r, 3, nm_s, preserve_formula=True)
+            if is_truthy_mark(m_it.get("mass")): set_excel_cell_safely(ws, cur_r, 4, 1, preserve_formula=True)
+            if is_truthy_mark(m_it.get("pampamilya")): set_excel_cell_safely(ws, cur_r, 5, 1, preserve_formula=True)
+            if is_truthy_mark(m_it.get("online")): set_excel_cell_safely(ws, cur_r, 6, 1, preserve_formula=True)
+            adal_c = 7 if is_21col_hk_sheet else 9
+            if is_truthy_mark(m_it.get("adal")): set_excel_cell_safely(ws, cur_r, adal_c, 1, preserve_formula=True)
+            cur_r += 1
 
+        # Write Active YOUTHS header & rows (for 9 PH Parishes)
+        if not is_hk_parish and cur_r < total_row_idx:
+            if pre_y_hdr_row is not None and pre_y_hdr_row >= cur_r:
+                cur_r = pre_y_hdr_row
+            set_excel_cell_safely(ws, cur_r, 3, "YOUTHS", preserve_formula=True)
+            cur_r += 1
+            for idx_y, m_it in enumerate(youths_recs, 1):
+                if cur_r >= total_row_idx:
+                    break
+                overall_seq += 1
+                nm_s = str(m_it.get("name", "") or "").strip()
+                sub_no = int(float(m_it["sub_no"])) if is_numeric_slot_label(m_it.get("sub_no")) else idx_y
+                if is_numeric_slot_label(m_it.get("member_no")):
+                    m_no = int(float(m_it["member_no"]))
+                elif nm_s and nm_s.upper() in pre_name_to_mem_no:
+                    m_no = pre_name_to_mem_no[nm_s.upper()]
+                elif use_pre_layout and pre_max_mem_no > 0:
+                    next_new_mem_no += 1
+                    m_no = next_new_mem_no
+                else:
+                    m_no = overall_seq
+                set_excel_cell_safely(ws, cur_r, 1, sub_no, preserve_formula=True)
+                set_excel_cell_safely(ws, cur_r, 2, m_no, preserve_formula=True)
+                if nm_s:
+                    set_excel_cell_safely(ws, cur_r, 3, nm_s, preserve_formula=True)
+                if is_truthy_mark(m_it.get("mass")): set_excel_cell_safely(ws, cur_r, 4, 1, preserve_formula=True)
+                if is_truthy_mark(m_it.get("pampamilya")): set_excel_cell_safely(ws, cur_r, 5, 1, preserve_formula=True)
+                if is_truthy_mark(m_it.get("online")): set_excel_cell_safely(ws, cur_r, 6, 1, preserve_formula=True)
+                if is_truthy_mark(m_it.get("youth")): set_excel_cell_safely(ws, cur_r, 7, 1, preserve_formula=True)
+                if is_truthy_mark(m_it.get("adal")): set_excel_cell_safely(ws, cur_r, 9, 1, preserve_formula=True)
+                cur_r += 1
+
+        # Write Active KID header & rows (for 9 PH Parishes)
+        if not is_hk_parish and cur_r < total_row_idx:
+            if pre_k_hdr_row is not None and pre_k_hdr_row >= cur_r:
+                cur_r = pre_k_hdr_row
+            set_excel_cell_safely(ws, cur_r, 3, "KID", preserve_formula=True)
+            cur_r += 1
+            for idx_k, m_it in enumerate(kids_recs, 1):
+                if cur_r >= total_row_idx:
+                    break
+                overall_seq += 1
+                nm_s = str(m_it.get("name", "") or "").strip()
+                sub_no = int(float(m_it["sub_no"])) if is_numeric_slot_label(m_it.get("sub_no")) else idx_k
+                if is_numeric_slot_label(m_it.get("member_no")):
+                    m_no = int(float(m_it["member_no"]))
+                elif nm_s and nm_s.upper() in pre_name_to_mem_no:
+                    m_no = pre_name_to_mem_no[nm_s.upper()]
+                elif use_pre_layout and pre_max_mem_no > 0:
+                    next_new_mem_no += 1
+                    m_no = next_new_mem_no
+                else:
+                    m_no = overall_seq
+                set_excel_cell_safely(ws, cur_r, 1, sub_no, preserve_formula=True)
+                set_excel_cell_safely(ws, cur_r, 2, m_no, preserve_formula=True)
+                if nm_s:
+                    set_excel_cell_safely(ws, cur_r, 3, nm_s, preserve_formula=True)
+                if is_truthy_mark(m_it.get("kids")): set_excel_cell_safely(ws, cur_r, 8, 1, preserve_formula=True)
+                cur_r += 1
+
+        # Write INACTIVE MEMBERS (Cols J..R = 10..18 on 27-col sheets)
+        if is_27col_sheet and not is_21col_hk_sheet:
+            raw_inact = [x for x in (data_row.get("inactive_raw_rows") or []) if isinstance(x, dict)]
+            if raw_inact and all(x.get("row_offset") is not None for x in raw_inact):
+                inact_hdrs = data_row.get("inact_header_offsets") if isinstance(data_row.get("inact_header_offsets"), dict) else {}
+                for sec_k, off_v in inact_hdrs.items():
+                    tr_h = attendance_start_row + int(off_v)
+                    if attendance_start_row < tr_h < total_row_idx:
+                        set_excel_cell_safely(ws, tr_h, 11, str(sec_k).upper(), preserve_formula=True)
+                for item in raw_inact:
+                    tr_i = attendance_start_row + int(item["row_offset"])
+                    if attendance_start_row < tr_i < total_row_idx:
+                        if item.get("col_j") is not None and str(item.get("col_j")).strip() != "":
+                            set_excel_cell_safely(ws, tr_i, 10, item.get("col_j"), preserve_formula=True)
+                        if item.get("col_k") is not None and str(item.get("col_k")).strip() != "":
+                            set_excel_cell_safely(ws, tr_i, 11, item.get("col_k"), preserve_formula=True)
+                        if str(item.get("name", "") or "").strip():
+                            set_excel_cell_safely(ws, tr_i, 12, str(item.get("name")).strip(), preserve_formula=True)
+                        for c_idx, rk in [(13, "mass"), (14, "pampamilya"), (15, "online"), (16, "youth"), (17, "kids"), (18, "adal")]:
+                            if is_hk_parish and c_idx in (16, 17):
+                                continue
+                            if is_truthy_mark(item.get(rk)):
+                                set_excel_cell_safely(ws, tr_i, c_idx, 1, preserve_formula=True)
+            else:
+                in_ad = [x for x in (data_row.get("inactive_adults_records") or []) if isinstance(x, dict) and (str(x.get("name", "")).strip() or any(is_truthy_mark(x.get(k)) for k in ("mass", "pampamilya", "online", "adal")))]
+                in_yt = [] if is_hk_parish else [x for x in (data_row.get("inactive_youths_records") or []) if isinstance(x, dict) and (str(x.get("name", "")).strip() or any(is_truthy_mark(x.get(k)) for k in ("mass", "pampamilya", "online", "youth", "adal")))]
+                in_kd = [] if is_hk_parish else [x for x in (data_row.get("inactive_kids_records") or []) if isinstance(x, dict) and (str(x.get("name", "")).strip() or is_truthy_mark(x.get("kids")))]
+                ir_cur = attendance_start_row + 1
+                in_seq = 0
+                for item in in_ad:
+                    if ir_cur >= total_row_idx: break
+                    in_seq += 1
+                    set_excel_cell_safely(ws, ir_cur, 11, in_seq, preserve_formula=True)
+                    if str(item.get("name", "")).strip(): set_excel_cell_safely(ws, ir_cur, 12, str(item["name"]).strip(), preserve_formula=True)
+                    for c_idx, rk in [(13, "mass"), (14, "pampamilya"), (15, "online"), (18, "adal")]:
+                        if is_truthy_mark(item.get(rk)): set_excel_cell_safely(ws, ir_cur, c_idx, 1, preserve_formula=True)
+                    ir_cur += 1
+                if not is_hk_parish and ir_cur < total_row_idx and (in_yt or in_kd):
+                    set_excel_cell_safely(ws, ir_cur, 11, "YOUTHS", preserve_formula=True)
+                    ir_cur += 1
+                    for idx_iy, item in enumerate(in_yt, 1):
+                        if ir_cur >= total_row_idx: break
+                        in_seq += 1
+                        set_excel_cell_safely(ws, ir_cur, 10, idx_iy, preserve_formula=True)
+                        set_excel_cell_safely(ws, ir_cur, 11, in_seq, preserve_formula=True)
+                        if str(item.get("name", "")).strip(): set_excel_cell_safely(ws, ir_cur, 12, str(item["name"]).strip(), preserve_formula=True)
+                        for c_idx, rk in [(13, "mass"), (14, "pampamilya"), (15, "online"), (16, "youth"), (18, "adal")]:
+                            if is_truthy_mark(item.get(rk)): set_excel_cell_safely(ws, ir_cur, c_idx, 1, preserve_formula=True)
+                        ir_cur += 1
+                if not is_hk_parish and ir_cur < total_row_idx and in_kd:
+                    set_excel_cell_safely(ws, ir_cur, 11, "KIDS", preserve_formula=True)
+                    ir_cur += 1
+                    for idx_ik, item in enumerate(in_kd, 1):
+                        if ir_cur >= total_row_idx: break
+                        in_seq += 1
+                        set_excel_cell_safely(ws, ir_cur, 10, idx_ik, preserve_formula=True)
+                        set_excel_cell_safely(ws, ir_cur, 11, in_seq, preserve_formula=True)
+                        if str(item.get("name", "")).strip(): set_excel_cell_safely(ws, ir_cur, 12, str(item["name"]).strip(), preserve_formula=True)
+                        if is_truthy_mark(item.get("kids")): set_excel_cell_safely(ws, ir_cur, 17, 1, preserve_formula=True)
+                        ir_cur += 1
+
+        # Write VISITORS (Cols S..Z = 19..26 on 27-col sheets, or Cols O..T = 15..20 on 21-col HK sheets)
+        if is_27col_sheet:
+            vis_recs = [
+                vr for vr in (data_row.get("visitors_records") or [])
+                if isinstance(vr, dict) and (str(vr.get("name", "") or "").strip() or any(is_truthy_mark(vr.get(k)) for k in ("mass", "pampamilya", "online", "youth", "kids", "adal")))
+            ]
+            vr_cur = attendance_start_row + 1
+            for idx_v, vr in enumerate(vis_recs, 1):
+                if vr_cur >= total_row_idx:
+                    break
+                if is_21col_hk_sheet:
+                    set_excel_cell_safely(ws, vr_cur, 15, idx_v, preserve_formula=True)
+                    if str(vr.get("name", "")).strip():
+                        set_excel_cell_safely(ws, vr_cur, 16, str(vr["name"]).strip(), preserve_formula=True)
+                    for c_v, rk_v in [(17, "mass"), (18, "pampamilya"), (19, "online"), (20, "adal")]:
+                        if is_truthy_mark(vr.get(rk_v)):
+                            set_excel_cell_safely(ws, vr_cur, c_v, 1, preserve_formula=True)
+                else:
+                    set_excel_cell_safely(ws, vr_cur, 19, idx_v, preserve_formula=True)
+                    if str(vr.get("name", "")).strip():
+                        set_excel_cell_safely(ws, vr_cur, 20, str(vr["name"]).strip(), preserve_formula=True)
+                    for c_v, rk_v in [(21, "mass"), (22, "pampamilya"), (23, "online"), (24, "youth"), (25, "kids"), (26, "adal")]:
+                        if is_hk_parish and c_v in (24, 25):
+                            continue
+                        if is_truthy_mark(vr.get(rk_v)):
+                            set_excel_cell_safely(ws, vr_cur, c_v, 1, preserve_formula=True)
+                vr_cur += 1
+
+    # 2. Update TOTAL: and AVERAGE: rows while preserving all Excel formulas (=SUM, =IFERROR)
     _inc_k_raw = bool(data_row.get("from_excel_upload"))
     m_tot = int(data_row.get("mass_a", 0)) + int(data_row.get("mass_y", 0)) + (int(data_row.get("mass_k", 0)) if _inc_k_raw else 0)
     p_tot = int(data_row.get("pampamilya_a", 0)) + int(data_row.get("pampamilya_y", 0)) + (int(data_row.get("pampamilya_k", 0)) if _inc_k_raw else 0)
@@ -12384,9 +12013,9 @@ def write_pwr_attendance_and_remarks(ws, data_row: dict, parish_name: str = "", 
     k_tot = int(data_row.get("kids_k", 0))
     ad_tot = int(data_row.get("adal_a", 0)) + int(data_row.get("adal_y", 0)) + (int(data_row.get("adal_k", 0)) if _inc_k_raw else 0)
 
-    tot_say = int(data_row.get("total_members_say", 0)) or (len(adult_named_rows) + len(youth_named_rows))
-    tot_y = int(data_row.get("total_members_y", 0)) or len(youth_named_rows)
-    tot_k = int(data_row.get("total_members_k", 0)) or len(kids_named_rows)
+    tot_say = int(data_row.get("total_members_say", 0))
+    tot_y = int(data_row.get("total_members_y", 0))
+    tot_k = int(data_row.get("total_members_k", 0))
 
     is_no_rep_excel = bool(data_row.get("no_report_locked")) or str(data_row.get("priest", "")).strip().upper() == "(NO REPORT)"
     if total_row_idx:
@@ -12404,6 +12033,7 @@ def write_pwr_attendance_and_remarks(ws, data_row: dict, parish_name: str = "", 
             else:
                 set_excel_cell_safely(ws, avg_row_idx, c_i, "(No Report)" if is_no_rep_excel else calc_pct_str(att_v, den_v), preserve_formula=not is_no_rep_excel)
 
+    # 3. Write REMARKS in Col AA (Col 27 on 27-col sheets, Col 21 on 21-col HK sheets, or Col 10 on legacy sheets)
     rem_txt = str(data_row.get("remarks", "")).strip()
     if not rem_txt and not data_row.get("from_excel_upload"):
         fallback_rem_parts: Any = []
@@ -12424,17 +12054,11 @@ def write_pwr_attendance_and_remarks(ws, data_row: dict, parish_name: str = "", 
     elif str(data_row.get("devotion_summary_text", "")).strip() and "Devotional & Prayer Meeting" not in rem_txt:
         rem_txt = f"{rem_txt}\n{str(data_row.get('devotion_summary_text', '')).strip()}".strip()
 
-    # Sa 2027 27-Column template, ang REMARKS ay nasa Column AA (Column 27) sa row block_start + 1 (sa ilalim mismo ng AA{block_start} == 'REMARKS')
-    target_rem_col = 27 if (ws.max_column or 0) >= 27 else 10
+    target_rem_col = 27 if ((ws.max_column or 0) >= 27 and not is_21col_hk_sheet) else (21 if is_21col_hk_sheet else 10)
     rem_top_row = start_r + 1
     for r_probe in range(max(1, start_r - 2), min(end_r + 1, start_r + 5)):
-        c27_val = str(ws.cell(row=r_probe, column=27).value or "").strip().upper() if (ws.max_column or 0) >= 27 else ""
-        c10_val = str(ws.cell(row=r_probe, column=10).value or "").strip().upper()
-        if c27_val == "REMARKS":
-            target_rem_col = 27
-            rem_top_row = r_probe + 1
-            break
-        elif c10_val == "REMARKS" and target_rem_col == 10:
+        c_rem_val = str(ws.cell(row=r_probe, column=target_rem_col).value or "").strip().upper() if (ws.max_column or 0) >= target_rem_col else ""
+        if c_rem_val == "REMARKS":
             rem_top_row = r_probe + 1
             break
 
@@ -12445,6 +12069,46 @@ def write_pwr_attendance_and_remarks(ws, data_row: dict, parish_name: str = "", 
             master_rem_cell.alignment = openpyxl.styles.Alignment(wrap_text=True, vertical="top", horizontal="left")
         except Exception:
             pass
+
+    # 4. Scan written active rows to return exact (start_r, end_r) for ADULTS, YOUTHS, and KIDS
+    youth_hdr_r: int | None = None
+    kids_hdr_r: int | None = None
+    for r_scan in range(attendance_start_row + 1, total_row_idx):
+        b_u = str(ws.cell(row=r_scan, column=2).value or "").strip().upper()
+        c_u = str(ws.cell(row=r_scan, column=3).value or "").strip().upper()
+        if youth_hdr_r is None and (b_u in ("YOUTHS", "YOUTH") or c_u in ("YOUTHS", "YOUTH")):
+            youth_hdr_r = r_scan
+        elif kids_hdr_r is None and (b_u in ("KIDS", "KID") or c_u in ("KIDS", "KID")):
+            kids_hdr_r = r_scan
+
+    a_start = attendance_start_row + 1
+    if is_hk_parish or (youth_hdr_r is None and kids_hdr_r is None):
+        a_end = max(a_start, total_row_idx - 1)
+        y_start, y_end = a_end, a_end
+        k_start, k_end = a_end, a_end
+    elif youth_hdr_r is not None and kids_hdr_r is not None:
+        a_end = max(a_start, youth_hdr_r - 1)
+        y_start = youth_hdr_r + 1
+        y_end = max(y_start, kids_hdr_r - 1)
+        k_start = kids_hdr_r + 1
+        k_end = max(k_start, total_row_idx - 1)
+    elif youth_hdr_r is not None:
+        a_end = max(a_start, youth_hdr_r - 1)
+        y_start = youth_hdr_r + 1
+        y_end = max(y_start, total_row_idx - 1)
+        k_start, k_end = y_end, y_end
+    else:
+        a_end = max(a_start, (kids_hdr_r or total_row_idx) - 1)
+        y_start, y_end = a_end, a_end
+        k_start = (kids_hdr_r or total_row_idx) + 1
+        k_end = max(k_start, total_row_idx - 1)
+
+    return {
+        "adults": (a_start, a_end),
+        "youths": (y_start, y_end),
+        "kids": (k_start, k_end),
+        "total_row": total_row_idx,
+    }
 
 def count_families_and_people_from_text(names_text: str, count_hint_str: str = "0") -> tuple[int, int]:
     """Kinukuwenta ang Bilang ng Pamilya at Total ng mga Tao ayon sa nakalagay na Family Names at Mga Pangalan."""
@@ -12850,7 +12514,7 @@ def update_pwr_2027_consolidation_excel_on_drive(
     except Exception:
         wb = _build_clean_pwr_2027_consolidation_workbook()
 
-    def _apply_parish_month_to_ws(ws, p_full_name: str, m_up_name: str, matrix_in: dict, preserve_existing_blanks: bool = False):
+    def _apply_parish_month_to_ws(ws, p_full_name: str, m_up_name: str, matrix_in: dict, preserve_existing_blanks: bool = False, custom_denoms: dict = None):
         _ = (m_up_name)
         p_sec_lbl, fallback_h_row = PWR_2027_PARISH_SECTION_HEADERS.get(p_full_name, ("", 0))
         if not p_sec_lbl:
@@ -12864,7 +12528,7 @@ def update_pwr_2027_consolidation_excel_on_drive(
         if found_header_row is None:
             found_header_row = fallback_h_row
         act_start_row = found_header_row + 2
-        live_j_list = get_live_consolidation_col_j_for_parish(p_full_name)
+        live_j_list = get_live_consolidation_col_j_for_parish(p_full_name, custom_denoms=custom_denoms)
         for act_idx, act_name in enumerate(PWR_2027_ACTIVITIES_8):
             if p_full_name == "HONGKONG PARISH" and act_idx >= 3:
                 continue
@@ -12901,6 +12565,7 @@ def update_pwr_2027_consolidation_excel_on_drive(
             for p_full in target_parishes_iter:
                 mat_p = {act: [None]*5 for act in PWR_2027_ACTIVITIES_8}
                 has_any_for_parish_month: Any = False
+                submitted_denoms: Any = None
                 for w_i, w_lbl in enumerate(WEEKS_2027):
                     rec_w = sync_all_from_db.get(f"{p_full.upper()}__{m_up}__{w_lbl}", {})
                     if is_week_record_completed(rec_w):
@@ -12908,8 +12573,13 @@ def update_pwr_2027_consolidation_excel_on_drive(
                         for act_k, act_v in act_map.items():
                             mat_p[act_k][w_i] = act_v
                             has_any_for_parish_month = True
+                        _s_say = int(rec_w.get("total_members_say", 0) or 0) or (len(rec_w.get("adults_records") or []) + len(rec_w.get("youths_records") or []))
+                        _s_y = int(rec_w.get("total_members_y", 0) or 0) or len(rec_w.get("youths_records") or [])
+                        _s_k = int(rec_w.get("total_members_k", 0) or 0) or len(rec_w.get("kids_records") or [])
+                        if _s_say > 0:
+                            submitted_denoms = {"say": _s_say, "youth": _s_y, "kids": _s_k}
                 if has_any_for_parish_month:
-                    _apply_parish_month_to_ws(ws_m, p_full, m_up, mat_p, preserve_existing_blanks=True)
+                    _apply_parish_month_to_ws(ws_m, p_full, m_up, mat_p, preserve_existing_blanks=True, custom_denoms=submitted_denoms)
     elif month_name and parish_name and weekly_activity_matrix is not None:
         m_up = month_name.strip().upper()
         if m_up in wb.sheetnames:
@@ -13111,9 +12781,13 @@ def save_weekly_monitoring_record(parish: str, month: str, week_num: str, report
     key = f"{parish.upper()}__{month.upper()}__{week_num}"
     denoms = get_parish_member_denominators(parish)
 
-    tot_say = denoms["say"] or int(extracted_data.get("total_members_say", 0))
-    tot_y = denoms["youth"] if parish != "HONGKONG PARISH" else 0
-    tot_k = denoms["kids"] if parish != "HONGKONG PARISH" else 0
+    sub_say = int(extracted_data.get("total_members_say", 0) or 0)
+    sub_y = int(extracted_data.get("total_members_y", 0) or 0)
+    sub_k = int(extracted_data.get("total_members_k", 0) or 0)
+    has_sub_roster = bool(extracted_data.get("adults_records") or extracted_data.get("youths_records") or extracted_data.get("kids_records") or sub_say > 0)
+    tot_say = sub_say if has_sub_roster and sub_say > 0 else (denoms["say"] or sub_say)
+    tot_y = 0 if parish == "HONGKONG PARISH" else (sub_y if has_sub_roster else denoms["youth"])
+    tot_k = 0 if parish == "HONGKONG PARISH" else (sub_k if has_sub_roster else denoms["kids"])
 
     raw_rem_str = str(extracted_data.get("remarks", "") or "")
     parsed_ro = parse_remarks_into_mass_and_outreach(raw_rem_str)
@@ -13212,6 +12886,7 @@ def save_weekly_monitoring_record(parish: str, month: str, week_num: str, report
         "inactive_raw_rows": extracted_data.get("inactive_raw_rows") if "inactive_raw_rows" in extracted_data else prev_rec.get("inactive_raw_rows", []),
         "visitors_records": extracted_data.get("visitors_records") if "visitors_records" in extracted_data else prev_rec.get("visitors_records", []),
         "officer_rows_col_b": extracted_data.get("officer_rows_col_b") if "officer_rows_col_b" in extracted_data else prev_rec.get("officer_rows_col_b", {}),
+        "exact_attendance_grid_rows": extracted_data.get("exact_attendance_grid_rows") if "exact_attendance_grid_rows" in extracted_data else prev_rec.get("exact_attendance_grid_rows", []),
         "drive_link": drive_link or prev_rec.get("drive_link", ""),
         "submitted_at_ph": str(extracted_data.get("submitted_at_ph", "")).strip() or prev_rec.get("submitted_at_ph", "") or get_philippine_datetime_str(),
         "updated_at": get_philippine_datetime_str()
@@ -13394,16 +13069,21 @@ def update_master_pwr_excel_file(parish: str, month: str, week_num: str, report_
         ad_att = int(data_row.get("adal_a", 0)) + int(data_row.get("adal_y", 0)) + int(data_row.get("adal_k", 0))
 
         _live_d_pwr = get_parish_member_denominators(parish)
-        tot_say = _live_d_pwr["say"] or int(data_row.get("total_members_say", 0))
-        tot_y = _live_d_pwr["youth"] if "HONG" not in clean_p else 0
-        tot_k = _live_d_pwr["kids"] if "HONG" not in clean_p else 0
+        adult_named_rows = list(data_row.get("adults_records") or [])
+        youth_named_rows = list(data_row.get("youths_records") or [])
+        kid_named_rows = list(data_row.get("kids_records") or [])
+        _sub_say_p = int(data_row.get("total_members_say", 0) or 0)
+        _sub_y_p = int(data_row.get("total_members_y", 0) or 0)
+        _sub_k_p = int(data_row.get("total_members_k", 0) or 0)
+        _has_sub_r_p = bool(adult_named_rows or youth_named_rows or kid_named_rows or _sub_say_p > 0)
+        tot_say = int(data_row.get("total_members_say", 0)) or (len(adult_named_rows) + len(youth_named_rows)) or _live_d_pwr["say"]
+        tot_y = 0 if "HONG" in clean_p else (_sub_y_p if _has_sub_r_p else (len(youth_named_rows) or _live_d_pwr["youth"]))
+        tot_k = 0 if "HONG" in clean_p else (_sub_k_p if _has_sub_r_p else (len(kid_named_rows) or _live_d_pwr["kids"]))
         data_row["total_members_say"] = tot_say
         data_row["total_members_y"] = tot_y
         data_row["total_members_k"] = tot_k
 
         sync_settings_sheet_for_month_week(wb, month, week_num)
-        # Kung ito ay Multi-Month Parish Workbook (hal. '3. POBLACION PARISH WEEKLY REPORTS (JAN. TO DEC. 2027).xlsx'),
-        # tiyaking kumpleto ang JANUARY hanggang DECEMBER sheets (1st Week..5th Week)
         ensure_all_12_month_sheets_in_parish_workbook(wb, parish_name=parish)
 
         # 0. PRIMARY INPUT: Write directly into PARISH WEEKLY REPORT o sa kaukulang Month Sheet (JANUARY..DECEMBER)
@@ -13419,14 +13099,17 @@ def update_master_pwr_excel_file(parish: str, month: str, week_num: str, report_
         if not target_pwr_sheets and "PARISH WEEKLY REPORT" in wb.sheetnames:
             target_pwr_sheets.append(wb["PARISH WEEKLY REPORT"])
 
+        written_sec_ranges: dict = {}
         for ws_pwr in target_pwr_sheets:
             write_pwr_header_fields(ws_pwr, data_row, report_date, parish_name=parish, week_name=week_num)
-            write_pwr_attendance_and_remarks(ws_pwr, data_row, parish_name=parish, week_name=week_num)
+            rng_res = write_pwr_attendance_and_remarks(ws_pwr, data_row, parish_name=parish, week_name=week_num)
+            if isinstance(rng_res, dict) and ("PARISH WEEKLY REPORT" in ws_pwr.title.upper() or not written_sec_ranges):
+                written_sec_ranges = rng_res
 
         is_no_rep_row = bool(data_row.get("no_report_locked")) or str(data_row.get("priest", "")).strip().upper() == "(NO REPORT)"
         keep_form = not is_no_rep_row
 
-        # 1. Update PARISH MONITORING REPORT sheet safely (writing '(No Report)' when marked as No Report!)
+        # 1. Update PARISH MONITORING REPORT sheet safely (dynamically aligning SUM formulas with exact ADULTS/YOUTHS/KID row ranges!)
         if "PARISH MONITORING REPORT" in wb.sheetnames:
             ws = wb["PARISH MONITORING REPORT"]
             found_p: Any = False
@@ -13436,12 +13119,23 @@ def update_master_pwr_excel_file(parish: str, month: str, week_num: str, report_
                     p_lbl_cell = f"{clean_p} ({report_date}) - (No Report)" if is_no_rep_row else f"{clean_p} ({report_date})"
                     set_excel_cell_safely(ws, r_idx, 1, p_lbl_cell, preserve_formula=keep_form)
                     set_excel_cell_safely(ws, r_idx, 2, int(re.sub(r"\D", "", str(week_num)) or 1), preserve_formula=keep_form)
-                    set_excel_cell_safely(ws, r_idx, 3, "(No Report)" if is_no_rep_row else f"A-{int(data_row.get('mass_a', 0))}\nY-{int(data_row.get('mass_y', 0))}", preserve_formula=keep_form)
-                    set_excel_cell_safely(ws, r_idx, 4, "(No Report)" if is_no_rep_row else f"A-{int(data_row.get('pampamilya_a', 0))}\nY-{int(data_row.get('pampamilya_y', 0))}", preserve_formula=keep_form)
-                    set_excel_cell_safely(ws, r_idx, 5, "(No Report)" if is_no_rep_row else f"A-{int(data_row.get('online_a', 0))}\nY-{int(data_row.get('online_y', 0))}", preserve_formula=keep_form)
-                    set_excel_cell_safely(ws, r_idx, 6, "(No Report)" if is_no_rep_row else f"Y-{int(data_row.get('youth_y', 0))}", preserve_formula=keep_form)
-                    set_excel_cell_safely(ws, r_idx, 7, "(No Report)" if is_no_rep_row else f"K-{int(data_row.get('kids_k', 0))}", preserve_formula=keep_form)
-                    set_excel_cell_safely(ws, r_idx, 8, "(No Report)" if is_no_rep_row else f"A-{int(data_row.get('adal_a', 0))}\nY-{int(data_row.get('adal_y', 0))}", preserve_formula=keep_form)
+                    if not is_no_rep_row and written_sec_ranges and "PARISH WEEKLY REPORT" in wb.sheetnames and "HONG" not in clean_p:
+                        a1, a2 = written_sec_ranges["adults"]
+                        y1, y2 = written_sec_ranges["youths"]
+                        k1, k2 = written_sec_ranges["kids"]
+                        ws.cell(row=r_idx, column=3).value = f'="A-"&(SUM(\'PARISH WEEKLY REPORT\'!D{a1}:D{a2}))&CHAR(10)&"Y-"&(SUM(\'PARISH WEEKLY REPORT\'!D{y1}:D{y2}))'
+                        ws.cell(row=r_idx, column=4).value = f'="A-"&(SUM(\'PARISH WEEKLY REPORT\'!E{a1}:E{a2}))&CHAR(10)&"Y-"&(SUM(\'PARISH WEEKLY REPORT\'!E{y1}:E{y2}))'
+                        ws.cell(row=r_idx, column=5).value = f'="A-"&(SUM(\'PARISH WEEKLY REPORT\'!F{a1}:F{a2}))&CHAR(10)&"Y-"&(SUM(\'PARISH WEEKLY REPORT\'!F{y1}:F{y2}))'
+                        ws.cell(row=r_idx, column=6).value = f'="Y-"&(SUM(\'PARISH WEEKLY REPORT\'!G{y1}:G{y2}))'
+                        ws.cell(row=r_idx, column=7).value = f'="K-"&(SUM(\'PARISH WEEKLY REPORT\'!H{k1}:H{k2}))'
+                        ws.cell(row=r_idx, column=8).value = f'="A-"&(SUM(\'PARISH WEEKLY REPORT\'!I{a1}:I{a2}))&CHAR(10)&"Y-"&(SUM(\'PARISH WEEKLY REPORT\'!I{y1}:I{y2}))'
+                    else:
+                        set_excel_cell_safely(ws, r_idx, 3, "(No Report)" if is_no_rep_row else f"A-{int(data_row.get('mass_a', 0))}\nY-{int(data_row.get('mass_y', 0))}", preserve_formula=keep_form)
+                        set_excel_cell_safely(ws, r_idx, 4, "(No Report)" if is_no_rep_row else f"A-{int(data_row.get('pampamilya_a', 0))}\nY-{int(data_row.get('pampamilya_y', 0))}", preserve_formula=keep_form)
+                        set_excel_cell_safely(ws, r_idx, 5, "(No Report)" if is_no_rep_row else f"A-{int(data_row.get('online_a', 0))}\nY-{int(data_row.get('online_y', 0))}", preserve_formula=keep_form)
+                        set_excel_cell_safely(ws, r_idx, 6, "(No Report)" if is_no_rep_row else f"Y-{int(data_row.get('youth_y', 0))}", preserve_formula=keep_form)
+                        set_excel_cell_safely(ws, r_idx, 7, "(No Report)" if is_no_rep_row else f"K-{int(data_row.get('kids_k', 0))}", preserve_formula=keep_form)
+                        set_excel_cell_safely(ws, r_idx, 8, "(No Report)" if is_no_rep_row else f"A-{int(data_row.get('adal_a', 0))}\nY-{int(data_row.get('adal_y', 0))}", preserve_formula=keep_form)
                     set_excel_cell_safely(ws, r_idx, 9, "(No Report)" if is_no_rep_row else data_row.get("house_visitation", "0"), preserve_formula=keep_form)
                     set_excel_cell_safely(ws, r_idx, 10, "(No Report)" if is_no_rep_row else data_row.get("missionary_work", "0"), preserve_formula=keep_form)
                     set_excel_cell_safely(ws, r_idx, 11, "(No Report)" if is_no_rep_row else data_row.get("indoctrination", "0"), preserve_formula=keep_form)
@@ -13729,9 +13423,9 @@ def update_master_pwr_excel_file(parish: str, month: str, week_num: str, report_
         # Update local Per-Parish 12-Month Workbook (for 'Upload the Image/Excel File here! -> {PARISH}')
         per_parish_wb_bytes = get_or_build_per_parish_12month_workbook_bytes(parish, month, week_num, report_date, data_row)
 
-        # Pull / re-read the exact encoded parish block from updated_bytes back into data_row when edited manually in App
+        # Pull / re-read the exact encoded parish block from updated_bytes back into data_row so App tables 100% mirror the encoded Excel file
         try:
-            if not is_no_rep_row and not data_row.get("from_excel_upload"):
+            if not is_no_rep_row:
                 pulled_back = extract_weekly_report_from_excel_bytes(
                     updated_bytes,
                     target_parish=parish,
@@ -13740,6 +13434,7 @@ def update_master_pwr_excel_file(parish: str, month: str, week_num: str, report_
                 )
                 if isinstance(pulled_back, dict):
                     for _pk in (
+                        "total_members_say", "total_members_y", "total_members_k",
                         "mass_a", "mass_y", "mass_k",
                         "pampamilya_a", "pampamilya_y", "pampamilya_k",
                         "online_a", "online_y", "online_k",
@@ -13748,6 +13443,7 @@ def update_master_pwr_excel_file(parish: str, month: str, week_num: str, report_
                         "adults_records", "youths_records", "kids_records",
                         "inactive_adults_records", "inactive_youths_records", "inactive_kids_records",
                         "inactive_raw_rows", "visitors_records", "officer_rows_col_b",
+                        "exact_attendance_grid_rows",
                     ):
                         if pulled_back.get(_pk) is not None and (
                             not isinstance(pulled_back.get(_pk), (int, list, dict)) or bool(pulled_back.get(_pk))
@@ -14220,6 +13916,7 @@ def extract_weekly_report_from_excel_bytes(file_bytes: bytes, target_parish: str
         "officer_rows_col_b": {},
         "section_header_offsets": {},
         "inact_header_offsets": {},
+        "exact_attendance_grid_rows": [],
     }
     try:
         wb = preloaded_wb if preloaded_wb is not None else openpyxl.load_workbook(io.BytesIO(file_bytes), data_only=True)
@@ -14434,14 +14131,21 @@ def extract_weekly_report_from_excel_bytes(file_bytes: bytes, target_parish: str
                 attendance_start_row = r_idx
 
             cur_offset = (r_idx - attendance_start_row) if attendance_start_row is not None else 0
-            _c_act_off, _c_inact_off = get_canonical_parish_section_offsets(result.get("parish") or target_parish)
             _is_hk_ext = "HONG" in str(result.get("parish") or target_parish).upper() or is_21col_hk_sheet
 
             if attendance_start_row is not None and not total_row_reached:
-                if cur_offset in _c_act_off and (not _is_hk_ext or _c_act_off[cur_offset] == "ADULTS"):
-                    if col_b.upper() not in ("ADULTS", "ADULT", "YOUTHS", "YOUTH", "KIDS", "KID") and not col_c:
-                        col_b = _c_act_off[cur_offset]
-                elif not _is_hk_ext and col_a == "" and col_b == "" and col_c == "" and r_idx + 1 <= end_r:
+                max_grid_c = 20 if is_21col_hk_sheet else (26 if is_27col_sheet else 9)
+                row_cell_map: dict[str, Any] = {}
+                for c_g in range(1, max_grid_c + 1):
+                    v_g = ws.cell(row=r_idx, column=c_g).value
+                    if v_g is not None and str(v_g).strip() != "" and str(v_g).strip().lower() != "nan":
+                        row_cell_map[str(c_g)] = v_g
+                if row_cell_map:
+                    result["exact_attendance_grid_rows"].append({
+                        "row_offset": cur_offset,
+                        "cells": row_cell_map,
+                    })
+                if not _is_hk_ext and col_a == "" and col_b == "" and col_c == "" and r_idx + 1 <= end_r:
                     _na_e = str(ws.cell(row=r_idx + 1, column=1).value or "").strip()
                     _nb_e = str(ws.cell(row=r_idx + 1, column=2).value or "").strip()
                     if _na_e in ("1", "1.0") and is_numeric_slot_label(_nb_e) and int(float(_nb_e)) > 1:
@@ -14451,9 +14155,6 @@ def extract_weekly_report_from_excel_bytes(file_bytes: bytes, target_parish: str
             if is_27col_sheet and attendance_start_row is not None:
                 inact_hdr_col_val = (row_vals[8] if len(row_vals) > 8 else "") if is_21col_hk_sheet else col_k
                 inact_name_col_val = col_j if is_21col_hk_sheet else col_l
-                if cur_offset in _c_inact_off and (not _is_hk_ext or _c_inact_off[cur_offset] == "ADULTS"):
-                    if inact_hdr_col_val.upper() not in ("ADULTS", "ADULT", "YOUTHS", "YOUTH", "KIDS", "KID") and not inact_name_col_val:
-                        inact_hdr_col_val = _c_inact_off[cur_offset]
                 if inact_hdr_col_val.upper() in ("ADULTS", "ADULT"):
                     inact_started = True
                     inact_section = "ADULTS"
@@ -15781,9 +15482,28 @@ def build_parish_monitoring_attendance_df(selected_month: str, selected_week: st
             sum_ind_fams += ind_f; sum_ind_pax += ind_p
 
         live_den = get_parish_member_denominators(p_name)
-        tot_say = live_den["say"] or int(rec.get("total_members_say", 0))
-        tot_y = live_den["youth"] if not is_hk_p else 0
-        tot_k = live_den["kids"] if not is_hk_p else 0
+        _rec_ad_cnt = len(rec.get("adults_records") or [])
+        _rec_yt_cnt = len(rec.get("youths_records") or [])
+        _rec_kd_cnt = len(rec.get("kids_records") or [])
+        tot_say = (
+            int(rec.get("total_members_say", 0) or 0)
+            or ((_rec_ad_cnt + _rec_yt_cnt) if (_rec_ad_cnt or _rec_yt_cnt) else 0)
+            or live_den["say"]
+        ) if has_data else 0
+        tot_y = (
+            0 if is_hk_p else (
+                int(rec.get("total_members_y", 0) or 0)
+                if (int(rec.get("total_members_y", 0) or 0) > 0 or (_rec_ad_cnt + _rec_yt_cnt) > 0)
+                else (_rec_yt_cnt or live_den["youth"])
+            )
+        ) if has_data else 0
+        tot_k = (
+            0 if is_hk_p else (
+                int(rec.get("total_members_k", 0) or 0)
+                if (int(rec.get("total_members_k", 0) or 0) > 0 or (_rec_ad_cnt + _rec_yt_cnt + _rec_kd_cnt) > 0)
+                else (_rec_kd_cnt or live_den["kids"])
+            )
+        ) if has_data else 0
 
         sum_m_att += (m_a + m_y)
         sum_p_att += (p_a + p_y)
@@ -15901,9 +15621,28 @@ def build_summary_for_posting_per_parish_df(parish_name: str, selected_month: st
     has_data = bool(rec.get("has_data", False))
 
     live_den = get_parish_member_denominators(parish_name)
-    tot_say = live_den["say"] or int(rec.get("total_members_say", 0))
-    tot_y = live_den["youth"] if parish_name != "HONGKONG PARISH" else 0
-    tot_k = live_den["kids"] if parish_name != "HONGKONG PARISH" else 0
+    _rec_ad_cnt = len(rec.get("adults_records") or [])
+    _rec_yt_cnt = len(rec.get("youths_records") or [])
+    _rec_kd_cnt = len(rec.get("kids_records") or [])
+    tot_say = (
+        int(rec.get("total_members_say", 0) or 0)
+        or ((_rec_ad_cnt + _rec_yt_cnt) if (_rec_ad_cnt or _rec_yt_cnt) else 0)
+        or live_den["say"]
+    ) if has_data else 0
+    tot_y = (
+        0 if parish_name == "HONGKONG PARISH" else (
+            int(rec.get("total_members_y", 0) or 0)
+            if (int(rec.get("total_members_y", 0) or 0) > 0 or (_rec_ad_cnt + _rec_yt_cnt) > 0)
+            else (_rec_yt_cnt or live_den["youth"])
+        )
+    ) if has_data else 0
+    tot_k = (
+        0 if parish_name == "HONGKONG PARISH" else (
+            int(rec.get("total_members_k", 0) or 0)
+            if (int(rec.get("total_members_k", 0) or 0) > 0 or (_rec_ad_cnt + _rec_yt_cnt + _rec_kd_cnt) > 0)
+            else (_rec_kd_cnt or live_den["kids"])
+        )
+    ) if has_data else 0
 
     m_att = (int(rec.get("mass_a", 0)) + int(rec.get("mass_y", 0))) if has_data else 0
     p_att = (int(rec.get("pampamilya_a", 0)) + int(rec.get("pampamilya_y", 0))) if has_data else 0
@@ -16765,6 +16504,29 @@ def _build_clean_pwr_2027_master_template_bytes() -> bytes:
         return b""
     try:
         wb_m = openpyxl.load_workbook(LOCAL_PWR_MASTER_FILE)
+        if "PARISH WEEKLY REPORT" in wb_m.sheetnames:
+            ws_pwr_c = wb_m["PARISH WEEKLY REPORT"]
+            for _p_c in PARISH_ORDER:
+                _empty_c = {
+                    "from_excel_upload": True,
+                    "parish": _p_c, "month": "January", "week": "1st Week",
+                    "priest": "", "sakristan": "", "epistula": "", "evangelio": "",
+                    "casasaad": "", "candle_holder": "", "usher": "", "marshal": "",
+                    "adal_evangelio": "", "adal_preacher": "", "tema_misa": "", "misa_preacher": "",
+                    "tema_pampamilya": "", "pampamilya_preacher": "", "remarks": "",
+                    "adults_records": [], "youths_records": [], "kids_records": [],
+                    "inactive_adults_records": [], "inactive_youths_records": [], "inactive_kids_records": [],
+                    "inactive_raw_rows": [], "visitors_records": [], "exact_attendance_grid_rows": [],
+                }
+                write_pwr_header_fields(ws_pwr_c, _empty_c, "01/02/27", parish_name=_p_c, week_name="1st Week")
+                write_pwr_attendance_and_remarks(ws_pwr_c, _empty_c, parish_name=_p_c, week_name="1st Week")
+        if "SUMMARY FOR POSTING" in wb_m.sheetnames:
+            ws_sfp_c = wb_m["SUMMARY FOR POSTING"]
+            for _r_sfp in range(1, (ws_sfp_c.max_row or 0) + 1):
+                if str(ws_sfp_c.cell(_r_sfp, 1).value or "").strip().upper() == "TOTAL MEMBERS":
+                    for _c_sfp in range(3, 9):
+                        if ws_sfp_c.cell(_r_sfp, _c_sfp).value is not None:
+                            ws_sfp_c.cell(_r_sfp, _c_sfp).value = 0
         parish_summary_to_subtotal = [
             (7, 31, 21, 30), (8, 45, 35, 44), (9, 59, 49, 58),
             (10, 73, 63, 72), (11, 87, 77, 86), (12, 101, 91, 100),
@@ -16897,19 +16659,26 @@ def reset_all_parish_operations_and_reports_records(mark_config_flag: bool = Tru
 
     return True, "Matagumpay na na-reset ang lahat ng uploaded records sa 1. Parish Operations & Reports (" + ", ".join(cleared_summary) + "). Hindi ginalaw ang Parish Census at Sacramental Records!"
 
-def _ensure_v37_rev35_parish_operations_clean_reset_once() -> None:
-    """Runs a one-time automatic startup reset of 1. Parish Operations & Reports for v37_rev35
+def _ensure_v37_rev37_parish_operations_clean_reset_once() -> None:
+    """Runs a one-time automatic startup reset of 1. Parish Operations & Reports for v37_rev37
     when running against the default production files."""
     if os.path.basename(str(LOCAL_WEEKLY_REPORTS_DB)) != "ctg_weekly_monitoring_records.json":
         return
     try:
         cfg = load_saved_config()
-        if not cfg.get("_v37_rev35_parish_operations_reset_done"):
+        if not cfg.get("_v37_rev37_parish_operations_reset_done"):
             reset_all_parish_operations_and_reports_records(mark_config_flag=True)
+            try:
+                cfg2 = load_saved_config()
+                cfg2["_v37_rev37_parish_operations_reset_done"] = True
+                with open(LOCAL_CONFIG_FILE, "w", encoding="utf-8") as _cf:
+                    json.dump(cfg2, _cf, ensure_ascii=False, indent=2)
+            except Exception:
+                pass
     except Exception:
         pass
 
-_ensure_v37_rev35_parish_operations_clean_reset_once()
+_ensure_v37_rev37_parish_operations_clean_reset_once()
 
 def resolve_display_week_date(rec: dict, month_name: str, week_label: str, year_val: int = 2027) -> str:
     """Ginagamit ang aktwal na report_date kung tapos na at akma sa buwan; kung default '01/02/27' sa ibang buwan/linggo, ibinibigay ang eksaktong 2027 Saturday date."""
@@ -16940,91 +16709,20 @@ def _is_member_row_active_for_weekly_report(m_row, parish_name: str) -> bool:
     return classify_member_status(st_raw, cm_raw, rem_raw, parish_name) == "ACTIVE"
 
 def build_parish_member_attendance_sheet_df(parish_name: str, selected_month: str, selected_week: str, selected_year: str = "2027") -> tuple[pd.DataFrame, dict]:
-    """Bumubuo ng eksaktong Per-Member Attendance Table para sa Parish Weekly Report Data (Adults/Youths/Kids Attendance):
-    TANGING MGA ACTIVE MEMBERS LAMANG ng parokya ang nilalagay (hindi kasama ang Inactive, Non-Member, at ang mga 'ACTIVE in Manila' / 'ACTIVE in Hongkong' na nasa ibang parokya na)."""
+    """Bumubuo ng 1-to-1 Per-Member Attendance Tables (ACTIVE MEMBERS, INACTIVE MEMBERS, at VISITORS)
+    para sa Parish Weekly Report Data:
+    - BLANKO (0 rows ng pangalan) hangga't wala pang isinumiteng report para sa (parish_name, selected_month, selected_week).
+    - Kapag may na-submit o na-sync na report mula sa Excel/Image/Google Drive, eksaktong kung ano ang nasa ipinasang report
+      (ADULTS, YOUTHS, KID/KIDS sa Active, Inactive, at Visitors) ang ipinapakita — hindi pinapatungan ng Master Census."""
     db = load_weekly_monitoring_records()
     key = f"{parish_name.upper()}__{selected_month.upper()}__{selected_week}"
     rec = db.get(key, {})
     has_done = is_week_record_completed(rec)
-    denoms = get_parish_member_denominators(parish_name)
+    is_hk_p = (parish_name == "HONGKONG PARISH")
 
-    saved_adults = list(rec.get("adults_records", []) or [])
-    saved_youths = list(rec.get("youths_records", []) or [])
-    saved_kids = list(rec.get("kids_records", []) or [])
-    saved_att_lookup: Any = {}
-    for s_item in (saved_adults + saved_youths + saved_kids):
-        if isinstance(s_item, dict) and str(s_item.get("name", "")).strip():
-            saved_att_lookup[str(s_item.get("name", "")).strip().upper()] = s_item
-
-    adults_list: Any = []
-    youths_list: Any = []
-    kids_list: Any = []
-
-    # 1. Pangunahing Pinagkukunan: Live Active Census Members ng Parokya mula sa master_members_df (ACTIVE ONLY, walang 'ACTIVE in Manila')
-    try:
-        census_df = master_members_df
-        if census_df is not None and not census_df.empty and "Parish" in census_df.columns:
-            p_df = census_df[census_df["Parish"].astype(str).apply(lambda x: normalize_parish_match(x, parish_name))].copy()
-            p_df = p_df[p_df.apply(lambda r: _is_member_row_active_for_weekly_report(r, parish_name), axis=1)].copy()
-
-            m_a_target = int(rec.get("mass_a", 0)) if has_done else 0
-            p_a_target = int(rec.get("pampamilya_a", 0)) if has_done else 0
-            o_a_target = int(rec.get("online_a", 0)) if has_done else 0
-            ad_a_target = int(rec.get("adal_a", 0)) if has_done else 0
-
-            m_y_target = int(rec.get("mass_y", 0)) if has_done else 0
-            p_y_target = int(rec.get("pampamilya_y", 0)) if has_done else 0
-            o_y_target = int(rec.get("online_y", 0)) if has_done else 0
-            y_y_target = int(rec.get("youth_y", 0)) if has_done else 0
-            ad_y_target = int(rec.get("adal_y", 0)) if has_done else 0
-
-            k_k_target = int(rec.get("kids_k", 0)) if has_done else 0
-
-            a_idx, y_idx, k_idx = 0, 0, 0
-            for _, m_row in p_df.iterrows():
-                fn = str(m_row.get("Full Name", "")).strip()
-                if not fn:
-                    continue
-                prev_att = saved_att_lookup.get(fn.upper())
-                cat = "ADULT" if parish_name == "HONGKONG PARISH" else str(m_row.get("Category", "ADULT")).upper().strip()
-                if "KID" in cat or "CHILD" in cat:
-                    k_idx += 1
-                    kids_list.append({
-                        "name": fn,
-                        "mass": 0, "pampamilya": 0, "online": 0, "youth": 0,
-                        "kids": int(prev_att.get("kids", 0)) if prev_att else (1 if k_idx <= k_k_target else 0),
-                        "adal": 0
-                    })
-                elif "YOUTH" in cat:
-                    y_idx += 1
-                    youths_list.append({
-                        "name": fn,
-                        "mass": int(prev_att.get("mass", 0)) if prev_att else (1 if y_idx <= m_y_target else 0),
-                        "pampamilya": int(prev_att.get("pampamilya", 0)) if prev_att else (1 if y_idx <= p_y_target else 0),
-                        "online": int(prev_att.get("online", 0)) if prev_att else (1 if y_idx <= o_y_target else 0),
-                        "youth": int(prev_att.get("youth", 0)) if prev_att else (1 if y_idx <= y_y_target else 0),
-                        "kids": 0,
-                        "adal": int(prev_att.get("adal", 0)) if prev_att else (1 if y_idx <= ad_y_target else 0)
-                    })
-                else:
-                    a_idx += 1
-                    adults_list.append({
-                        "name": fn,
-                        "mass": int(prev_att.get("mass", 0)) if prev_att else (1 if a_idx <= m_a_target else 0),
-                        "pampamilya": int(prev_att.get("pampamilya", 0)) if prev_att else (1 if a_idx <= p_a_target else 0),
-                        "online": int(prev_att.get("online", 0)) if prev_att else (1 if a_idx <= o_a_target else 0),
-                        "youth": 0,
-                        "kids": 0,
-                        "adal": int(prev_att.get("adal", 0)) if prev_att else (1 if a_idx <= ad_a_target else 0)
-                    })
-    except Exception:
-        pass
-
-    # 2. Fallback kung walang laman ang master_members_df para sa parokya
-    if not (adults_list or youths_list or kids_list):
-        adults_list = saved_adults
-        youths_list = saved_youths
-        kids_list = saved_kids
+    adults_list = [dict(x) for x in (rec.get("adults_records") or []) if isinstance(x, dict) and str(x.get("name", "")).strip()] if has_done else []
+    youths_list = [] if is_hk_p else ([dict(x) for x in (rec.get("youths_records") or []) if isinstance(x, dict) and str(x.get("name", "")).strip()] if has_done else [])
+    kids_list = [] if is_hk_p else ([dict(x) for x in (rec.get("kids_records") or []) if isinstance(x, dict) and str(x.get("name", "")).strip()] if has_done else [])
 
     first_col = f"(Weekly Report-{selected_week} of {selected_month.upper()} {selected_year})"
     rows = [{
@@ -17037,65 +16735,76 @@ def build_parish_member_attendance_sheet_df(parish_name: str, selected_month: st
     seq_num = 0
     for idx_a, item in enumerate(adults_list, 1):
         seq_num += 1
+        sub_no_a = item.get("sub_no") or item.get("member_no") or idx_a
         rows.append({
-            first_col: str(idx_a),
+            first_col: str(sub_no_a),
             "A.M & P.M Mass": str(item.get("name", "")),
-            "Mass": "1" if (has_done and int(item.get("mass", 0)) > 0) else "",
-            "Pampamilya": "1" if (has_done and int(item.get("pampamilya", 0)) > 0) else "",
-            "Online Ministry": "1" if (has_done and int(item.get("online", 0)) > 0) else "",
+            "Mass": "1" if int(item.get("mass", 0) or 0) > 0 else "",
+            "Pampamilya": "1" if int(item.get("pampamilya", 0) or 0) > 0 else "",
+            "Online Ministry": "1" if int(item.get("online", 0) or 0) > 0 else "",
             "Youth Fellowship": "",
             "Kids Fellowship": "",
-            "Adal ti Evangelio": "1" if (has_done and int(item.get("adal", 0)) > 0) else ""
+            "Adal ti Evangelio": "1" if int(item.get("adal", 0) or 0) > 0 else ""
         })
 
-    rows.append({
-        first_col: "",
-        "A.M & P.M Mass": "YOUTHS",
-        "Mass": "", "Pampamilya": "", "Online Ministry": "",
-        "Youth Fellowship": "", "Kids Fellowship": "", "Adal ti Evangelio": ""
-    })
-    for idx_y, item in enumerate(youths_list, 1):
-        seq_num += 1
+    if not is_hk_p:
         rows.append({
-            first_col: f"{idx_y} ({seq_num})",
-            "A.M & P.M Mass": str(item.get("name", "")),
-            "Mass": "1" if (has_done and int(item.get("mass", 0)) > 0) else "",
-            "Pampamilya": "1" if (has_done and int(item.get("pampamilya", 0)) > 0) else "",
-            "Online Ministry": "1" if (has_done and int(item.get("online", 0)) > 0) else "",
-            "Youth Fellowship": "1" if (has_done and int(item.get("youth", 0)) > 0) else "",
-            "Kids Fellowship": "",
-            "Adal ti Evangelio": "1" if (has_done and int(item.get("adal", 0)) > 0) else ""
+            first_col: "",
+            "A.M & P.M Mass": "YOUTHS",
+            "Mass": "", "Pampamilya": "", "Online Ministry": "",
+            "Youth Fellowship": "", "Kids Fellowship": "", "Adal ti Evangelio": ""
         })
+        for idx_y, item in enumerate(youths_list, 1):
+            seq_num += 1
+            sub_no_y = item.get("sub_no") or idx_y
+            mem_no_y = item.get("member_no") or seq_num
+            lbl_y = f"{sub_no_y} ({mem_no_y})" if str(sub_no_y) != str(mem_no_y) else str(sub_no_y)
+            rows.append({
+                first_col: lbl_y,
+                "A.M & P.M Mass": str(item.get("name", "")),
+                "Mass": "1" if int(item.get("mass", 0) or 0) > 0 else "",
+                "Pampamilya": "1" if int(item.get("pampamilya", 0) or 0) > 0 else "",
+                "Online Ministry": "1" if int(item.get("online", 0) or 0) > 0 else "",
+                "Youth Fellowship": "1" if int(item.get("youth", 0) or 0) > 0 else "",
+                "Kids Fellowship": "",
+                "Adal ti Evangelio": "1" if int(item.get("adal", 0) or 0) > 0 else ""
+            })
 
-    rows.append({
-        first_col: "",
-        "A.M & P.M Mass": "KID",
-        "Mass": "", "Pampamilya": "", "Online Ministry": "",
-        "Youth Fellowship": "", "Kids Fellowship": "", "Adal ti Evangelio": ""
-    })
-    for idx_k, item in enumerate(kids_list, 1):
-        seq_num += 1
         rows.append({
-            first_col: f"{idx_k} ({seq_num})",
-            "A.M & P.M Mass": str(item.get("name", "")),
-            "Mass": "",
-            "Pampamilya": "",
-            "Online Ministry": "",
-            "Youth Fellowship": "",
-            "Kids Fellowship": "1" if (has_done and int(item.get("kids", 0)) > 0) else "",
-            "Adal ti Evangelio": ""
+            first_col: "",
+            "A.M & P.M Mass": "KID",
+            "Mass": "", "Pampamilya": "", "Online Ministry": "",
+            "Youth Fellowship": "", "Kids Fellowship": "", "Adal ti Evangelio": ""
         })
+        for idx_k, item in enumerate(kids_list, 1):
+            seq_num += 1
+            sub_no_k = item.get("sub_no") or idx_k
+            mem_no_k = item.get("member_no") or seq_num
+            lbl_k = f"{sub_no_k} ({mem_no_k})" if str(sub_no_k) != str(mem_no_k) else str(sub_no_k)
+            rows.append({
+                first_col: lbl_k,
+                "A.M & P.M Mass": str(item.get("name", "")),
+                "Mass": "1" if int(item.get("mass", 0) or 0) > 0 else "",
+                "Pampamilya": "1" if int(item.get("pampamilya", 0) or 0) > 0 else "",
+                "Online Ministry": "1" if int(item.get("online", 0) or 0) > 0 else "",
+                "Youth Fellowship": "",
+                "Kids Fellowship": "1" if int(item.get("kids", 0) or 0) > 0 else "",
+                "Adal ti Evangelio": "1" if int(item.get("adal", 0) or 0) > 0 else ""
+            })
 
-    tot_say = (len(adults_list) + len(youths_list)) or denoms["say"]
-    tot_y = len(youths_list) if (adults_list or youths_list or kids_list) else denoms["youth"]
-    tot_k = len(kids_list) if (adults_list or youths_list or kids_list) else denoms["kids"]
+    if has_done:
+        tot_say = (len(adults_list) + len(youths_list)) or int(rec.get("total_members_say", 0) or 0)
+        tot_y = 0 if is_hk_p else (len(youths_list) if (adults_list or youths_list or kids_list) else int(rec.get("total_members_y", 0) or 0))
+        tot_k = 0 if is_hk_p else (len(kids_list) if (adults_list or youths_list or kids_list) else int(rec.get("total_members_k", 0) or 0))
+    else:
+        tot_say, tot_y, tot_k = 0, 0, 0
 
-    m_tot = (int(rec.get("mass_a", 0)) + int(rec.get("mass_y", 0))) if has_done else 0
-    p_tot = (int(rec.get("pampamilya_a", 0)) + int(rec.get("pampamilya_y", 0))) if has_done else 0
-    o_tot = (int(rec.get("online_a", 0)) + int(rec.get("online_y", 0))) if has_done else 0
-    y_tot = int(rec.get("youth_y", 0)) if has_done else 0
-    k_tot = int(rec.get("kids_k", 0)) if has_done else 0
-    ad_tot = (int(rec.get("adal_a", 0)) + int(rec.get("adal_y", 0))) if has_done else 0
+    m_tot = (int(rec.get("mass_a", 0) or 0) + int(rec.get("mass_y", 0) or 0)) if has_done else 0
+    p_tot = (int(rec.get("pampamilya_a", 0) or 0) + int(rec.get("pampamilya_y", 0) or 0)) if has_done else 0
+    o_tot = (int(rec.get("online_a", 0) or 0) + int(rec.get("online_y", 0) or 0)) if has_done else 0
+    y_tot = int(rec.get("youth_y", 0) or 0) if has_done else 0
+    k_tot = int(rec.get("kids_k", 0) or 0) if has_done else 0
+    ad_tot = (int(rec.get("adal_a", 0) or 0) + int(rec.get("adal_y", 0) or 0)) if has_done else 0
 
     is_no_rep_mem = is_record_marked_no_report(rec)
     rows.append({
@@ -17119,19 +16828,137 @@ def build_parish_member_attendance_sheet_df(parish_name: str, selected_month: st
         "Adal ti Evangelio": "(No Report)" if is_no_rep_mem else calc_pct_str(ad_tot, tot_say)
     })
 
-    totals_meta = {
-        "total_members_say": tot_say,
-        "total_members_y": 0 if parish_name == "HONGKONG PARISH" else tot_y,
-        "total_members_k": 0 if parish_name == "HONGKONG PARISH" else tot_k,
-        "report_date": resolve_display_week_date(rec, selected_month, selected_week, int(selected_year) if str(selected_year).isdigit() else 2027)
-    }
+    # Build INACTIVE MEMBERS table (Cols J-R in Excel) — blank when not has_done, exact submitted rows when has_done
+    inact_adults = [dict(x) for x in (rec.get("inactive_adults_records") or []) if isinstance(x, dict) and str(x.get("name", "")).strip()] if has_done else []
+    inact_youths = [] if is_hk_p else ([dict(x) for x in (rec.get("inactive_youths_records") or []) if isinstance(x, dict) and str(x.get("name", "")).strip()] if has_done else [])
+    inact_kids = [] if is_hk_p else ([dict(x) for x in (rec.get("inactive_kids_records") or []) if isinstance(x, dict) and str(x.get("name", "")).strip()] if has_done else [])
+    if has_done and not (inact_adults or inact_youths or inact_kids):
+        for r_in in (rec.get("inactive_raw_rows") or []):
+            if isinstance(r_in, dict) and str(r_in.get("name", "")).strip():
+                c_in = str(r_in.get("category", "ADULTS")).upper()
+                if "KID" in c_in and not is_hk_p:
+                    inact_kids.append(dict(r_in))
+                elif "YOUTH" in c_in and not is_hk_p:
+                    inact_youths.append(dict(r_in))
+                else:
+                    inact_adults.append(dict(r_in))
+
+    inact_rows = [{
+        "No.": "",
+        "INACTIVE MEMBERS": "ADULTS",
+        "Mass": "", "Pampamilya": "", "Online Ministry": "",
+        "Youth Fellowship": "", "Kids Fellowship": "", "Adal ti Evangelio": ""
+    }]
+    in_seq = 0
+    for idx_ia, it_ia in enumerate(inact_adults, 1):
+        in_seq += 1
+        inact_rows.append({
+            "No.": str(it_ia.get("sub_no") or idx_ia),
+            "INACTIVE MEMBERS": str(it_ia.get("name", "")),
+            "Mass": "1" if int(it_ia.get("mass", 0) or 0) > 0 else "",
+            "Pampamilya": "1" if int(it_ia.get("pampamilya", 0) or 0) > 0 else "",
+            "Online Ministry": "1" if int(it_ia.get("online", 0) or 0) > 0 else "",
+            "Youth Fellowship": "",
+            "Kids Fellowship": "",
+            "Adal ti Evangelio": "1" if int(it_ia.get("adal", 0) or 0) > 0 else ""
+        })
+    if not is_hk_p:
+        inact_rows.append({
+            "No.": "",
+            "INACTIVE MEMBERS": "YOUTHS",
+            "Mass": "", "Pampamilya": "", "Online Ministry": "",
+            "Youth Fellowship": "", "Kids Fellowship": "", "Adal ti Evangelio": ""
+        })
+        for idx_iy, it_iy in enumerate(inact_youths, 1):
+            in_seq += 1
+            inact_rows.append({
+                "No.": str(it_iy.get("sub_no") or idx_iy),
+                "INACTIVE MEMBERS": str(it_iy.get("name", "")),
+                "Mass": "1" if int(it_iy.get("mass", 0) or 0) > 0 else "",
+                "Pampamilya": "1" if int(it_iy.get("pampamilya", 0) or 0) > 0 else "",
+                "Online Ministry": "1" if int(it_iy.get("online", 0) or 0) > 0 else "",
+                "Youth Fellowship": "1" if int(it_iy.get("youth", 0) or 0) > 0 else "",
+                "Kids Fellowship": "",
+                "Adal ti Evangelio": "1" if int(it_iy.get("adal", 0) or 0) > 0 else ""
+            })
+        inact_rows.append({
+            "No.": "",
+            "INACTIVE MEMBERS": "KIDS",
+            "Mass": "", "Pampamilya": "", "Online Ministry": "",
+            "Youth Fellowship": "", "Kids Fellowship": "", "Adal ti Evangelio": ""
+        })
+        for idx_ik, it_ik in enumerate(inact_kids, 1):
+            in_seq += 1
+            inact_rows.append({
+                "No.": str(it_ik.get("sub_no") or idx_ik),
+                "INACTIVE MEMBERS": str(it_ik.get("name", "")),
+                "Mass": "1" if int(it_ik.get("mass", 0) or 0) > 0 else "",
+                "Pampamilya": "1" if int(it_ik.get("pampamilya", 0) or 0) > 0 else "",
+                "Online Ministry": "1" if int(it_ik.get("online", 0) or 0) > 0 else "",
+                "Youth Fellowship": "",
+                "Kids Fellowship": "1" if int(it_ik.get("kids", 0) or 0) > 0 else "",
+                "Adal ti Evangelio": "1" if int(it_ik.get("adal", 0) or 0) > 0 else ""
+            })
+    all_inact_list = inact_adults + inact_youths + inact_kids
+    inact_rows.append({
+        "No.": "TOTAL:",
+        "INACTIVE MEMBERS": "",
+        "Mass": str(sum(1 for x in all_inact_list if int(x.get("mass", 0) or 0) > 0)),
+        "Pampamilya": str(sum(1 for x in all_inact_list if int(x.get("pampamilya", 0) or 0) > 0)),
+        "Online Ministry": str(sum(1 for x in all_inact_list if int(x.get("online", 0) or 0) > 0)),
+        "Youth Fellowship": str(sum(1 for x in all_inact_list if int(x.get("youth", 0) or 0) > 0)),
+        "Kids Fellowship": str(sum(1 for x in all_inact_list if int(x.get("kids", 0) or 0) > 0)),
+        "Adal ti Evangelio": str(sum(1 for x in all_inact_list if int(x.get("adal", 0) or 0) > 0)),
+    })
+    df_inact_out = pd.DataFrame(inact_rows)
+
+    # Build VISITORS table (Cols S-Z in Excel) — blank when not has_done, exact submitted rows when has_done
+    vis_list = [dict(x) for x in (rec.get("visitors_records") or []) if isinstance(x, dict) and str(x.get("name", "")).strip()] if has_done else []
+    vis_rows = [{
+        "No.": "",
+        "VISITORS": "VISITORS",
+        "Mass": "", "Pampamilya": "", "Online Ministry": "",
+        "Youth Fellowship": "", "Kids Fellowship": "", "Adal ti Evangelio": ""
+    }]
+    for idx_v, it_v in enumerate(vis_list, 1):
+        vis_rows.append({
+            "No.": str(it_v.get("no") or idx_v),
+            "VISITORS": str(it_v.get("name", "")),
+            "Mass": "1" if int(it_v.get("mass", 0) or 0) > 0 else "",
+            "Pampamilya": "1" if int(it_v.get("pampamilya", 0) or 0) > 0 else "",
+            "Online Ministry": "1" if int(it_v.get("online", 0) or 0) > 0 else "",
+            "Youth Fellowship": "" if is_hk_p else ("1" if int(it_v.get("youth", 0) or 0) > 0 else ""),
+            "Kids Fellowship": "" if is_hk_p else ("1" if int(it_v.get("kids", 0) or 0) > 0 else ""),
+            "Adal ti Evangelio": "1" if int(it_v.get("adal", 0) or 0) > 0 else "",
+        })
+    vis_rows.append({
+        "No.": "TOTAL:",
+        "VISITORS": "",
+        "Mass": str(sum(1 for x in vis_list if int(x.get("mass", 0) or 0) > 0)),
+        "Pampamilya": str(sum(1 for x in vis_list if int(x.get("pampamilya", 0) or 0) > 0)),
+        "Online Ministry": str(sum(1 for x in vis_list if int(x.get("online", 0) or 0) > 0)),
+        "Youth Fellowship": str(sum(1 for x in vis_list if int(x.get("youth", 0) or 0) > 0)),
+        "Kids Fellowship": str(sum(1 for x in vis_list if int(x.get("kids", 0) or 0) > 0)),
+        "Adal ti Evangelio": str(sum(1 for x in vis_list if int(x.get("adal", 0) or 0) > 0)),
+    })
+    df_vis_out = pd.DataFrame(vis_rows)
+
     df_mem_out = pd.DataFrame(rows)
-    if parish_name == "HONGKONG PARISH" and not df_mem_out.empty:
-        # Remove YOUTHS and KIDS section header rows and drop Youth Fellowship & Kids Fellowship columns for Hongkong Parish
-        df_mem_out = df_mem_out[~df_mem_out["A.M & P.M Mass"].isin(["YOUTHS", "KID"])].copy()
-        drop_hk_cols = [c for c in ["Youth Fellowship", "Kids Fellowship"] if c in df_mem_out.columns]
-        if drop_hk_cols:
-            df_mem_out = df_mem_out.drop(columns=drop_hk_cols)
+    if is_hk_p:
+        for _df_hk in (df_mem_out, df_inact_out, df_vis_out):
+            drop_hk_cols = [c for c in ["Youth Fellowship", "Kids Fellowship"] if c in _df_hk.columns]
+            if drop_hk_cols:
+                _df_hk.drop(columns=drop_hk_cols, inplace=True)
+
+    totals_meta = {
+        "has_done": has_done,
+        "total_members_say": tot_say,
+        "total_members_y": 0 if is_hk_p else tot_y,
+        "total_members_k": 0 if is_hk_p else tot_k,
+        "report_date": resolve_display_week_date(rec, selected_month, selected_week, int(selected_year) if str(selected_year).isdigit() else 2027),
+        "inactive_df": df_inact_out,
+        "visitors_df": df_vis_out,
+    }
     return df_mem_out, totals_meta
 
 OUTREACH_DRIVE_SHEET_35_COLUMNS = [
@@ -18477,9 +18304,28 @@ def build_monthly_all_weeks_monitoring_df(selected_month: str, filter_parish: st
             ad_y = int(rec.get("adal_y", 0)) if has_done else 0
 
             live_den = get_parish_member_denominators(p_name)
-            tot_say = live_den["say"] or int(rec.get("total_members_say", 0))
-            tot_y = live_den["youth"] if p_name != "HONGKONG PARISH" else 0
-            tot_k = live_den["kids"] if p_name != "HONGKONG PARISH" else 0
+            _rec_ad_cnt = len(rec.get("adults_records") or [])
+            _rec_yt_cnt = len(rec.get("youths_records") or [])
+            _rec_kd_cnt = len(rec.get("kids_records") or [])
+            tot_say = (
+                int(rec.get("total_members_say", 0) or 0)
+                or ((_rec_ad_cnt + _rec_yt_cnt) if (_rec_ad_cnt or _rec_yt_cnt) else 0)
+                or live_den["say"]
+            ) if has_done else 0
+            tot_y = (
+                0 if p_name == "HONGKONG PARISH" else (
+                    int(rec.get("total_members_y", 0) or 0)
+                    if (int(rec.get("total_members_y", 0) or 0) > 0 or (_rec_ad_cnt + _rec_yt_cnt) > 0)
+                    else (_rec_yt_cnt or live_den["youth"])
+                )
+            ) if has_done else 0
+            tot_k = (
+                0 if p_name == "HONGKONG PARISH" else (
+                    int(rec.get("total_members_k", 0) or 0)
+                    if (int(rec.get("total_members_k", 0) or 0) > 0 or (_rec_ad_cnt + _rec_yt_cnt + _rec_kd_cnt) > 0)
+                    else (_rec_kd_cnt or live_den["kids"])
+                )
+            ) if has_done else 0
 
             short_parish = p_name.replace("PARISH", "").strip()
             if "HONGKONG" in short_parish:
@@ -18693,8 +18539,8 @@ def render_weekly_report_page():
     def _render_verification_editor_panel():
         st.markdown("### ✏️ Parish Weekly Report Data & Manual Verification Editor")
         st.caption(
-            "Lahat ng datos dito ay direktang tinatype sa `PARISH WEEKLY REPORT` sheet at `Parish Weekly Report Data (Adults/Youths/Kids Attendance)` "
-            "(Active Members lamang — hindi kasama ang Inactive, Non-Member, o lumipat sa Manila/Hongkong). Naka-sync ang Buwan at Linggo rito sa Top Bar."
+            "Lahat ng datos dito ay direktang tinatype sa `PARISH WEEKLY REPORT` sheet at `Parish Weekly Report Data (Adults/Youths/Kids Attendance)`. "
+            "**Blanko (0 rows)** hangga't wala pang isinumiteng report para sa napiling Buwan at Linggo; kapag may na-submit na Excel/Image report, eksaktong kung ano ang ipinasa nila ang lilitaw rito."
         )
 
         db_all = load_weekly_monitoring_records()
@@ -18726,195 +18572,52 @@ def render_weekly_report_page():
             )
 
         cur_rec = db_all.get(f"{v_parish.upper()}__{v_month.upper()}__{v_week}", {})
+        has_submitted_cur = is_week_record_completed(cur_rec)
         f_rev = f"{st.session_state.get('pwr_form_rev', 0)}_{v_parish}_{v_month}_{v_week}"
-        def_denoms = get_parish_member_denominators(v_parish)
         default_wk_date = resolve_display_week_date(cur_rec, v_month, v_week, int(selected_year))
         ed_dl_info = evaluate_reporting_deadline(v_month, v_week, int(selected_year), parish_name=v_parish)
         ed_locked = (not is_master) and bool(ed_dl_info["is_past_deadline"])
 
-        # Build live Active & Inactive Members lists grouped cleanly by Category (Adults, Youths, Kids; Hongkong = Adults/OFW only)
+        # Build Active & Inactive Members lists STRICTLY from the submitted report (cur_rec) — BLANK when unsubmitted!
+        from visitor_attendance import TEMPLATE_2027_INACTIVE_ROSTER, normalize_ctg_ten_parish
+        _ = (TEMPLATE_2027_INACTIVE_ROSTER, normalize_ctg_ten_parish)
         is_hk_weekly = (v_parish == "HONGKONG PARISH")
-        saved_att_map: Any = {}
-        for s_it in (list(cur_rec.get("adults_records", []) or []) + list(cur_rec.get("youths_records", []) or []) + list(cur_rec.get("kids_records", []) or [])):
-            if isinstance(s_it, dict) and str(s_it.get("name", "")).strip():
-                saved_att_map[str(s_it.get("name", "")).strip().upper()] = s_it
-
-        saved_inact_map: Any = {}
-        for s_in in (list(cur_rec.get("inactive_adults_records", []) or []) + list(cur_rec.get("inactive_youths_records", []) or []) + list(cur_rec.get("inactive_kids_records", []) or [])):
-            if isinstance(s_in, dict) and str(s_in.get("name", "")).strip():
-                saved_inact_map[str(s_in.get("name", "")).strip().upper()] = s_in
-
         active_adults_rows, active_youths_rows, active_kids_rows = [], [], []
         inactive_adults_rows, inactive_youths_rows, inactive_kids_rows = [], [], []
-        try:
-            if master_members_df is not None and not master_members_df.empty and "Parish" in master_members_df.columns:
-                p_all_df = master_members_df[master_members_df["Parish"].astype(str).apply(lambda x: normalize_parish_match(x, v_parish))].copy()
-                for _, mr in p_all_df.iterrows():
-                    fn_m = str(mr.get("Full Name", "")).strip()
-                    if not fn_m or is_removed_or_deceased_record(mr):
-                        continue
-                    st_cls_m = classify_member_status(mr.get("Status", ""), mr.get("Church Member", ""), mr.get("Remarks", ""), v_parish)
-                    cat_raw = "ADULT" if is_hk_weekly else str(mr.get("Category", "ADULT")).upper().strip()
-                    grp_lbl = "ADULT" if is_hk_weekly else ("KID" if ("KID" in cat_raw or "CHILD" in cat_raw) else ("YOUTH" if "YOUTH" in cat_raw else "ADULT"))
-                    if st_cls_m == "ACTIVE":
-                        prev_m = saved_att_map.get(fn_m.upper(), {})
-                        if grp_lbl == "KID":
-                            active_kids_rows.append({
-                                "No.": len(active_kids_rows) + 1,
-                                "Full Name": fn_m,
-                                "Kids Fell.": bool(int(prev_m.get("kids", 0)) > 0) if prev_m else False,
-                            })
-                        elif grp_lbl == "YOUTH":
-                            active_youths_rows.append({
-                                "No.": len(active_youths_rows) + 1,
-                                "Full Name": fn_m,
-                                "Mass": bool(int(prev_m.get("mass", 0)) > 0) if prev_m else False,
-                                "Pampamilya": bool(int(prev_m.get("pampamilya", 0)) > 0) if prev_m else False,
-                                "Online": bool(int(prev_m.get("online", 0)) > 0) if prev_m else False,
-                                "Youth Fell.": bool(int(prev_m.get("youth", 0)) > 0) if prev_m else False,
-                                "Adal": bool(int(prev_m.get("adal", 0)) > 0) if prev_m else False,
-                            })
-                        else:
-                            active_adults_rows.append({
-                                "No.": len(active_adults_rows) + 1,
-                                "Full Name": fn_m,
-                                "Category": "SENIOR CITIZEN" if "SENIOR" in cat_raw else "ADULT",
-                                "Mass": bool(int(prev_m.get("mass", 0)) > 0) if prev_m else False,
-                                "Pampamilya": bool(int(prev_m.get("pampamilya", 0)) > 0) if prev_m else False,
-                                "Online": bool(int(prev_m.get("online", 0)) > 0) if prev_m else False,
-                                "Adal": bool(int(prev_m.get("adal", 0)) > 0) if prev_m else False,
-                            })
-                    elif st_cls_m == "INACTIVE":
-                        prev_in = saved_inact_map.get(fn_m.upper(), {})
-                        if grp_lbl == "KID":
-                            inactive_kids_rows.append({
-                                "No.": len(inactive_kids_rows) + 1,
-                                "Full Name": fn_m,
-                                "Kids Fell.": bool(int(prev_in.get("kids", 0)) > 0) if prev_in else False,
-                            })
-                        elif grp_lbl == "YOUTH":
-                            inactive_youths_rows.append({
-                                "No.": len(inactive_youths_rows) + 1,
-                                "Full Name": fn_m,
-                                "Mass": bool(int(prev_in.get("mass", 0)) > 0) if prev_in else False,
-                                "Pampamilya": bool(int(prev_in.get("pampamilya", 0)) > 0) if prev_in else False,
-                                "Online": bool(int(prev_in.get("online", 0)) > 0) if prev_in else False,
-                                "Youth Fell.": bool(int(prev_in.get("youth", 0)) > 0) if prev_in else False,
-                                "Adal": bool(int(prev_in.get("adal", 0)) > 0) if prev_in else False,
-                            })
-                        else:
-                            inactive_adults_rows.append({
-                                "No.": len(inactive_adults_rows) + 1,
-                                "Full Name": fn_m,
-                                "Category": "SENIOR CITIZEN" if "SENIOR" in cat_raw else "ADULT",
-                                "Mass": bool(int(prev_in.get("mass", 0)) > 0) if prev_in else False,
-                                "Pampamilya": bool(int(prev_in.get("pampamilya", 0)) > 0) if prev_in else False,
-                                "Online": bool(int(prev_in.get("online", 0)) > 0) if prev_in else False,
-                                "Adal": bool(int(prev_in.get("adal", 0)) > 0) if prev_in else False,
-                            })
-            # Merge 2027 Template Inactive Roster for all 10 Parishes (from visitor_attendance.TEMPLATE_2027_INACTIVE_ROSTER)
-            from visitor_attendance import TEMPLATE_2027_INACTIVE_ROSTER, normalize_ctg_ten_parish
-            canon_inact_p = normalize_ctg_ten_parish(v_parish)
-            tpl_inact = TEMPLATE_2027_INACTIVE_ROSTER.get(canon_inact_p, {})
-            existing_inact_names_up = {
-                str(r["Full Name"]).strip().upper()
-                for r in (inactive_adults_rows + inactive_youths_rows + inactive_kids_rows)
-            }
-            for nm_ia in (tpl_inact.get("ADULTS", []) or []):
-                if nm_ia.strip().upper() not in existing_inact_names_up:
-                    prev_in = saved_inact_map.get(nm_ia.strip().upper(), {})
-                    inactive_adults_rows.append({
-                        "No.": len(inactive_adults_rows) + 1,
-                        "Full Name": nm_ia.strip(),
-                        "Category": "ADULT",
-                        "Mass": bool(int(prev_in.get("mass", 0)) > 0) if prev_in else False,
-                        "Pampamilya": bool(int(prev_in.get("pampamilya", 0)) > 0) if prev_in else False,
-                        "Online": bool(int(prev_in.get("online", 0)) > 0) if prev_in else False,
-                        "Adal": bool(int(prev_in.get("adal", 0)) > 0) if prev_in else False,
-                    })
-                    existing_inact_names_up.add(nm_ia.strip().upper())
-            if not is_hk_weekly:
-                for nm_iy in (tpl_inact.get("YOUTHS", []) or []):
-                    if nm_iy.strip().upper() not in existing_inact_names_up:
-                        prev_in = saved_inact_map.get(nm_iy.strip().upper(), {})
-                        inactive_youths_rows.append({
-                            "No.": len(inactive_youths_rows) + 1,
-                            "Full Name": nm_iy.strip(),
-                            "Mass": bool(int(prev_in.get("mass", 0)) > 0) if prev_in else False,
-                            "Pampamilya": bool(int(prev_in.get("pampamilya", 0)) > 0) if prev_in else False,
-                            "Online": bool(int(prev_in.get("online", 0)) > 0) if prev_in else False,
-                            "Youth Fell.": bool(int(prev_in.get("youth", 0)) > 0) if prev_in else False,
-                            "Adal": bool(int(prev_in.get("adal", 0)) > 0) if prev_in else False,
-                        })
-                        existing_inact_names_up.add(nm_iy.strip().upper())
-                for nm_ik in (tpl_inact.get("KIDS", []) or []):
-                    if nm_ik.strip().upper() not in existing_inact_names_up:
-                        prev_in = saved_inact_map.get(nm_ik.strip().upper(), {})
-                        inactive_kids_rows.append({
-                            "No.": len(inactive_kids_rows) + 1,
-                            "Full Name": nm_ik.strip(),
-                            "Kids Fell.": bool(int(prev_in.get("kids", 0)) > 0) if prev_in else False,
-                        })
-                        existing_inact_names_up.add(nm_ik.strip().upper())
 
-            # Merge any NEW members added in this week's submitted Weekly Report (cur_rec) for THIS WEEK ONLY,
-            # EXCLUDING any member who is now INACTIVE, ACTIVE IN OTHER PARISH, NON-MEMBER, or REMOVED/DECEASED in live Census!
-            _non_active_census_names_up = set()
-            try:
-                if master_members_df is not None and not master_members_df.empty and "Parish" in master_members_df.columns:
-                    _p_all_c = master_members_df[master_members_df["Parish"].astype(str).apply(lambda x: normalize_parish_match(x, v_parish))]
-                    for _, _r_c in _p_all_c.iterrows():
-                        if not _is_member_row_active_for_weekly_report(_r_c, v_parish):
-                            _fn_na = str(_r_c.get("Full Name", "") or "").strip().upper()
-                            if _fn_na:
-                                _non_active_census_names_up.add(_fn_na)
-            except Exception:
-                pass
-            existing_act_names_up = {
-                str(r["Full Name"]).strip().upper()
-                for r in (active_adults_rows + active_youths_rows + active_kids_rows)
-            } | _non_active_census_names_up
+        if has_submitted_cur:
             for s_ad in (cur_rec.get("adults_records") or []):
-                if isinstance(s_ad, dict):
-                    nm_new = str(s_ad.get("name", "") or "").strip()
-                    if nm_new and nm_new.upper() not in existing_act_names_up:
-                        active_adults_rows.append({
-                            "No.": len(active_adults_rows) + 1,
-                            "Full Name": nm_new,
-                            "Category": "ADULT",
-                            "Mass": bool(int(s_ad.get("mass", 0) or 0) > 0),
-                            "Pampamilya": bool(int(s_ad.get("pampamilya", 0) or 0) > 0),
-                            "Online": bool(int(s_ad.get("online", 0) or 0) > 0),
-                            "Adal": bool(int(s_ad.get("adal", 0) or 0) > 0),
-                        })
-                        existing_act_names_up.add(nm_new.upper())
+                if isinstance(s_ad, dict) and str(s_ad.get("name", "") or "").strip():
+                    active_adults_rows.append({
+                        "No.": len(active_adults_rows) + 1,
+                        "Full Name": str(s_ad.get("name", "")).strip(),
+                        "Category": "ADULT",
+                        "Mass": bool(int(s_ad.get("mass", 0) or 0) > 0),
+                        "Pampamilya": bool(int(s_ad.get("pampamilya", 0) or 0) > 0),
+                        "Online": bool(int(s_ad.get("online", 0) or 0) > 0),
+                        "Adal": bool(int(s_ad.get("adal", 0) or 0) > 0),
+                    })
             if not is_hk_weekly:
                 for s_yt in (cur_rec.get("youths_records") or []):
-                    if isinstance(s_yt, dict):
-                        nm_new = str(s_yt.get("name", "") or "").strip()
-                        if nm_new and nm_new.upper() not in existing_act_names_up:
-                            active_youths_rows.append({
-                                "No.": len(active_youths_rows) + 1,
-                                "Full Name": nm_new,
-                                "Mass": bool(int(s_yt.get("mass", 0) or 0) > 0),
-                                "Pampamilya": bool(int(s_yt.get("pampamilya", 0) or 0) > 0),
-                                "Online": bool(int(s_yt.get("online", 0) or 0) > 0),
-                                "Youth Fell.": bool(int(s_yt.get("youth", 0) or 0) > 0),
-                                "Adal": bool(int(s_yt.get("adal", 0) or 0) > 0),
-                            })
-                            existing_act_names_up.add(nm_new.upper())
+                    if isinstance(s_yt, dict) and str(s_yt.get("name", "") or "").strip():
+                        active_youths_rows.append({
+                            "No.": len(active_youths_rows) + 1,
+                            "Full Name": str(s_yt.get("name", "")).strip(),
+                            "Mass": bool(int(s_yt.get("mass", 0) or 0) > 0),
+                            "Pampamilya": bool(int(s_yt.get("pampamilya", 0) or 0) > 0),
+                            "Online": bool(int(s_yt.get("online", 0) or 0) > 0),
+                            "Youth Fell.": bool(int(s_yt.get("youth", 0) or 0) > 0),
+                            "Adal": bool(int(s_yt.get("adal", 0) or 0) > 0),
+                        })
                 for s_kd in (cur_rec.get("kids_records") or []):
-                    if isinstance(s_kd, dict):
-                        nm_new = str(s_kd.get("name", "") or "").strip()
-                        if nm_new:
-                            active_kids_rows_names = [str(r["Full Name"]).strip().upper() for r in active_kids_rows]
-                            if nm_new.upper() not in existing_act_names_up or len([x for x in active_kids_rows_names if x == nm_new.upper()]) < len([x for x in (cur_rec.get("kids_records") or []) if isinstance(x, dict) and str(x.get("name", "")).strip().upper() == nm_new.upper()]):
-                                active_kids_rows.append({
-                                    "No.": len(active_kids_rows) + 1,
-                                    "Full Name": nm_new,
-                                    "Kids Fell.": bool(int(s_kd.get("kids", 0) or 0) > 0),
-                                })
-                                existing_act_names_up.add(nm_new.upper())
+                    if isinstance(s_kd, dict) and str(s_kd.get("name", "") or "").strip():
+                        active_kids_rows.append({
+                            "No.": len(active_kids_rows) + 1,
+                            "Full Name": str(s_kd.get("name", "")).strip(),
+                            "Kids Fell.": bool(int(s_kd.get("kids", 0) or 0) > 0),
+                        })
+
+            existing_inact_names_up = set()
             for s_ina in (list(cur_rec.get("inactive_adults_records", []) or []) + [x for x in (cur_rec.get("inactive_raw_rows") or []) if isinstance(x, dict) and str(x.get("category", "ADULTS")).upper() == "ADULTS"]):
                 if isinstance(s_ina, dict):
                     nm_new = str(s_ina.get("name", "") or "").strip()
@@ -18954,10 +18657,17 @@ def render_weekly_report_page():
                                 "Kids Fell.": bool(int(s_ink.get("kids", 0) or 0) > 0),
                             })
                             existing_inact_names_up.add(nm_new.upper())
-        except Exception:
-            pass
+
         total_active_chk_cnt = len(active_adults_rows) + len(active_youths_rows) + len(active_kids_rows)
         total_inactive_chk_cnt = len(inactive_adults_rows) + len(inactive_youths_rows) + len(inactive_kids_rows)
+
+        seed_active_adults = active_adults_rows if active_adults_rows else [{"No.": 1, "Full Name": "", "Category": "ADULT", "Mass": False, "Pampamilya": False, "Online": False, "Adal": False}]
+        seed_active_youths = active_youths_rows if active_youths_rows else [{"No.": 1, "Full Name": "", "Mass": False, "Pampamilya": False, "Online": False, "Youth Fell.": False, "Adal": False}]
+        seed_active_kids = active_kids_rows if active_kids_rows else [{"No.": 1, "Full Name": "", "Kids Fell.": False}]
+
+        seed_inact_adults = inactive_adults_rows if inactive_adults_rows else [{"No.": 1, "Full Name": "", "Category": "ADULT", "Mass": False, "Pampamilya": False, "Online": False, "Adal": False}]
+        seed_inact_youths = inactive_youths_rows if inactive_youths_rows else [{"No.": 1, "Full Name": "", "Mass": False, "Pampamilya": False, "Online": False, "Youth Fell.": False, "Adal": False}]
+        seed_inact_kids = inactive_kids_rows if inactive_kids_rows else [{"No.": 1, "Full Name": "", "Kids Fell.": False}]
 
         with st.form("verify_weekly_counts_form"):
             with st.expander("⛪ Liturgical Officers & Preachers (Para sa PARISH WEEKLY REPORT Sheet)", expanded=True):
@@ -18987,123 +18697,124 @@ def render_weekly_report_page():
 
             edited_att_adults_df, edited_att_youths_df, edited_att_kids_df = None, None, None
             edited_inact_adults_df, edited_inact_youths_df, edited_inact_kids_df = None, None, None
-            use_per_member_att: Any = False
-            if total_active_chk_cnt > 0:
-                with st.expander(f"☑️ Per-Member Attendance Checkboxes — ACTIVE MEMBERS ({v_parish} — {total_active_chk_cnt} Active)", expanded=False):
-                    st.caption("Naka-grupo ayon sa Kategorya (**Adults**, **Youths**, **Kids** — Adults/OFW lamang para sa Hongkong). Lagyan ng check (✓) ang mga um-attend upang awtomatikong mabilang sa Attendance Totals.")
-                    use_per_member_att = st.checkbox(
-                        "🔄 Gamitin ang Checked Members sa ibaba para awtomatikong bilangin ang Attendance Totals",
-                        value=bool(saved_att_map),
-                        key=f"use_pm_att_{f_rev}"
-                    )
-                    if active_adults_rows:
-                        st.markdown(f"**🧑 ADULTS / SENIORS ({len(active_adults_rows)}) — Maaaring magdagdag ng bagong member sa ibaba para sa `{v_month} {v_week}` lamang**")
-                        edited_att_adults_df = st.data_editor(
-                            pd.DataFrame(active_adults_rows),
-                            column_config={
-                                "No.": st.column_config.NumberColumn("No.", width="small", disabled=True),
-                                "Full Name": st.column_config.TextColumn("Full Name (Active Adult/Senior)", width="medium"),
-                                "Category": st.column_config.TextColumn("Category", width="small"),
-                                "Mass": st.column_config.CheckboxColumn("Mass", default=False),
-                                "Pampamilya": st.column_config.CheckboxColumn("Pampamilya", default=False),
-                                "Online": st.column_config.CheckboxColumn("Online", default=False),
-                                "Adal": st.column_config.CheckboxColumn("Adal", default=False),
-                            },
-                            num_rows="dynamic",
-                            use_container_width=True,
-                            hide_index=True,
-                            key=f"pm_att_adults_{f_rev}"
-                        )
+            with st.expander(f"☑️ Per-Member Attendance Checkboxes — ACTIVE MEMBERS ({v_parish} — {total_active_chk_cnt} Active sa Report)", expanded=False):
+                st.caption("Ipinapakita rito ang eksaktong **Active Members** (`ADULTS`, `YOUTHS`, `KID`) mula sa isinumiteng report para sa linggong ito (blanko kapag wala pang report). Maaari ding mag-type o mag-check dito.")
+                use_per_member_att = st.checkbox(
+                    "🔄 Gamitin ang Checked Members sa ibaba para awtomatikong bilangin ang Attendance Totals",
+                    value=bool(total_active_chk_cnt > 0),
+                    key=f"use_pm_att_{f_rev}"
+                )
+                st.markdown(f"**🧑 ADULTS / SENIORS ({len(active_adults_rows)}) — `{v_month} {v_week}`**")
+                edited_att_adults_df = st.data_editor(
+                    pd.DataFrame(seed_active_adults),
+                    column_config={
+                        "No.": st.column_config.NumberColumn("No.", width="small", disabled=True),
+                        "Full Name": st.column_config.TextColumn("Full Name (Active Adult/Senior)", width="medium"),
+                        "Category": st.column_config.TextColumn("Category", width="small"),
+                        "Mass": st.column_config.CheckboxColumn("Mass", default=False),
+                        "Pampamilya": st.column_config.CheckboxColumn("Pampamilya", default=False),
+                        "Online": st.column_config.CheckboxColumn("Online", default=False),
+                        "Adal": st.column_config.CheckboxColumn("Adal", default=False),
+                    },
+                    num_rows="dynamic",
+                    use_container_width=True,
+                    hide_index=True,
+                    key=f"pm_att_adults_{f_rev}"
+                )
+                if not is_hk_weekly and (active_youths_rows or seed_active_youths):
                     if not is_hk_weekly and active_youths_rows:
-                        st.markdown(f"**👦 YOUTHS ({len(active_youths_rows)}) — Maaaring magdagdag ng bagong Youth member sa ibaba para sa `{v_month} {v_week}` lamang**")
-                        edited_att_youths_df = st.data_editor(
-                            pd.DataFrame(active_youths_rows),
-                            column_config={
-                                "No.": st.column_config.NumberColumn("No.", width="small", disabled=True),
-                                "Full Name": st.column_config.TextColumn("Full Name (Active Youth)", width="medium"),
-                                "Mass": st.column_config.CheckboxColumn("Mass", default=False),
-                                "Pampamilya": st.column_config.CheckboxColumn("Pampamilya", default=False),
-                                "Online": st.column_config.CheckboxColumn("Online", default=False),
-                                "Youth Fell.": st.column_config.CheckboxColumn("Youth Fell.", default=False),
-                                "Adal": st.column_config.CheckboxColumn("Adal", default=False),
-                            },
-                            num_rows="dynamic",
-                            use_container_width=True,
-                            hide_index=True,
-                            key=f"pm_att_youths_{f_rev}"
-                        )
+                        st.markdown(f"**👦 YOUTHS ({len(active_youths_rows)}) — `{v_month} {v_week}`**")
+                    else:
+                        st.markdown(f"**👦 YOUTHS (0) — `{v_month} {v_week}`**")
+                    edited_att_youths_df = st.data_editor(
+                        pd.DataFrame(seed_active_youths),
+                        column_config={
+                            "No.": st.column_config.NumberColumn("No.", width="small", disabled=True),
+                            "Full Name": st.column_config.TextColumn("Full Name (Active Youth)", width="medium"),
+                            "Mass": st.column_config.CheckboxColumn("Mass", default=False),
+                            "Pampamilya": st.column_config.CheckboxColumn("Pampamilya", default=False),
+                            "Online": st.column_config.CheckboxColumn("Online", default=False),
+                            "Youth Fell.": st.column_config.CheckboxColumn("Youth Fell.", default=False),
+                            "Adal": st.column_config.CheckboxColumn("Adal", default=False),
+                        },
+                        num_rows="dynamic",
+                        use_container_width=True,
+                        hide_index=True,
+                        key=f"pm_att_youths_{f_rev}"
+                    )
+                if not is_hk_weekly and (active_kids_rows or seed_active_kids):
                     if not is_hk_weekly and active_kids_rows:
-                        st.markdown(f"**👶 KIDS ({len(active_kids_rows)}) — Kids Fellowship Only (Maaaring magdagdag ng bagong Kid member sa ibaba para sa `{v_month} {v_week}` lamang)**")
-                        edited_att_kids_df = st.data_editor(
-                            pd.DataFrame(active_kids_rows),
-                            column_config={
-                                "No.": st.column_config.NumberColumn("No.", width="small", disabled=True),
-                                "Full Name": st.column_config.TextColumn("Full Name (Active Kid)", width="medium"),
-                                "Kids Fell.": st.column_config.CheckboxColumn("Kids Fellowship", default=False),
-                            },
-                            num_rows="dynamic",
-                            use_container_width=True,
-                            hide_index=True,
-                            key=f"pm_att_kids_{f_rev}"
-                        )
+                        st.markdown(f"**👶 KIDS ({len(active_kids_rows)}) — Kids Fellowship Only (`{v_month} {v_week}`)**")
+                    else:
+                        st.markdown(f"**👶 KIDS (0) — Kids Fellowship Only (`{v_month} {v_week}`)**")
+                    edited_att_kids_df = st.data_editor(
+                        pd.DataFrame(seed_active_kids),
+                        column_config={
+                            "No.": st.column_config.NumberColumn("No.", width="small", disabled=True),
+                            "Full Name": st.column_config.TextColumn("Full Name (Active Kid)", width="medium"),
+                            "Kids Fell.": st.column_config.CheckboxColumn("Kids Fellowship", default=False),
+                        },
+                        num_rows="dynamic",
+                        use_container_width=True,
+                        hide_index=True,
+                        key=f"pm_att_kids_{f_rev}"
+                    )
 
-            with st.expander(f"🟡 Inactive Members Attendance ({v_parish} — {total_inactive_chk_cnt} Inactive, Auto-Sync sa Visitors Attendance)", expanded=False):
-                st.caption("Lagyan ng check (✓) ang mga **Inactive Members** na dumalo ngayong linggo (naka-ayon sa **Adults**, **Youths**, **Kids** — walang Youth/Kids sa Hongkong). Awtomatikong ilalagay ang mga dumalo sa **Visitor Attendance**.")
-                if total_inactive_chk_cnt == 0:
-                    st.info(f"Walang naka-listang Inactive Members sa {v_parish} sa kasalukuyan.")
-                else:
-                    if inactive_adults_rows:
-                        st.markdown(f"**🧑 INACTIVE ADULTS / SENIORS ({len(inactive_adults_rows)})**")
-                        edited_inact_adults_df = st.data_editor(
-                            pd.DataFrame(inactive_adults_rows),
-                            column_config={
-                                "No.": st.column_config.NumberColumn("No.", width="small", disabled=True),
-                                "Full Name": st.column_config.TextColumn("Full Name (Inactive Adult)", width="medium", disabled=True),
-                                "Category": st.column_config.TextColumn("Category", width="small", disabled=True),
-                                "Mass": st.column_config.CheckboxColumn("Mass", default=False),
-                                "Pampamilya": st.column_config.CheckboxColumn("Pampamilya", default=False),
-                                "Online": st.column_config.CheckboxColumn("Online", default=False),
-                                "Adal": st.column_config.CheckboxColumn("Adal", default=False),
-                            },
-                            use_container_width=True,
-                            hide_index=True,
-                            key=f"pm_inact_adults_{f_rev}"
-                        )
-                    if not is_hk_weekly and inactive_youths_rows:
-                        st.markdown(f"**👦 INACTIVE YOUTHS ({len(inactive_youths_rows)})**")
-                        edited_inact_youths_df = st.data_editor(
-                            pd.DataFrame(inactive_youths_rows),
-                            column_config={
-                                "No.": st.column_config.NumberColumn("No.", width="small", disabled=True),
-                                "Full Name": st.column_config.TextColumn("Full Name (Inactive Youth)", width="medium", disabled=True),
-                                "Mass": st.column_config.CheckboxColumn("Mass", default=False),
-                                "Pampamilya": st.column_config.CheckboxColumn("Pampamilya", default=False),
-                                "Online": st.column_config.CheckboxColumn("Online", default=False),
-                                "Youth Fell.": st.column_config.CheckboxColumn("Youth Fell.", default=False),
-                                "Adal": st.column_config.CheckboxColumn("Adal", default=False),
-                            },
-                            use_container_width=True,
-                            hide_index=True,
-                            key=f"pm_inact_youths_{f_rev}"
-                        )
-                    if not is_hk_weekly and inactive_kids_rows:
-                        st.markdown(f"**👶 INACTIVE KIDS ({len(inactive_kids_rows)}) — Kids Fellowship Only**")
-                        edited_inact_kids_df = st.data_editor(
-                            pd.DataFrame(inactive_kids_rows),
-                            column_config={
-                                "No.": st.column_config.NumberColumn("No.", width="small", disabled=True),
-                                "Full Name": st.column_config.TextColumn("Full Name (Inactive Kid)", width="medium", disabled=True),
-                                "Kids Fell.": st.column_config.CheckboxColumn("Kids Fellowship", default=False),
-                            },
-                            use_container_width=True,
-                            hide_index=True,
-                            key=f"pm_inact_kids_{f_rev}"
-                        )
+            with st.expander(f"🟡 Inactive Members Attendance ({v_parish} — {total_inactive_chk_cnt} Inactive sa Report, Auto-Sync sa Visitors Attendance)", expanded=False):
+                st.caption("Ipinapakita rito ang eksaktong **Inactive Members** (`ADULTS`, `YOUTHS`, `KIDS`) mula sa isinumiteng report para sa linggong ito (blanko kapag wala pang report).")
+                st.markdown(f"**🧑 INACTIVE ADULTS / SENIORS ({len(inactive_adults_rows)})**")
+                edited_inact_adults_df = st.data_editor(
+                    pd.DataFrame(seed_inact_adults),
+                    column_config={
+                        "No.": st.column_config.NumberColumn("No.", width="small", disabled=True),
+                        "Full Name": st.column_config.TextColumn("Full Name (Inactive Adult)", width="medium"),
+                        "Category": st.column_config.TextColumn("Category", width="small"),
+                        "Mass": st.column_config.CheckboxColumn("Mass", default=False),
+                        "Pampamilya": st.column_config.CheckboxColumn("Pampamilya", default=False),
+                        "Online": st.column_config.CheckboxColumn("Online", default=False),
+                        "Adal": st.column_config.CheckboxColumn("Adal", default=False),
+                    },
+                    num_rows="dynamic",
+                    use_container_width=True,
+                    hide_index=True,
+                    key=f"pm_inact_adults_{f_rev}"
+                )
+                if not is_hk_weekly:
+                    st.markdown(f"**👦 INACTIVE YOUTHS ({len(inactive_youths_rows)})**")
+                    edited_inact_youths_df = st.data_editor(
+                        pd.DataFrame(seed_inact_youths),
+                        column_config={
+                            "No.": st.column_config.NumberColumn("No.", width="small", disabled=True),
+                            "Full Name": st.column_config.TextColumn("Full Name (Inactive Youth)", width="medium"),
+                            "Mass": st.column_config.CheckboxColumn("Mass", default=False),
+                            "Pampamilya": st.column_config.CheckboxColumn("Pampamilya", default=False),
+                            "Online": st.column_config.CheckboxColumn("Online", default=False),
+                            "Youth Fell.": st.column_config.CheckboxColumn("Youth Fell.", default=False),
+                            "Adal": st.column_config.CheckboxColumn("Adal", default=False),
+                        },
+                        num_rows="dynamic",
+                        use_container_width=True,
+                        hide_index=True,
+                        key=f"pm_inact_youths_{f_rev}"
+                    )
+                    st.markdown(f"**👶 INACTIVE KIDS ({len(inactive_kids_rows)}) — Kids Fellowship Only**")
+                    edited_inact_kids_df = st.data_editor(
+                        pd.DataFrame(seed_inact_kids),
+                        column_config={
+                            "No.": st.column_config.NumberColumn("No.", width="small", disabled=True),
+                            "Full Name": st.column_config.TextColumn("Full Name (Inactive Kid)", width="medium"),
+                            "Kids Fell.": st.column_config.CheckboxColumn("Kids Fellowship", default=False),
+                        },
+                        num_rows="dynamic",
+                        use_container_width=True,
+                        hide_index=True,
+                        key=f"pm_inact_kids_{f_rev}"
+                    )
 
-            saved_vis_recs = list(cur_rec.get("visitors_records", []) or [])
+            saved_vis_recs = list(cur_rec.get("visitors_records", []) or []) if has_submitted_cur else []
             vis_seed_rows: Any = []
             for v_idx_r, v_it in enumerate(saved_vis_recs, 1):
-                if isinstance(v_it, dict):
+                if isinstance(v_it, dict) and str(v_it.get("name", "")).strip():
                     r_d = {
                         "No.": v_idx_r,
                         "Visitor Name": str(v_it.get("name", "")),
@@ -19117,9 +18828,9 @@ def render_weekly_report_page():
                         r_d["Youth Fell."] = bool(int(v_it.get("youth", 0)) > 0)
                         r_d["Kids Fell."] = bool(int(v_it.get("kids", 0)) > 0)
                     vis_seed_rows.append(r_d)
-            while len(vis_seed_rows) < 5:
+            if not vis_seed_rows:
                 r_d = {
-                    "No.": len(vis_seed_rows) + 1,
+                    "No.": 1,
                     "Visitor Name": "",
                     "Mass": False,
                     "Pampamilya": False,
@@ -19132,7 +18843,7 @@ def render_weekly_report_page():
                     r_d["Kids Fell."] = False
                 vis_seed_rows.append(r_d)
 
-            with st.expander(f"👋 Visitors Attendance ({v_parish} — Auto-Sync sa Visitor Attendance)", expanded=False):
+            with st.expander(f"👋 Visitors Attendance ({v_parish} — {len(saved_vis_recs)} Visitor(s) sa Report)", expanded=False):
                 st.caption("I-type ang mga pangalan ng Bisita (Visitors) ngayong linggo (walang Youth/Kids Fellowship sa Hongkong). Awtomatikong isi-sync sa **Visitor Attendance**.")
                 vis_col_cfg = {
                     "No.": st.column_config.NumberColumn("No.", width="small", disabled=True),
@@ -19155,46 +18866,61 @@ def render_weekly_report_page():
                     key=f"pm_visitors_editor_{f_rev}"
                 )
 
+            _cur_say_val = (
+                (len(active_adults_rows) + len(active_youths_rows))
+                or int(cur_rec.get("total_members_say", 0) or 0)
+            ) if has_submitted_cur else 0
+            _cur_y_val = (
+                len(active_youths_rows)
+                if (active_adults_rows or active_youths_rows or active_kids_rows)
+                else int(cur_rec.get("total_members_y", 0) or 0)
+            ) if (has_submitted_cur and not is_hk_weekly) else 0
+            _cur_k_val = (
+                len(active_kids_rows)
+                if (active_adults_rows or active_youths_rows or active_kids_rows)
+                else int(cur_rec.get("total_members_k", 0) or 0)
+            ) if (has_submitted_cur and not is_hk_weekly) else 0
+
             if v_parish == "HONGKONG PARISH":
                 st.caption("🇭🇰 **Hongkong Parish (OFW Members):** Tanging **Adults / OFW Attendance** lamang ang nire-report (Walang Youth Fellowship at Kids Fellowship).")
-                v_tot_say = st.number_input("Total Members (Adults / OFW):", min_value=0, value=def_denoms["say"] or int(cur_rec.get("total_members_say", 0)), key=f"vtsay_{f_rev}")
+                v_tot_say = st.number_input("Total Members (Adults / OFW):", min_value=0, value=int(_cur_say_val), key=f"vtsay_{f_rev}")
                 v_tot_y = 0
                 v_tot_k = 0
                 hk_a1, hk_a2, hk_a3, hk_a4 = st.columns(4)
                 with hk_a1:
-                    m_a = st.number_input("Mass (Adults / OFW):", min_value=0, value=int(cur_rec.get("mass_a", 0)), key=f"vma_{f_rev}")
+                    m_a = st.number_input("Mass (Adults / OFW):", min_value=0, value=int(cur_rec.get("mass_a", 0)) if has_submitted_cur else 0, key=f"vma_{f_rev}")
                 with hk_a2:
-                    p_a = st.number_input("Pampamilya (Adults / OFW):", min_value=0, value=int(cur_rec.get("pampamilya_a", 0)), key=f"vpa_{f_rev}")
+                    p_a = st.number_input("Pampamilya (Adults / OFW):", min_value=0, value=int(cur_rec.get("pampamilya_a", 0)) if has_submitted_cur else 0, key=f"vpa_{f_rev}")
                 with hk_a3:
-                    o_a = st.number_input("Online Ministry (Adults / OFW):", min_value=0, value=int(cur_rec.get("online_a", 0)), key=f"voa_{f_rev}")
+                    o_a = st.number_input("Online Ministry (Adults / OFW):", min_value=0, value=int(cur_rec.get("online_a", 0)) if has_submitted_cur else 0, key=f"voa_{f_rev}")
                 with hk_a4:
-                    ad_a = st.number_input("Adal ti Evangelio (Adults / OFW):", min_value=0, value=int(cur_rec.get("adal_a", 0)), key=f"vada_{f_rev}")
+                    ad_a = st.number_input("Adal ti Evangelio (Adults / OFW):", min_value=0, value=int(cur_rec.get("adal_a", 0)) if has_submitted_cur else 0, key=f"vada_{f_rev}")
                 m_y, p_y, o_y, y_y, k_k, ad_y = 0, 0, 0, 0, 0, 0
             else:
                 tm1, tm2, tm3 = st.columns(3)
                 with tm1:
-                    v_tot_say = st.number_input("Total Members (Adults+Youths):", min_value=0, value=def_denoms["say"] or int(cur_rec.get("total_members_say", 0)), key=f"vtsay_{f_rev}")
+                    v_tot_say = st.number_input("Total Members (Adults+Youths):", min_value=0, value=int(_cur_say_val), key=f"vtsay_{f_rev}")
                 with tm2:
-                    v_tot_y = st.number_input("Total Youth Members:", min_value=0, value=def_denoms["youth"] or int(cur_rec.get("total_members_y", 0)), key=f"vty_{f_rev}")
+                    v_tot_y = st.number_input("Total Youth Members:", min_value=0, value=int(_cur_y_val), key=f"vty_{f_rev}")
                 with tm3:
-                    v_tot_k = st.number_input("Total Kids Members:", min_value=0, value=def_denoms["kids"] or int(cur_rec.get("total_members_k", 0)), key=f"vtk_{f_rev}")
+                    v_tot_k = st.number_input("Total Kids Members:", min_value=0, value=int(_cur_k_val), key=f"vtk_{f_rev}")
 
                 a1, a2, a3, a4, a5 = st.columns(5)
                 with a1:
-                    m_a = st.number_input("Mass (Adults A):", min_value=0, value=int(cur_rec.get("mass_a", 0)), key=f"vma_{f_rev}")
-                    m_y = st.number_input("Mass (Youth Y):", min_value=0, value=int(cur_rec.get("mass_y", 0)), key=f"vmy_{f_rev}")
+                    m_a = st.number_input("Mass (Adults A):", min_value=0, value=int(cur_rec.get("mass_a", 0)) if has_submitted_cur else 0, key=f"vma_{f_rev}")
+                    m_y = st.number_input("Mass (Youth Y):", min_value=0, value=int(cur_rec.get("mass_y", 0)) if has_submitted_cur else 0, key=f"vmy_{f_rev}")
                 with a2:
-                    p_a = st.number_input("Pampamilya (A):", min_value=0, value=int(cur_rec.get("pampamilya_a", 0)), key=f"vpa_{f_rev}")
-                    p_y = st.number_input("Pampamilya (Y):", min_value=0, value=int(cur_rec.get("pampamilya_y", 0)), key=f"vpy_{f_rev}")
+                    p_a = st.number_input("Pampamilya (A):", min_value=0, value=int(cur_rec.get("pampamilya_a", 0)) if has_submitted_cur else 0, key=f"vpa_{f_rev}")
+                    p_y = st.number_input("Pampamilya (Y):", min_value=0, value=int(cur_rec.get("pampamilya_y", 0)) if has_submitted_cur else 0, key=f"vpy_{f_rev}")
                 with a3:
-                    o_a = st.number_input("Online Min. (A):", min_value=0, value=int(cur_rec.get("online_a", 0)), key=f"voa_{f_rev}")
-                    o_y = st.number_input("Online Min. (Y):", min_value=0, value=int(cur_rec.get("online_y", 0)), key=f"voy_{f_rev}")
+                    o_a = st.number_input("Online Min. (A):", min_value=0, value=int(cur_rec.get("online_a", 0)) if has_submitted_cur else 0, key=f"voa_{f_rev}")
+                    o_y = st.number_input("Online Min. (Y):", min_value=0, value=int(cur_rec.get("online_y", 0)) if has_submitted_cur else 0, key=f"voy_{f_rev}")
                 with a4:
-                    y_y = st.number_input("Youth Fell. (Y):", min_value=0, value=int(cur_rec.get("youth_y", 0)), key=f"vyy_{f_rev}")
-                    k_k = st.number_input("Kids Fell. (K):", min_value=0, value=int(cur_rec.get("kids_k", 0)), key=f"vkk_{f_rev}")
+                    y_y = st.number_input("Youth Fell. (Y):", min_value=0, value=int(cur_rec.get("youth_y", 0)) if has_submitted_cur else 0, key=f"vyy_{f_rev}")
+                    k_k = st.number_input("Kids Fell. (K):", min_value=0, value=int(cur_rec.get("kids_k", 0)) if has_submitted_cur else 0, key=f"vkk_{f_rev}")
                 with a5:
-                    ad_a = st.number_input("Adal ti Evang. (A):", min_value=0, value=int(cur_rec.get("adal_a", 0)), key=f"vada_{f_rev}")
-                    ad_y = st.number_input("Adal ti Evang. (Y):", min_value=0, value=int(cur_rec.get("adal_y", 0)), key=f"vady_{f_rev}")
+                    ad_a = st.number_input("Adal ti Evang. (A):", min_value=0, value=int(cur_rec.get("adal_a", 0)) if has_submitted_cur else 0, key=f"vada_{f_rev}")
+                    ad_y = st.number_input("Adal ti Evang. (Y):", min_value=0, value=int(cur_rec.get("adal_y", 0)) if has_submitted_cur else 0, key=f"vady_{f_rev}")
 
             parsed_cur_ro = parse_remarks_into_mass_and_outreach(str(cur_rec.get("remarks", "")))
             v_date = st.text_input("Petsa ng Pagsamba / Sabado (MM/DD/YY):", value=default_wk_date, key=f"vdt_{f_rev}")
@@ -19226,18 +18952,18 @@ def render_weekly_report_page():
 
             # Live WEEKLY ATTENDANCE SUMMARY (AUTO-CALCULATED) — Cols J–R for all 10 Parish Leaders Admin
             try:
-                _act_m = int(cur_rec.get("mass_a", 0)) + int(cur_rec.get("mass_y", 0)) + int(cur_rec.get("mass_k", 0))
-                _act_p = int(cur_rec.get("pampamilya_a", 0)) + int(cur_rec.get("pampamilya_y", 0)) + int(cur_rec.get("pampamilya_k", 0))
-                _act_o = int(cur_rec.get("online_a", 0)) + int(cur_rec.get("online_y", 0)) + int(cur_rec.get("online_k", 0))
-                _act_y = 0 if is_hk_weekly else int(cur_rec.get("youth_y", 0))
-                _act_k = 0 if is_hk_weekly else int(cur_rec.get("kids_k", 0))
-                _act_ad = int(cur_rec.get("adal_a", 0)) + int(cur_rec.get("adal_y", 0)) + int(cur_rec.get("adal_k", 0))
+                _act_m = (int(cur_rec.get("mass_a", 0)) + int(cur_rec.get("mass_y", 0)) + int(cur_rec.get("mass_k", 0))) if has_submitted_cur else 0
+                _act_p = (int(cur_rec.get("pampamilya_a", 0)) + int(cur_rec.get("pampamilya_y", 0)) + int(cur_rec.get("pampamilya_k", 0))) if has_submitted_cur else 0
+                _act_o = (int(cur_rec.get("online_a", 0)) + int(cur_rec.get("online_y", 0)) + int(cur_rec.get("online_k", 0))) if has_submitted_cur else 0
+                _act_y = 0 if is_hk_weekly else (int(cur_rec.get("youth_y", 0)) if has_submitted_cur else 0)
+                _act_k = 0 if is_hk_weekly else (int(cur_rec.get("kids_k", 0)) if has_submitted_cur else 0)
+                _act_ad = (int(cur_rec.get("adal_a", 0)) + int(cur_rec.get("adal_y", 0)) + int(cur_rec.get("adal_k", 0))) if has_submitted_cur else 0
 
-                _in_list = list(cur_rec.get("inactive_raw_rows", []) or []) or (
+                _in_list = (list(cur_rec.get("inactive_raw_rows", []) or []) or (
                     list(cur_rec.get("inactive_adults_records", []) or [])
                     + list(cur_rec.get("inactive_youths_records", []) or [])
                     + list(cur_rec.get("inactive_kids_records", []) or [])
-                )
+                )) if has_submitted_cur else []
                 _in_m = sum(1 for x in _in_list if isinstance(x, dict) and int(x.get("mass", 0) or 0) > 0)
                 _in_p = sum(1 for x in _in_list if isinstance(x, dict) and int(x.get("pampamilya", 0) or 0) > 0)
                 _in_o = sum(1 for x in _in_list if isinstance(x, dict) and int(x.get("online", 0) or 0) > 0)
@@ -19245,7 +18971,7 @@ def render_weekly_report_page():
                 _in_k = 0 if is_hk_weekly else sum(1 for x in _in_list if isinstance(x, dict) and int(x.get("kids", 0) or 0) > 0)
                 _in_ad = sum(1 for x in _in_list if isinstance(x, dict) and int(x.get("adal", 0) or 0) > 0)
 
-                _v_list = list(cur_rec.get("visitors_records", []) or [])
+                _v_list = list(cur_rec.get("visitors_records", []) or []) if has_submitted_cur else []
                 _v_m = sum(1 for x in _v_list if isinstance(x, dict) and int(x.get("mass", 0) or 0) > 0)
                 _v_p = sum(1 for x in _v_list if isinstance(x, dict) and int(x.get("pampamilya", 0) or 0) > 0)
                 _v_o = sum(1 for x in _v_list if isinstance(x, dict) and int(x.get("online", 0) or 0) > 0)
@@ -19277,87 +19003,104 @@ def render_weekly_report_page():
                     st.error(f"{t_ui('deadline_closed')} (Susunod na Sabado: {ed_dl_info['next_saturday_str']})")
                 else:
                     try:
-                        denoms = get_parish_member_denominators(v_parish)
                         adults_recs_out, youths_recs_out, kids_recs_out = [], [], []
                         pm_ma, pm_pa, pm_oa, pm_ada = 0, 0, 0, 0
                         pm_my, pm_py, pm_oy, pm_yy, pm_ady = 0, 0, 0, 0, 0
                         pm_kk = 0
+                        _seq_m_no = 0
                         if edited_att_adults_df is not None and not edited_att_adults_df.empty:
                             for _, arow in edited_att_adults_df.iterrows():
                                 nm_u = str(arow.get("Full Name", "") or "").strip()
                                 if not nm_u or nm_u.lower() == "nan":
                                     continue
+                                _seq_m_no += 1
                                 b_m = 1 if bool(arow.get("Mass", False)) else 0
                                 b_p = 1 if bool(arow.get("Pampamilya", False)) else 0
                                 b_o = 1 if bool(arow.get("Online", False)) else 0
                                 b_ad = 1 if bool(arow.get("Adal", False)) else 0
                                 pm_ma += b_m; pm_pa += b_p; pm_oa += b_o; pm_ada += b_ad
-                                adults_recs_out.append({"name": nm_u, "mass": b_m, "pampamilya": b_p, "online": b_o, "youth": 0, "kids": 0, "adal": b_ad})
+                                adults_recs_out.append({"sub_no": len(adults_recs_out) + 1, "member_no": _seq_m_no, "name": nm_u, "mass": b_m, "pampamilya": b_p, "online": b_o, "youth": 0, "kids": 0, "adal": b_ad})
                         if not is_hk_weekly and edited_att_youths_df is not None and not edited_att_youths_df.empty:
                             for _, arow in edited_att_youths_df.iterrows():
                                 nm_u = str(arow.get("Full Name", "") or "").strip()
                                 if not nm_u or nm_u.lower() == "nan":
                                     continue
+                                _seq_m_no += 1
                                 b_m = 1 if bool(arow.get("Mass", False)) else 0
                                 b_p = 1 if bool(arow.get("Pampamilya", False)) else 0
                                 b_o = 1 if bool(arow.get("Online", False)) else 0
                                 b_y = 1 if bool(arow.get("Youth Fell.", False)) else 0
                                 b_ad = 1 if bool(arow.get("Adal", False)) else 0
                                 pm_my += b_m; pm_py += b_p; pm_oy += b_o; pm_yy += b_y; pm_ady += b_ad
-                                youths_recs_out.append({"name": nm_u, "mass": b_m, "pampamilya": b_p, "online": b_o, "youth": b_y, "kids": 0, "adal": b_ad})
+                                youths_recs_out.append({"sub_no": len(youths_recs_out) + 1, "member_no": _seq_m_no, "name": nm_u, "mass": b_m, "pampamilya": b_p, "online": b_o, "youth": b_y, "kids": 0, "adal": b_ad})
                         pm_mk, pm_pk, pm_ok, pm_adk = 0, 0, 0, 0
                         if not is_hk_weekly and edited_att_kids_df is not None and not edited_att_kids_df.empty:
                             for _, arow in edited_att_kids_df.iterrows():
                                 nm_u = str(arow.get("Full Name", "") or "").strip()
                                 if not nm_u or nm_u.lower() == "nan":
                                     continue
+                                _seq_m_no += 1
                                 b_k = 1 if bool(arow.get("Kids Fell.", False)) else 0
                                 pm_kk += b_k
-                                kids_recs_out.append({"name": nm_u, "mass": 0, "pampamilya": 0, "online": 0, "youth": 0, "kids": b_k, "adal": 0})
-                        if use_per_member_att:
+                                kids_recs_out.append({"sub_no": len(kids_recs_out) + 1, "member_no": _seq_m_no, "name": nm_u, "mass": 0, "pampamilya": 0, "online": 0, "youth": 0, "kids": b_k, "adal": 0})
+                        if use_per_member_att and (adults_recs_out or youths_recs_out or kids_recs_out):
                             m_a, p_a, o_a, ad_a = pm_ma, pm_pa, pm_oa, pm_ada
                             m_y, p_y, o_y, y_y, ad_y = (0, 0, 0, 0, 0) if is_hk_weekly else (pm_my, pm_py, pm_oy, pm_yy, pm_ady)
                             k_k = 0 if is_hk_weekly else pm_kk
 
                         inact_adults_out, inact_youths_out, inact_kids_out = [], [], []
+                        inact_raw_out: Any = []
                         in_ma, in_pa, in_oa, in_ada = 0, 0, 0, 0
                         in_my, in_py, in_oy, in_yy, in_ady = 0, 0, 0, 0, 0
                         in_kk = 0
                         if edited_inact_adults_df is not None and not edited_inact_adults_df.empty:
                             for _, irow in edited_inact_adults_df.iterrows():
-                                nm_i = str(irow.get("Full Name", "")).strip()
+                                nm_i = str(irow.get("Full Name", "") or "").strip()
+                                if not nm_i or nm_i.lower() == "nan":
+                                    continue
                                 b_m = 1 if bool(irow.get("Mass", False)) else 0
                                 b_p = 1 if bool(irow.get("Pampamilya", False)) else 0
                                 b_o = 1 if bool(irow.get("Online", False)) else 0
                                 b_ad = 1 if bool(irow.get("Adal", False)) else 0
                                 in_ma += b_m; in_pa += b_p; in_oa += b_o; in_ada += b_ad
-                                inact_adults_out.append({"name": nm_i, "mass": b_m, "pampamilya": b_p, "online": b_o, "youth": 0, "kids": 0, "adal": b_ad})
+                                _rec_ia = {"sub_no": len(inact_adults_out) + 1, "name": nm_i, "category": "ADULTS", "mass": b_m, "pampamilya": b_p, "online": b_o, "youth": 0, "kids": 0, "adal": b_ad}
+                                inact_adults_out.append(_rec_ia)
+                                inact_raw_out.append(_rec_ia)
                         if not is_hk_weekly and edited_inact_youths_df is not None and not edited_inact_youths_df.empty:
                             for _, irow in edited_inact_youths_df.iterrows():
-                                nm_i = str(irow.get("Full Name", "")).strip()
+                                nm_i = str(irow.get("Full Name", "") or "").strip()
+                                if not nm_i or nm_i.lower() == "nan":
+                                    continue
                                 b_m = 1 if bool(irow.get("Mass", False)) else 0
                                 b_p = 1 if bool(irow.get("Pampamilya", False)) else 0
                                 b_o = 1 if bool(irow.get("Online", False)) else 0
                                 b_y = 1 if bool(irow.get("Youth Fell.", False)) else 0
                                 b_ad = 1 if bool(irow.get("Adal", False)) else 0
                                 in_my += b_m; in_py += b_p; in_oy += b_o; in_yy += b_y; in_ady += b_ad
-                                inact_youths_out.append({"name": nm_i, "mass": b_m, "pampamilya": b_p, "online": b_o, "youth": b_y, "kids": 0, "adal": b_ad})
+                                _rec_iy = {"sub_no": len(inact_youths_out) + 1, "name": nm_i, "category": "YOUTHS", "mass": b_m, "pampamilya": b_p, "online": b_o, "youth": b_y, "kids": 0, "adal": b_ad}
+                                inact_youths_out.append(_rec_iy)
+                                inact_raw_out.append(_rec_iy)
                         if not is_hk_weekly and edited_inact_kids_df is not None and not edited_inact_kids_df.empty:
                             for _, irow in edited_inact_kids_df.iterrows():
-                                nm_i = str(irow.get("Full Name", "")).strip()
+                                nm_i = str(irow.get("Full Name", "") or "").strip()
+                                if not nm_i or nm_i.lower() == "nan":
+                                    continue
                                 b_k = 1 if bool(irow.get("Kids Fell.", False)) else 0
                                 in_kk += b_k
-                                inact_kids_out.append({"name": nm_i, "mass": 0, "pampamilya": 0, "online": 0, "youth": 0, "kids": b_k, "adal": 0})
+                                _rec_ik = {"sub_no": len(inact_kids_out) + 1, "name": nm_i, "category": "KIDS", "mass": 0, "pampamilya": 0, "online": 0, "youth": 0, "kids": b_k, "adal": 0}
+                                inact_kids_out.append(_rec_ik)
+                                inact_raw_out.append(_rec_ik)
 
                         visitors_recs_out: Any = []
                         visitor_names_out: Any = []
                         if edited_visitors_df is not None and not edited_visitors_df.empty:
                             for _, vrow in edited_visitors_df.iterrows():
-                                nm_v = str(vrow.get("Visitor Name", "")).strip()
-                                if not nm_v:
+                                nm_v = str(vrow.get("Visitor Name", "") or "").strip()
+                                if not nm_v or nm_v.lower() == "nan":
                                     continue
                                 visitor_names_out.append(nm_v)
                                 visitors_recs_out.append({
+                                    "no": len(visitors_recs_out) + 1,
                                     "name": nm_v,
                                     "mass": 1 if bool(vrow.get("Mass", False)) else 0,
                                     "pampamilya": 1 if bool(vrow.get("Pampamilya", False)) else 0,
@@ -19368,38 +19111,39 @@ def render_weekly_report_page():
                                     "remarks": str(vrow.get("Remarks", "")).strip(),
                                 })
 
+                        _fin_say = (len(adults_recs_out) + len(youths_recs_out)) if (adults_recs_out or youths_recs_out) else int(v_tot_say or 0)
+                        _fin_y = 0 if is_hk_weekly else (len(youths_recs_out) if (adults_recs_out or youths_recs_out or kids_recs_out) else int(v_tot_y or 0))
+                        _fin_k = 0 if is_hk_weekly else (len(kids_recs_out) if (adults_recs_out or youths_recs_out or kids_recs_out) else int(v_tot_k or 0))
+
                         updated_payload = {
-                            "total_members_say": v_tot_say if v_tot_say > 0 else denoms["say"],
-                            "total_members_y": 0 if is_hk_weekly else (v_tot_y if v_tot_y > 0 else denoms["youth"]),
-                            "total_members_k": 0 if is_hk_weekly else (v_tot_k if v_tot_k > 0 else denoms["kids"]),
+                            "from_excel_upload": False,
+                            "exact_attendance_grid_rows": [],
+                            "total_members_say": _fin_say,
+                            "total_members_y": _fin_y,
+                            "total_members_k": _fin_k,
                             "mass_a": m_a, "mass_y": 0 if is_hk_weekly else m_y,
                             "pampamilya_a": p_a, "pampamilya_y": 0 if is_hk_weekly else p_y,
                             "online_a": o_a, "online_y": 0 if is_hk_weekly else o_y,
                             "youth_y": 0 if is_hk_weekly else y_y, "kids_k": 0 if is_hk_weekly else k_k,
                             "adal_a": ad_a, "adal_y": 0 if is_hk_weekly else ad_y,
-                            "adults_records": adults_recs_out if adults_recs_out else list(cur_rec.get("adults_records", []) or []),
-                            "youths_records": [] if is_hk_weekly else (youths_recs_out if youths_recs_out else list(cur_rec.get("youths_records", []) or [])),
+                            "adults_records": adults_recs_out,
+                            "youths_records": [] if is_hk_weekly else youths_recs_out,
                             "mass_k": 0 if is_hk_weekly else (pm_mk or int(cur_rec.get("mass_k", 0))),
                             "pampamilya_k": 0 if is_hk_weekly else (pm_pk or int(cur_rec.get("pampamilya_k", 0))),
                             "online_k": 0 if is_hk_weekly else (pm_ok or int(cur_rec.get("online_k", 0))),
                             "adal_k": 0 if is_hk_weekly else (pm_adk or int(cur_rec.get("adal_k", 0))),
-                            "kids_records": [] if is_hk_weekly else (
-                                [
-                                    {**kr, "kids": (1 if idx_kr < int(k_k or 0) else kr.get("kids", 0))}
-                                    for idx_kr, kr in enumerate(kids_recs_out)
-                                ] if (kids_recs_out and pm_kk == 0 and int(k_k or 0) > 0)
-                                else (kids_recs_out if (kids_recs_out and (pm_kk > 0 or use_per_member_att)) else list(cur_rec.get("kids_records", []) or kids_recs_out))
-                            ),
-                            "inactive_adults_records": inact_adults_out if inact_adults_out else list(cur_rec.get("inactive_adults_records", []) or []),
-                            "inactive_youths_records": [] if is_hk_weekly else (inact_youths_out if inact_youths_out else list(cur_rec.get("inactive_youths_records", []) or [])),
-                            "inactive_kids_records": [] if is_hk_weekly else (inact_kids_out if inact_kids_out else list(cur_rec.get("inactive_kids_records", []) or [])),
+                            "kids_records": [] if is_hk_weekly else kids_recs_out,
+                            "inactive_adults_records": inact_adults_out,
+                            "inactive_youths_records": [] if is_hk_weekly else inact_youths_out,
+                            "inactive_kids_records": [] if is_hk_weekly else inact_kids_out,
+                            "inactive_raw_rows": inact_raw_out,
                             "inactive_mass_a": in_ma, "inactive_mass_y": 0 if is_hk_weekly else in_my,
                             "inactive_pampamilya_a": in_pa, "inactive_pampamilya_y": 0 if is_hk_weekly else in_py,
                             "inactive_online_a": in_oa, "inactive_online_y": 0 if is_hk_weekly else in_oy,
                             "inactive_youth_y": 0 if is_hk_weekly else in_yy, "inactive_kids_k": 0 if is_hk_weekly else in_kk,
                             "inactive_adal_a": in_ada, "inactive_adal_y": 0 if is_hk_weekly else in_ady,
-                            "visitors_records": visitors_recs_out if visitors_recs_out else list(cur_rec.get("visitors_records", []) or []),
-                            "visitor_names": visitor_names_out if visitor_names_out else list(cur_rec.get("visitor_names", []) or []),
+                            "visitors_records": visitors_recs_out,
+                            "visitor_names": visitor_names_out,
                             "house_visitation": v_hv, "hv_names": v_hv_names, "hv_people_count": v_hv_ppl, "hv_remarks": v_hv_rem,
                             "missionary_work": v_mw, "mw_names": v_mw_names, "mw_people_count": v_mw_ppl, "mw_remarks": v_mw_rem,
                             "indoctrination": v_ind, "ind_names": v_ind_names, "ind_people_count": v_ind_ppl, "ind_remarks": v_ind_rem,
@@ -20329,8 +20073,17 @@ def render_weekly_report_page():
             mem_weeks_to_show = m_disp_weeks if sel_mem_sheet_wk not in m_disp_weeks else [sel_mem_sheet_wk]
             for mw_item in mem_weeks_to_show:
                 mem_sheet_df, mem_meta = build_parish_member_attendance_sheet_df(focused_parish_for_sheets, m_disp, mw_item, selected_year)
-                st.markdown(f"**📋 {focused_parish_for_sheets} — {mw_item} of {m_disp.upper()} {selected_year} (Date: `{mem_meta['report_date']}`)**")
+                _status_badge_t4 = "✅ Na-encode / Na-submit" if mem_meta.get("has_done") else "⏳ Blanko (Wala Pang Isinumiteng Report)"
+                st.markdown(f"**📋 {focused_parish_for_sheets} — {mw_item} of {m_disp.upper()} {selected_year} (Date: `{mem_meta['report_date']}` • {_status_badge_t4})**")
+                st.markdown("**🟢 ACTIVE MEMBERS ATTENDANCE (`ADULTS`, `YOUTHS`, `KID` — Cols A–I sa Google Drive Excel)**")
                 st.dataframe(mem_sheet_df, use_container_width=True, hide_index=True)
+                in_col_t4, vis_col_t4 = st.columns(2)
+                with in_col_t4:
+                    st.markdown("**🟡 INACTIVE MEMBERS ATTENDANCE (`ADULTS`, `YOUTHS`, `KIDS` — Cols J–R sa Google Drive Excel)**")
+                    st.dataframe(mem_meta.get("inactive_df", pd.DataFrame()), use_container_width=True, hide_index=True)
+                with vis_col_t4:
+                    st.markdown("**👋 VISITORS ATTENDANCE (`VISITORS` — Cols S–Z sa Google Drive Excel)**")
+                    st.dataframe(mem_meta.get("visitors_df", pd.DataFrame()), use_container_width=True, hide_index=True)
                 if "HONG" not in focused_parish_for_sheets.upper():
                     _dev_rec_mw = db_live.get(make_weekly_report_key(focused_parish_for_sheets, m_disp, mw_item), {})
                     _dev_slots_mw = _normalize_7_devotional_slots_for_parish(
@@ -20377,9 +20130,9 @@ def render_weekly_report_page():
                             "has_data": True,
                             "no_report_locked": False,
                             "church_event_locked": False,
-                            "total_members_say": _q_den_t3["say"],
-                            "total_members_y": _q_den_t3["youth"],
-                            "total_members_k": _q_den_t3["kids"],
+                            "total_members_say": int(_q_rec_t3.get("total_members_say", 0) or 0) or _q_den_t3["say"],
+                            "total_members_y": int(_q_rec_t3.get("total_members_y", 0) or 0) or _q_den_t3["youth"],
+                            "total_members_k": int(_q_rec_t3.get("total_members_k", 0) or 0) or _q_den_t3["kids"],
                             "mass_a": int(_qm_a), "mass_y": int(_qm_y),
                             "pampamilya_a": int(_qp_a), "pampamilya_y": int(_qp_y),
                             "online_a": int(_qo_a), "online_y": int(_qo_y),
@@ -20684,13 +20437,21 @@ def render_weekly_report_page():
                 ev_weeks_cnt = get_church_event_weeks_count_for_parish_month(p_full_name, m_name, int(selected_year), db_live)
                 eff_wks_after_events = max(1, num_wks_default - ev_weeks_cnt)
                 live_den_p = get_parish_member_denominators(p_full_name)
+                _sub_say_m, _sub_y_m, _sub_k_m = None, None, None
+                for _w_chk in WEEKS_2027:
+                    _r_chk = db_live.get(f"{p_full_name.upper()}__{m_up}__{_w_chk}", {})
+                    if is_week_record_completed(_r_chk):
+                        _sub_say_m = int(_r_chk.get("total_members_say", 0) or 0) or (len(_r_chk.get("adults_records") or []) + len(_r_chk.get("youths_records") or [])) or live_den_p["say"]
+                        _sub_y_m = 0 if p_full_name == "HONGKONG PARISH" else (int(_r_chk.get("total_members_y", 0) or 0) or len(_r_chk.get("youths_records") or []))
+                        _sub_k_m = 0 if p_full_name == "HONGKONG PARISH" else (int(_r_chk.get("total_members_k", 0) or 0) or len(_r_chk.get("kids_records") or []))
+                        break
                 if p_full_name == "HONGKONG PARISH":
-                    j_defaults = [live_den_p["say"], live_den_p["say"], live_den_p["say"], None, None, None, None, None]
+                    j_defaults = [_sub_say_m, _sub_say_m, _sub_say_m, None, None, None, None, None]
                 else:
                     j_defaults = [
-                        live_den_p["say"], live_den_p["say"], live_den_p["say"],
-                        live_den_p["youth"], live_den_p["kids"],
-                        live_den_p["say"], live_den_p["say"], None
+                        _sub_say_m, _sub_say_m, _sub_say_m,
+                        _sub_y_m, _sub_k_m,
+                        _sub_say_m, _sub_say_m, None
                     ]
                 ws_m_rows = _cached_cons_sheets.get(m_up)
 
