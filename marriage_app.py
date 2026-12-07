@@ -1017,6 +1017,36 @@ def render_marriage_portal(embedded_in_hub: bool = False) -> None:
                 key="mar_cert_template_sel",
             )
             _picked_mar_tpl_key = _mar_tpl_keys[_mar_tpl_labels.index(_picked_mar_tpl_lbl)]
+            with st.expander("🎨 Download Editable A4 Portrait Adobe Photoshop (.PSD) Marriage Certificate Templates (3 Designs with Logo & Signature)", expanded=False):
+                from templates.psd_certificate_builder import generate_a4_portrait_certificate_psd_bytes
+                _pm1, _pm2, _pm3 = st.columns(3)
+                with _pm1:
+                    st.download_button(
+                        "⬇️ 1. Classic Gold & Navy (.psd)",
+                        data=generate_a4_portrait_certificate_psd_bytes("MARRIAGE", 1),
+                        file_name="CTG_Marriage_Certificate_Template_1_Classic_Gold_Navy_A4_Portrait.psd",
+                        mime="image/vnd.adobe.photoshop",
+                        use_container_width=True,
+                        key="dl_mar_psd_1",
+                    )
+                with _pm2:
+                    st.download_button(
+                        "⬇️ 2. Emerald Sanctuary (.psd)",
+                        data=generate_a4_portrait_certificate_psd_bytes("MARRIAGE", 2),
+                        file_name="CTG_Marriage_Certificate_Template_2_Emerald_Sanctuary_A4_Portrait.psd",
+                        mime="image/vnd.adobe.photoshop",
+                        use_container_width=True,
+                        key="dl_mar_psd_2",
+                    )
+                with _pm3:
+                    st.download_button(
+                        "⬇️ 3. Royal Parchment (.psd)",
+                        data=generate_a4_portrait_certificate_psd_bytes("MARRIAGE", 3),
+                        file_name="CTG_Marriage_Certificate_Template_3_Royal_Parchment_A4_Portrait.psd",
+                        mime="image/vnd.adobe.photoshop",
+                        use_container_width=True,
+                        key="dl_mar_psd_3",
+                    )
             custom_heading = st.text_input("Certificate Heading:", value="CERTIFICATE OF MARRIAGE", key="mar_cert_heading")
             if st.button("🖨️ Generate Official Marriage Certificate PDF", type="primary", use_container_width=True, key="mar_gen_tab5_btn"):
                 gen_out = generate_and_archive_marriage_certificate(
