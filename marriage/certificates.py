@@ -26,6 +26,7 @@ def generate_and_archive_marriage_certificate(
     custom_wording: str = "",
     drive_mgr: Any = None,
     output_dir: str = "",
+    template_key: str = "TEMPLATE_1_CLASSIC_GOLD_NAVY",
 ) -> Dict[str, Any]:
     """Generates an official CTG Certificate of Marriage PDF, saves locally/Drive, and records in DB."""
     assert_master_admin_for_marriage(actor, db=db)
@@ -41,6 +42,7 @@ def generate_and_archive_marriage_certificate(
         "issuance_date": issuance_date,
         "orientation": orientation,
         "custom_heading": custom_heading or "CERTIFICATE OF MARRIAGE",
+        "template_key": template_key,
     }
     if custom_wording and custom_wording.strip():
         kwargs["custom_wording"] = custom_wording.strip()

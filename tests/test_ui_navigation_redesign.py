@@ -2020,3 +2020,41 @@ class TestUINavigationRedesign(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_v37_rev42_devotional_templates_master_only_and_3_a4_portrait_certificates(self):
+        with open("app.py", "r", encoding="utf-8") as f:
+            app_src = f.read()
+        self.assertIn(
+            'if is_master:\n        st.markdown("#### 📋 1. Standard Devotional & Prayer Meeting Templates (Para sa Bawat Parokya — Master Admin Only)")',
+            app_src,
+        )
+        self.assertTrue(os.path.exists("ctg_logo.png"))
+        self.assertTrue(os.path.exists("logo.png"))
+
+        from templates.baptismal_certificate import render_baptismal_certificate_pdf
+        from templates.marriage_certificate import (
+            OFFICIAL_MARRIAGE_CERTIFICATE_TEMPLATES,
+            render_marriage_certificate_pdf,
+        )
+        self.assertEqual(len(OFFICIAL_MARRIAGE_CERTIFICATE_TEMPLATES), 3)
+
+        for t_key in ("TEMPLATE_1_CLASSIC_GOLD_NAVY", "TEMPLATE_2_EMERALD_SANCTUARY", "TEMPLATE_3_ROYAL_PARCHMENT_27"):
+            b_pdf = render_baptismal_certificate_pdf(
+                record={"Name of the Child": "Juan Santos", "Parish": "Lipay Norte Parish"},
+                certificate_id="CTG-BAP-TEST",
+                issuance_date="January 02, 2027",
+                orientation="portrait",
+                template_key=t_key,
+            )
+            self.assertTrue(b_pdf.startswith(b"%PDF"))
+
+        for m_key in OFFICIAL_MARRIAGE_CERTIFICATE_TEMPLATES.keys():
+            m_pdf = render_marriage_certificate_pdf(
+                record={"Husband Name": "Mark Santos", "Wife Name": "Maria Reyes", "Parish": "Caba Parish"},
+                certificate_id="CTG-MAR-TEST",
+                issuance_date="January 02, 2027",
+                orientation="Portrait",
+                template_key=m_key,
+            )
+            self.assertTrue(m_pdf.startswith(b"%PDF"))
+

@@ -26027,62 +26027,64 @@ def render_devotional_dashboard_portal() -> None:
     k6.metric("✅ Total Dumalo (AUTO-SUM)", f"{tot_ad_all + tot_y_all + tot_k_all + tot_v_all:,}")
 
     # -----------------------------------------------------------------
-    # 📥 STANDARD DEVOTIONAL TEMPLATE DOWNLOADS (PER PARISH & ALL 9 PARISHES)
+    # 📥 STANDARD DEVOTIONAL TEMPLATE DOWNLOADS (MASTER ADMIN ONLY)
     # -----------------------------------------------------------------
-    st.markdown("#### 📋 1. Standard Devotional & Prayer Meeting Templates (Para sa Bawat Parokya)")
-    st.caption("I-download ang opisyal na Standard Devotional Template (.xlsx o Printable Form) upang may iisang standard format na isusubmit ang bawat parokya.")
-    dl_c1, dl_c2, dl_c3 = st.columns(3)
-    with dl_c1:
-        single_tpl_bytes = build_standard_devotional_excel_template_bytes(
-            target_parish=single_edit_parish,
-            month_name=sel_month,
-            week_name=sel_week,
-            prefill_by_parish=prefill_by_parish,
-        )
-        clean_p_fn = single_edit_parish.replace(" ", "_")
-        st.download_button(
-            label=f"📥 Download Standard Excel Template — {single_edit_parish} (.xlsx)",
-            data=single_tpl_bytes,
-            file_name=f"CTG_Standard_Devotional_Template_{clean_p_fn}_{sel_month}_{sel_week.replace(' ', '_')}_2027.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            use_container_width=True,
-            key="dl_dev_single_parish_xlsx",
-        )
-    with dl_c2:
-        master_9_tpl_bytes = build_standard_devotional_excel_template_bytes(
-            target_parish="ALL",
-            month_name=sel_month,
-            week_name=sel_week,
-            prefill_by_parish=prefill_by_parish,
-        )
-        st.download_button(
-            label="📥 Download All 9 PH Parishes Standard Template (.xlsx)",
-            data=master_9_tpl_bytes,
-            file_name=f"CTG_Standard_Devotional_Prayer_Meeting_Template_All_9_Parishes_{sel_month}_{sel_week.replace(' ', '_')}_2027.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            use_container_width=True,
-            key="dl_dev_all9_parish_xlsx",
-        )
-    with dl_c3:
-        printable_html_b = build_printable_devotional_form_html_bytes(
-            target_parish="ALL" if is_multi_parish_view else single_edit_parish,
-            month_name=sel_month,
-            week_name=sel_week,
-            prefill_by_parish=prefill_by_parish,
-        )
-        st.download_button(
-            label="🖨️ Download Printable Standard Devotional Form (.html / PDF)",
-            data=printable_html_b,
-            file_name=f"CTG_Printable_Devotional_Form_{clean_p_fn}_{sel_month}_{sel_week.replace(' ', '_')}_2027.html",
-            mime="text/html",
-            use_container_width=True,
-            key="dl_dev_printable_html",
-        )
+    if is_master:
+        st.markdown("#### 📋 1. Standard Devotional & Prayer Meeting Templates (Para sa Bawat Parokya — Master Admin Only)")
+        st.caption("🔒 Master Admin Only: I-download ang opisyal na Standard Devotional Template (.xlsx o Printable Form) upang may iisang standard format na isusubmit ang bawat parokya.")
+        dl_c1, dl_c2, dl_c3 = st.columns(3)
+        with dl_c1:
+            single_tpl_bytes = build_standard_devotional_excel_template_bytes(
+                target_parish=single_edit_parish,
+                month_name=sel_month,
+                week_name=sel_week,
+                prefill_by_parish=prefill_by_parish,
+            )
+            clean_p_fn = single_edit_parish.replace(" ", "_")
+            st.download_button(
+                label=f"📥 Download Standard Excel Template — {single_edit_parish} (.xlsx)",
+                data=single_tpl_bytes,
+                file_name=f"CTG_Standard_Devotional_Template_{clean_p_fn}_{sel_month}_{sel_week.replace(' ', '_')}_2027.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                use_container_width=True,
+                key="dl_dev_single_parish_xlsx",
+            )
+        with dl_c2:
+            master_9_tpl_bytes = build_standard_devotional_excel_template_bytes(
+                target_parish="ALL",
+                month_name=sel_month,
+                week_name=sel_week,
+                prefill_by_parish=prefill_by_parish,
+            )
+            st.download_button(
+                label="📥 Download All 9 PH Parishes Standard Template (.xlsx)",
+                data=master_9_tpl_bytes,
+                file_name=f"CTG_Standard_Devotional_Prayer_Meeting_Template_All_9_Parishes_{sel_month}_{sel_week.replace(' ', '_')}_2027.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                use_container_width=True,
+                key="dl_dev_all9_parish_xlsx",
+            )
+        with dl_c3:
+            printable_html_b = build_printable_devotional_form_html_bytes(
+                target_parish="ALL" if is_multi_parish_view else single_edit_parish,
+                month_name=sel_month,
+                week_name=sel_week,
+                prefill_by_parish=prefill_by_parish,
+            )
+            st.download_button(
+                label="🖨️ Download Printable Standard Devotional Form (.html / PDF)",
+                data=printable_html_b,
+                file_name=f"CTG_Printable_Devotional_Form_{clean_p_fn}_{sel_month}_{sel_week.replace(' ', '_')}_2027.html",
+                mime="text/html",
+                use_container_width=True,
+                key="dl_dev_printable_html",
+            )
 
     # -----------------------------------------------------------------
     # 📤 UPLOAD DEVOTIONAL IMAGE / EXCEL FILE HERE!
     # -----------------------------------------------------------------
-    st.markdown("#### 📤 2. Upload Devotional Image / Excel File Here! (Auto-Read + Generate Excel + Google Drive Sync)")
+    _up_sec_num = "2" if is_master else "1"
+    st.markdown(f"#### 📤 {_up_sec_num}. Upload Devotional Image / Excel File Here! (Auto-Read + Generate Excel + Google Drive Sync)")
     up_col_p, up_col_f = st.columns([1.4, 2.6])
     with up_col_p:
         upload_target_parish = st.selectbox(

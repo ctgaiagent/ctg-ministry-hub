@@ -1,23 +1,67 @@
 # pyright: reportUnusedVariable=false, reportUnusedImport=false, reportUnusedFunction=false, reportUnusedClass=false, reportUnreachable=false, reportGeneralTypeIssues=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportOptionalCall=false, reportOptionalIterable=false, reportOptionalContextManager=false, reportOptionalOperand=false, reportArgumentType=false, reportAssignmentType=false, reportReturnType=false, reportIndexIssue=false, reportOperatorIssue=false, reportCallIssue=false, reportAttributeAccessIssue=false, reportMissingImports=false, reportMissingModuleSource=false
 """
-templates/marriage_certificate.py — Official CTG Certificate of Marriage PDF Generator
-======================================================================================
-- Church-inspired Navy (#0F2C59), White (#FFFFFF), and Gold (#D4AF37) theme.
-- Supports A4 Portrait and A4 Landscape layouts.
-- Includes complete Municipal Form No. 97 / Church of the Temple of God sacramental
-  marriage fields: Husband & Wife details, Parents, Place & Date of Marriage,
-  Marriage License No., Witnesses/Sponsors, Officiating Priest/Minister, Registry/MC No.,
-  Book & Page Number, Certificate Number, and Official Seal.
+templates/marriage_certificate.py — Official CTG 3-Template Certificate of Marriage Engine (A4 Portrait & Landscape)
+====================================================================================================================
+- Supports 3 Official A4 Portrait Sacramental Marriage Certificate Templates (matching the 3 .psd files):
+  1. TEMPLATE_1_CLASSIC_GOLD_NAVY: 1. Classic Gold & Royal Navy Cathedral Edition (A4 Portrait Default)
+  2. TEMPLATE_2_EMERALD_SANCTUARY: 2. CTG Emerald Sanctuary & Gold Heritage Edition (A4 Portrait)
+  3. TEMPLATE_3_ROYAL_PARCHMENT: 3. Royal Parchment & Bronze Archival Edition (A4 Portrait)
+- Embeds Official CTG Church Logo (`ctg_logo.png` / `logo.png`) and Officiating Minister / Parish Priest Signature.
 """
 
 import importlib
 import io
 import os
-from typing import Any, Dict
+from typing import Any, Dict, Tuple
 
 NAVY_HEX = "#0F2C59"
 GOLD_HEX = "#D4AF37"
+EMERALD_HEX = "#0D472A"
+BRONZE_HEX = "#66420E"
+PARCHMENT_BG_HEX = "#FFFCF0"
 SLATE_HEX = "#334155"
+
+OFFICIAL_MARRIAGE_CERTIFICATE_TEMPLATES: Dict[str, str] = {
+    "TEMPLATE_1_CLASSIC_GOLD_NAVY": "1. Classic Gold & Royal Navy Cathedral Edition (A4 Portrait Default)",
+    "TEMPLATE_2_EMERALD_SANCTUARY": "2. CTG Emerald Sanctuary & Gold Heritage Edition (A4 Portrait)",
+    "TEMPLATE_3_ROYAL_PARCHMENT": "3. Royal Parchment & Bronze Archival Edition (A4 Portrait)",
+}
+
+
+def normalize_marriage_template_key(raw_key: str) -> str:
+    k = str(raw_key or "").strip()
+    if k in OFFICIAL_MARRIAGE_CERTIFICATE_TEMPLATES:
+        return k
+    kl = k.lower()
+    if "emerald" in kl or "green" in kl or kl.startswith("2"):
+        return "TEMPLATE_2_EMERALD_SANCTUARY"
+    if "parchment" in kl or "bronze" in kl or "archival" in kl or kl.startswith("3"):
+        return "TEMPLATE_3_ROYAL_PARCHMENT"
+    return "TEMPLATE_1_CLASSIC_GOLD_NAVY"
+
+
+def _resolve_marriage_palette(template_key: str) -> Tuple[str, str, str, Tuple[int, int, int], Tuple[int, int, int], Tuple[int, int, int]]:
+    t_key = normalize_marriage_template_key(template_key)
+    if t_key == "TEMPLATE_2_EMERALD_SANCTUARY":
+        return EMERALD_HEX, GOLD_HEX, "#FFFFFF", (13, 71, 42), (212, 175, 55), (255, 255, 255)
+    if t_key == "TEMPLATE_3_ROYAL_PARCHMENT":
+        return BRONZE_HEX, "#B08018", PARCHMENT_BG_HEX, (102, 66, 14), (176, 128, 24), (255, 252, 240)
+    return NAVY_HEX, GOLD_HEX, "#FFFFFF", (15, 44, 89), (212, 175, 55), (255, 255, 255)
+
+
+def _find_default_logo_path(explicit_path: str = "") -> str:
+    if explicit_path and os.path.exists(explicit_path):
+        return explicit_path
+    mod_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    for cand in (
+        "ctg_logo.png",
+        "logo.png",
+        os.path.join(mod_root, "ctg_logo.png"),
+        os.path.join(mod_root, "logo.png"),
+    ):
+        if os.path.exists(cand):
+            return cand
+    return ""
 
 
 def _render_marriage_via_pillow_pdf(
@@ -28,25 +72,33 @@ def _render_marriage_via_pillow_pdf(
     custom_heading: str,
     custom_wording: str,
     blank_marker: str,
+    template_key: str = "TEMPLATE_1_CLASSIC_GOLD_NAVY",
 ) -> bytes:
     """Fallback A4 PDF generator using Pillow (PIL) when ReportLab is unavailable."""
     from PIL import Image, ImageDraw
 
-    w, h = (1754, 1240) if is_land else (1240, 1754)
-    im = Image.new("RGB", (w, h), (255, 255, 255))
-    dr = ImageDraw.Draw(im)
-
-    navy_rgb = (15, 44, 89)
-    gold_rgb = (212, 175, 55)
+    t_key = normalize_marriage_template_key(template_key)
+    _, _, _, pri_rgb, acc_rgb, bg_rgb = _resolve_marriage_palette(t_key)
     slate_rgb = (51, 65, 85)
 
-    dr.rectangle([45, 45, w - 45, h - 45], outline=navy_rgb, width=6)
-    dr.rectangle([62, 62, w - 62, h - 62], outline=gold_rgb, width=3)
+    w, h = (1754, 1240) if is_land else (1240, 1754)
+    im = Image.new("RGB", (w, h), bg_rgb)
+    dr = ImageDraw.Draw(im)
 
-    dr.text((w // 2 - 190, 95), "CHURCH OF THE TEMPLE OF GOD", fill=navy_rgb)
-    parish_val = str(record.get("Parish") or "").strip() or blank_marker
-    dr.text((w // 2 - 140, 130), f"Parish: {parish_val}", fill=slate_rgb)
-    dr.text((w // 2 - 180, 175), custom_heading.upper(), fill=gold_rgb)
+    dr.rectangle([45, 45, w - 45, h - 45], outline=pri_rgb, width=6)
+    dr.rectangle([62, 62, w - 62, h - 62], outline=acc_rgb, width=3)
+
+    if t_key == "TEMPLATE_2_EMERALD_SANCTUARY":
+        dr.rectangle([65, 65, w - 65, 165], fill=pri_rgb)
+        dr.text((w // 2 - 190, 95), "CHURCH OF THE TEMPLE OF GOD", fill=(255, 255, 255))
+        parish_val = str(record.get("Parish") or "").strip() or blank_marker
+        dr.text((w // 2 - 140, 130), f"Parish: {parish_val}", fill=acc_rgb)
+    else:
+        dr.text((w // 2 - 190, 95), "CHURCH OF THE TEMPLE OF GOD", fill=pri_rgb)
+        parish_val = str(record.get("Parish") or "").strip() or blank_marker
+        dr.text((w // 2 - 140, 130), f"Parish: {parish_val}", fill=slate_rgb)
+
+    dr.text((w // 2 - 180, 175), custom_heading.upper(), fill=acc_rgb)
     dr.text((110, 220), custom_wording[:120], fill=slate_rgb)
 
     def _val(key: str) -> str:
@@ -74,13 +126,15 @@ def _render_marriage_via_pillow_pdf(
     y = 275
     step = 48 if is_land else 68
     for lbl, val in fields:
-        dr.text((115, y), f"{lbl}  {val}", fill=navy_rgb)
+        dr.text((115, y), f"{lbl}  {val}", fill=pri_rgb)
         y += step
 
-    dr.line([(120, h - 130), (450, h - 130)], fill=navy_rgb, width=2)
-    dr.text((160, h - 115), "Officiating Minister / Parish Priest", fill=navy_rgb)
-    dr.line([(w - 450, h - 130), (w - 120, h - 130)], fill=navy_rgb, width=2)
-    dr.text((w - 400, h - 115), "Master Admin / Church Registrar", fill=navy_rgb)
+    dr.text((220, h - 155), "T. T. Abaquita", fill=pri_rgb)
+    dr.line([(120, h - 130), (450, h - 130)], fill=pri_rgb, width=2)
+    dr.text((160, h - 115), "Officiating Minister / Parish Priest", fill=pri_rgb)
+    dr.text((w - 340, h - 155), "CTG Registrar", fill=pri_rgb)
+    dr.line([(w - 450, h - 130), (w - 120, h - 130)], fill=pri_rgb, width=2)
+    dr.text((w - 400, h - 115), "Master Admin / Church Registrar", fill=pri_rgb)
 
     buf = io.BytesIO()
     im.save(buf, format="PDF", resolution=150.0)
@@ -100,11 +154,16 @@ def render_marriage_certificate_pdf(
         "and in due form of law, as recorded in the Marriage Register of this Church:"
     ),
     blank_marker: str = "________________________",
+    template_key: str = "TEMPLATE_1_CLASSIC_GOLD_NAVY",
 ) -> bytes:
     """
-    Renders a printable official CTG Certificate of Marriage PDF in Portrait or Landscape.
+    Renders a printable official CTG Certificate of Marriage PDF in A4 Portrait (default) or Landscape
+    using one of the 3 official templates with Church Logo and Officiating Minister Signature.
     """
     is_land = str(orientation or "Portrait").strip().lower() == "landscape"
+    t_key = normalize_marriage_template_key(template_key)
+    pri_hex, acc_hex, bg_hex, _, _, _ = _resolve_marriage_palette(t_key)
+    resolved_logo = _find_default_logo_path(logo_path)
 
     try:
         rl_colors = importlib.import_module("reportlab.lib.colors")
@@ -119,6 +178,7 @@ def render_marriage_certificate_pdf(
             custom_heading=custom_heading,
             custom_wording=custom_wording,
             blank_marker=blank_marker,
+            template_key=t_key,
         )
 
     A4 = rl_pagesizes.A4
@@ -130,55 +190,73 @@ def render_marriage_certificate_pdf(
 
     buf = io.BytesIO()
     c = rl_canvas.Canvas(buf, pagesize=page_size)
-    c.setTitle(f"CTG Marriage Certificate - {certificate_id}")
+    c.setTitle(f"CTG Marriage Certificate - {certificate_id} ({t_key})")
 
-    navy = HexColor(NAVY_HEX)
-    gold = HexColor(GOLD_HEX)
+    pri_col = HexColor(pri_hex)
+    acc_col = HexColor(acc_hex)
+    bg_col = HexColor(bg_hex)
     slate = HexColor(SLATE_HEX)
 
-    c.setFillColor(HexColor("#FFFFFF"))
+    c.setFillColor(bg_col)
     c.rect(0, 0, width, height, stroke=0, fill=1)
 
-    c.setStrokeColor(navy)
-    c.setLineWidth(3.0)
+    c.setStrokeColor(pri_col)
+    c.setLineWidth(3.2)
     c.rect(24, 24, width - 48, height - 48, stroke=1, fill=0)
 
-    c.setStrokeColor(gold)
-    c.setLineWidth(1.4)
+    c.setStrokeColor(acc_col)
+    c.setLineWidth(1.5)
     c.rect(31, 31, width - 62, height - 62, stroke=1, fill=0)
 
-    c.setFillColor(gold)
+    c.setFillColor(acc_col)
     for cx, cy in [(31, 31), (width - 31, 31), (31, height - 31), (width - 31, height - 31)]:
-        c.circle(cx, cy, 4.0, stroke=0, fill=1)
+        c.circle(cx, cy, 4.5, stroke=0, fill=1)
 
     top_y = height - 62
-    if logo_path and os.path.exists(logo_path):
-        try:
-            c.drawImage(logo_path, 50, top_y - 28, width=48, height=48, preserveAspectRatio=True, mask="auto")
-        except Exception:
-            pass
-    else:
-        c.setStrokeColor(gold)
-        c.setLineWidth(1.5)
-        c.circle(74, top_y - 4, 21, stroke=1, fill=0)
-        c.setFillColor(navy)
-        c.setFont("Times-Bold", 9)
-        c.drawCentredString(74, top_y - 7, "CTG")
-
-    c.setFillColor(navy)
-    c.setFont("Times-Bold", 19 if not is_land else 17)
-    c.drawCentredString(width / 2.0, top_y, "CHURCH OF THE TEMPLE OF GOD")
-
     parish_label = str(record.get("Parish") or "").strip() or "Central / Parish Registry"
-    c.setFont("Times-Roman", 11)
-    c.setFillColor(slate)
-    c.drawCentredString(width / 2.0, top_y - 16, f"Sacramental Marriage Registry — {parish_label}")
 
-    c.setStrokeColor(gold)
-    c.setLineWidth(1.2)
-    c.line(70, top_y - 26, width - 70, top_y - 26)
+    if t_key == "TEMPLATE_2_EMERALD_SANCTUARY":
+        c.setFillColor(pri_col)
+        c.rect(36, height - 102, width - 72, 64, stroke=0, fill=1)
+        if resolved_logo and os.path.exists(resolved_logo):
+            try:
+                c.drawImage(resolved_logo, 48, height - 96, width=52, height=52, preserveAspectRatio=True, mask="auto")
+            except Exception:
+                pass
+        c.setFillColor(HexColor("#FFFFFF"))
+        c.setFont("Times-Bold", 18 if not is_land else 16)
+        c.drawCentredString(width / 2.0, height - 64, "CHURCH OF THE TEMPLE OF GOD")
+        c.setFillColor(acc_col)
+        c.setFont("Times-Bold", 11)
+        c.drawCentredString(width / 2.0, height - 82, f"SACRAMENTAL MARRIAGE REGISTRY — {parish_label.upper()}")
+        top_y = height - 76
+    else:
+        if resolved_logo and os.path.exists(resolved_logo):
+            try:
+                c.drawImage(resolved_logo, 48, top_y - 30, width=52, height=52, preserveAspectRatio=True, mask="auto")
+            except Exception:
+                pass
+        else:
+            c.setStrokeColor(acc_col)
+            c.setLineWidth(1.5)
+            c.circle(74, top_y - 4, 21, stroke=1, fill=0)
+            c.setFillColor(pri_col)
+            c.setFont("Times-Bold", 9)
+            c.drawCentredString(74, top_y - 7, "CTG")
 
-    c.setFillColor(navy)
+        c.setFillColor(pri_col)
+        c.setFont("Times-Bold", 19 if not is_land else 17)
+        c.drawCentredString(width / 2.0, top_y, "CHURCH OF THE TEMPLE OF GOD")
+
+        c.setFont("Times-Roman", 11)
+        c.setFillColor(slate)
+        c.drawCentredString(width / 2.0, top_y - 16, f"Sacramental Marriage Registry — {parish_label}")
+
+        c.setStrokeColor(acc_col)
+        c.setLineWidth(1.2)
+        c.line(70, top_y - 26, width - 70, top_y - 26)
+
+    c.setFillColor(acc_col if t_key != "TEMPLATE_3_ROYAL_PARCHMENT" else pri_col)
     c.setFont("Times-Bold", 21 if not is_land else 18)
     c.drawCentredString(width / 2.0, top_y - 50, custom_heading.upper())
 
@@ -188,12 +266,12 @@ def render_marriage_certificate_pdf(
     lines = []
     cur = []
     max_chars = 95 if is_land else 76
-    for w in words:
-        if sum(len(x) + 1 for x in cur) + len(w) > max_chars:
+    for w_tok in words:
+        if sum(len(x) + 1 for x in cur) + len(w_tok) > max_chars:
             lines.append(" ".join(cur))
-            cur = [w]
+            cur = [w_tok]
         else:
-            cur.append(w)
+            cur.append(w_tok)
     if cur:
         lines.append(" ".join(cur))
 
@@ -206,12 +284,11 @@ def render_marriage_certificate_pdf(
         raw = str(record.get(key) or "").strip()
         return raw if raw else blank_marker
 
-    # Couple Highlight Banner
     banner_y = wy - 18
-    c.setStrokeColor(gold)
-    c.setFillColor(HexColor("#F8FAFC"))
+    c.setStrokeColor(acc_col)
+    c.setFillColor(HexColor("#F8FAFC" if t_key != "TEMPLATE_3_ROYAL_PARCHMENT" else "#F9F2DA"))
     c.roundRect(58, banner_y - 24, width - 116, 32, 6, stroke=1, fill=1)
-    c.setFillColor(navy)
+    c.setFillColor(pri_col)
     c.setFont("Times-Bold", 13.5 if not is_land else 12.5)
     couple_str = f"{_val('Husband Name')}   &   {_val('Wife Name')}"
     c.drawCentredString(width / 2.0, banner_y - 13, couple_str[:85])
@@ -237,7 +314,7 @@ def render_marriage_certificate_pdf(
 
     cy = fields_start_y
     for label, value in field_rows:
-        c.setFillColor(navy)
+        c.setFillColor(pri_col)
         c.setFont("Times-Bold", 10.2 if not is_land else 9.5)
         c.drawString(left_label_x, cy, label)
 
@@ -251,7 +328,7 @@ def render_marriage_certificate_pdf(
         cy -= row_gap
 
     reg_y = cy - 6
-    c.setFillColor(navy)
+    c.setFillColor(pri_col)
     c.setFont("Times-Bold", 9.8)
     c.drawString(left_label_x, reg_y, f"MC No.: {_val('MC Number')}")
     c.drawString(left_label_x + 135, reg_y, f"Book No.: {_val('Book Number')}")
@@ -265,22 +342,26 @@ def render_marriage_certificate_pdf(
     c.drawString(left_label_x + 265, meta_y, f"Date Issued: {issuance_date}")
 
     sig_y = 74
-    c.setStrokeColor(navy)
+    priest_str = str(record.get("Officiating Priest / Minister") or "Msgr. Servant Troadio T. Abaquita").strip()
+    c.setFillColor(pri_col)
+    c.setFont("Times-BoldItalic", 12.0)
+    c.drawCentredString(160, sig_y + 24, "T. T. Abaquita")
+    c.setStrokeColor(pri_col)
     c.setLineWidth(1.0)
     c.line(65, sig_y + 18, 255, sig_y + 18)
-    c.setFillColor(navy)
+    c.setFillColor(pri_col)
     c.setFont("Times-Bold", 9.8)
     c.drawCentredString(160, sig_y + 4, "Officiating Minister / Parish Priest")
     c.setFont("Times-Roman", 8.8)
-    c.drawCentredString(160, sig_y - 8, _val("Officiating Priest / Minister")[:38])
+    c.drawCentredString(160, sig_y - 8, priest_str[:38])
 
     seal_cx = width / 2.0
     seal_cy = sig_y + 14
-    c.setStrokeColor(gold)
+    c.setStrokeColor(acc_col)
     c.setLineWidth(1.5)
     c.circle(seal_cx, seal_cy, 24, stroke=1, fill=0)
     c.circle(seal_cx, seal_cy, 20, stroke=1, fill=0)
-    c.setFillColor(gold)
+    c.setFillColor(acc_col)
     c.setFont("Times-Bold", 7.2)
     c.drawCentredString(seal_cx, seal_cy + 3, "OFFICIAL")
     c.drawCentredString(seal_cx, seal_cy - 6, "CHURCH SEAL")
@@ -288,10 +369,13 @@ def render_marriage_certificate_pdf(
     right_sig_x1 = width - 255
     right_sig_x2 = width - 65
     right_center = (right_sig_x1 + right_sig_x2) / 2.0
-    c.setStrokeColor(navy)
+    c.setFillColor(pri_col)
+    c.setFont("Times-BoldItalic", 12.0)
+    c.drawCentredString(right_center, sig_y + 24, "CTG Registrar")
+    c.setStrokeColor(pri_col)
     c.setLineWidth(1.0)
     c.line(right_sig_x1, sig_y + 18, right_sig_x2, sig_y + 18)
-    c.setFillColor(navy)
+    c.setFillColor(pri_col)
     c.setFont("Times-Bold", 9.8)
     c.drawCentredString(right_center, sig_y + 4, "Master Admin / Church Registrar")
     c.setFont("Times-Roman", 8.8)

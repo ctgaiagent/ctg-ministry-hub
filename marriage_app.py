@@ -1007,6 +1007,16 @@ def render_marriage_portal(embedded_in_hub: bool = False) -> None:
             with c_sel2:
                 cert_orient = st.radio("Layout Orientation:", ["Portrait", "Landscape"], horizontal=True, key="mar_cert_tab_orient")
 
+            from templates.marriage_certificate import OFFICIAL_MARRIAGE_CERTIFICATE_TEMPLATES
+            _mar_tpl_keys = list(OFFICIAL_MARRIAGE_CERTIFICATE_TEMPLATES.keys())
+            _mar_tpl_labels = [OFFICIAL_MARRIAGE_CERTIFICATE_TEMPLATES[k] for k in _mar_tpl_keys]
+            _picked_mar_tpl_lbl = st.selectbox(
+                "🎨 Pumili ng Marriage Certificate Template (3 A4 Portrait Designs with Church Logo & Signature):",
+                _mar_tpl_labels,
+                index=0,
+                key="mar_cert_template_sel",
+            )
+            _picked_mar_tpl_key = _mar_tpl_keys[_mar_tpl_labels.index(_picked_mar_tpl_lbl)]
             custom_heading = st.text_input("Certificate Heading:", value="CERTIFICATE OF MARRIAGE", key="mar_cert_heading")
             if st.button("🖨️ Generate Official Marriage Certificate PDF", type="primary", use_container_width=True, key="mar_gen_tab5_btn"):
                 gen_out = generate_and_archive_marriage_certificate(
@@ -1017,6 +1027,7 @@ def render_marriage_portal(embedded_in_hub: bool = False) -> None:
                     custom_heading=custom_heading,
                     drive_mgr=drive_mgr,
                     output_dir="",
+                    template_key=_picked_mar_tpl_key,
                 )
                 st.session_state["mar_tab5_cert"] = gen_out
                 st.session_state["mar_tab5_rec"] = picked_rec
