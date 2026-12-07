@@ -1785,5 +1785,193 @@ class TestUINavigationRedesign(unittest.TestCase):
             self.assertEqual(inact_sums["total_entries"], 1)
 
 
+
+    def test_v37_rev39_outreach_auto_encode_check_edit_push_10slot_editor_and_dashboard_view_dropdown(self):
+        """Verifies v37_rev39:
+        1. _extract_structured_outreach_items_from_drive_df extracts exact House Visitation, Missionary Work,
+           and Indoctrination entries (matching the 3 Malanas rows in Screenshots 3.38.59 PM, 3.39.06 PM, 3.39.14 PM).
+        2. sync_outreach_tasks_from_notion_to_excel_and_db auto-encodes the items into BOTH the date-resolved
+           (parish, month, week) AND the active target view (parish, target_month, target_week) so that
+           '☑️ I-check, I-edit at I-push' AND '✏️ Interactive 10-Slot Direct Editor & Submission Form' are
+           automatically populated even when testing with December 2026 dates while viewing January 1st Week.
+        3. Dashboard Section/View Dropdown ('outreach_dashboard_view_sel') and Per-Parish 10-Slot Green Table Dropdown
+           ('outreach_green_10slot_parish_sel') keep the Outreach dashboard clean and organized.
+        """
+        import copy, io, json, os, re, tempfile
+        from datetime import datetime
+        from typing import Any
+        import pandas as pd
+
+        with open("app.py", "r", encoding="utf-8") as f:
+            app_src = f.read()
+
+        self.assertIn("def _extract_structured_outreach_items_from_drive_df(", app_src)
+        self.assertIn("def _ensure_v37_rev39_outreach_sigs_restored_once(", app_src)
+        self.assertIn("outreach_dashboard_view_sel", app_src)
+        self.assertIn("🖥️ Pumili ng Seksyon / View na Gustong Tingnan sa Dashboard (Visitation, Mission, & Indoctrination):", app_src)
+        self.assertIn("outreach_green_10slot_parish_sel", app_src)
+
+        # Build isolated namespace to test _extract_structured_outreach_items_from_drive_df & sync_outreach_tasks_from_notion_to_excel_and_db
+        sample_df = pd.DataFrame([
+            {
+                "Timestamp": "2026-12-06 16:05:22",
+                "Parish / Simbahan (Church Name)": "Malanas Parish",
+                "Petsa ng Gawain (Date of Activity)": "12/03/26",
+                "Date (House Visitation)": "12/03/26",
+                "Pangalan ng Nag-uulat (Worker / Priest / Volunteer Name)": "Judy Mae Padilla",
+                "Lokasyon / Area / Barangay": "San Pablo, Balaoan, La Union",
+                "Type of Activity": "House Visitation",
+                "Pangalan ng Pamilya / Indibidwal na Binisita": "Mylene Padilla, John Mark Padilla, Judy",
+                "Tirahan at Contact Number ng Binisita": "San Pablo, Balaoan, LA Union. 09318274361",
+                "Layunin / Uri ng Pagbisita": "Follow-up sa Inactive Member",
+                "Kalagayan ng Espirituwal / Sitwasyon ng Pamilya": "Financial Problem",
+                "Mga Kahilingan sa Panalangin (Prayer Requests)": "pray na sana magkaroon ng easier way to attend Church activities",
+                "Paksa ng Pag-aaral o Mensaheng Ibinahagi (Topic / Scripture Shared)": "Doctrine book 1 Tema 1",
+                "Reaksyon o Tugon ng Binisita sa Mensahe:": "Buong-pusong tinanggap ang mensahe",
+                "Susunod na Hakbang / Kailangan ng Follow-up?": "Oo (Babalikan sa susunod na linggo)",
+            },
+            {
+                "Timestamp": "2026-12-06 16:09:20",
+                "Parish / Simbahan (Church Name)": "Malanas Parish",
+                "Petsa ng Gawain (Date of Activity)": "12/02/26",
+                "Date (Missionary Work)": "12/02/26",
+                "Pangalan ng Nag-uulat (Worker / Priest / Volunteer Name)": "Judy Mae Padilla",
+                "Lokasyon / Area / Barangay": "San Pablo, Balaoan",
+                "Type of Activity": "Missionary Work",
+                "Pangalan ng Bagong Contact / Prospect (Contact Name)": "Judy Padilla Sr.",
+                "Edad at Kasarian (Age & Gender)": "57, Male",
+                "Contact Number / Social Media Handle (Messenger Link)": "094815293827",
+                "Tirahan o Lokasyon kung saan nakatagpo (Address / Location met)": "San Pablo, Balaoan",
+                "Reaksyon o Tugon sa Ebanghelyo (Response Status)": "Nagdesisyong tanggapin ang Panginoon",
+                "Anong Mensahe o Paksa ang Naibahagi? (Topic / Message Shared)": "Evangecube",
+                "Mga Interes o Pangangailangan ng Contact (Interests & Needs)": "Interesado sa Regular Bible Study",
+                "Napagkasunduang Araw para sa Follow-up (Follow-up Date)": "sunday",
+            },
+            {
+                "Timestamp": "2026-12-06 16:13:03",
+                "Parish / Simbahan (Church Name)": "Malanas Parish",
+                "Petsa ng Gawain (Date of Activity)": "12/02/26",
+                "Pangalan ng Nag-uulat (Worker / Priest / Volunteer Name)": "Judy Mae",
+                "Lokasyon / Area / Barangay": "San Pablo, Balaoan, LU",
+                "Type of Activity": "Indoctrination",
+                "Pangalan ng Candidate / Estudyante (Candidate Name)": "Judy Padilla Sr.",
+                "Contact Number / Social Media Link": "0948152327152375",
+                "Pangalan ng Nagtuturo (Instructor / Mentor / Priest Name)": "Rey Macafe",
+                "Kasalukuyang Leksyon o Aral na Natapos (Lesson Progress)": "Indoctrination book 6",
+                "Status ng Pagdalo (Attendance Status)": "complete",
+                "Handa na ba para sa Bautismo / Kumpirma (Ready for Baptism?)": "Hindi pa",
+                "Target Date ng Bautismo (kung handa na)": "12/02/26",
+                "Puna o Evaluasyon ng Nagtuturo (Teacher's Notes / Assessment)": "ready for confirmation",
+            },
+        ])
+
+        PARISH_ORDER = [
+            "LIPAY NORTE PARISH", "MALANAS PARISH", "POBLACION PARISH",
+            "DUPLAS PARISH", "SANTIAGO PARISH", "CABA PARISH",
+            "MANILA PARISH", "ANDABUEN PARISH", "APAYAO PARISH", "HONGKONG PARISH"
+        ]
+        MONTHS_2027 = [
+            "January", "February", "March", "April", "May", "June",
+            "July", "August", "September", "October", "November", "December"
+        ]
+        WEEKS_2027 = ["1st Week", "2nd Week", "3rd Week", "4th Week", "5th Week"]
+
+        with tempfile.TemporaryDirectory() as td:
+            test_db_path = os.path.join(td, "test_outreach_db.json")
+            test_cfg_path = os.path.join(td, "test_cfg.json")
+            with open(test_db_path, "w", encoding="utf-8") as f:
+                f.write("{}")
+            with open(test_cfg_path, "w", encoding="utf-8") as f:
+                f.write("{}")
+
+            def _load_db():
+                with open(test_db_path, "r", encoding="utf-8") as rf:
+                    return json.load(rf)
+
+            class _DummyFetch:
+                def __call__(self, sheet_url="", force_live_drive=False):
+                    return sample_df, "Na-load mula sa Google Drive Spreadsheet (Form responses 1: 3 row(s))."
+                def clear(self):
+                    pass
+
+            ns = {
+                "re": re, "io": io, "os": os, "json": json, "copy": copy, "datetime": datetime, "pd": pd, "Any": Any,
+                "PARISH_ORDER": PARISH_ORDER, "MONTHS_2027": MONTHS_2027, "WEEKS_2027": WEEKS_2027,
+                "LOCAL_WEEKLY_REPORTS_DB": test_db_path,
+                "LOCAL_CONFIG_FILE": test_cfg_path,
+                "_GLOBAL_WEEKLY_REPORTS_MEMO": {"sig": "", "db": {}},
+                "load_weekly_monitoring_records": _load_db,
+                "load_saved_config": lambda: {},
+                "get_saved_outreach_drive_sheet_url": lambda: "https://docs.google.com/spreadsheets/d/1FZLr3gFvU-YXWJMTrRkOqJ2X0hTAaQ3rRerX9cdUIb8/edit?usp=drive_link",
+                "fetch_outreach_drive_spreadsheet_df": _DummyFetch(),
+                "get_saturdays_for_month_year": lambda m, y: [datetime(y, MONTHS_2027.index(m) + 1, 2)],
+                "get_week_date_for_month_year": lambda m, w, y=2027: "01/02/27",
+                "resolve_display_week_date": lambda rec, m, w, y=2027: "01/02/27",
+                "_canonicalize_week_label_2027": lambda w: str(w or "1st Week").strip(),
+                "get_philippine_datetime_str": lambda: "2027-01-02 10:00 AM",
+                "update_master_pwr_excel_file": lambda *a, **k: (True, "OK"),
+                "update_pwr_2027_consolidation_excel_on_drive": lambda *a, **k: (True, "OK"),
+                "has_submitted_outreach_record": lambda r: bool(isinstance(r, dict) and (int(r.get("house_visitation", 0) or 0) > 0 or int(r.get("missionary_work", 0) or 0) > 0 or int(r.get("indoctrination", 0) or 0) > 0)),
+            }
+            s1 = app_src.find("def parse_int_from_text(")
+            e1 = app_src.find("def parse_remarks_into_mass_and_outreach(", s1)
+            exec(app_src[s1:e1], ns)
+            s2 = app_src.find("def _match_parish_from_outreach_sheet(")
+            e2 = app_src.find("def render_outreach_master_9parish_green_table_html(", s2)
+            exec(app_src[s2:e2], ns)
+            s3 = app_src.find("def _apply_outreach_slots_to_record_dict(")
+            e3 = app_src.find("def _save_and_sync_parish_outreach_10slots(", s3)
+            exec(app_src[s3:e3], ns)
+            s4 = app_src.find("def _extract_structured_outreach_items_from_drive_df(")
+            e4 = app_src.find("def build_google_drive_outreach_category_tables(", s4)
+            exec(app_src[s4:e4], ns)
+
+            extracted = ns["_extract_structured_outreach_items_from_drive_df"](
+                sample_df, target_parish="MALANAS PARISH", target_month="January", target_week="1st Week", target_year="2027"
+            )
+            self.assertEqual(len(extracted), 3)
+            hv_it = next(x for x in extracted if x["cat_code"] == "hv")
+            mw_it = next(x for x in extracted if x["cat_code"] == "mw")
+            ind_it = next(x for x in extracted if x["cat_code"] == "ind")
+
+            self.assertEqual(hv_it["parish"], "MALANAS PARISH")
+            self.assertEqual(hv_it["families"], 1)
+            self.assertEqual(hv_it["people"], 3)
+            self.assertEqual(hv_it["names"], "Mylene Padilla, John Mark Padilla, Judy")
+            self.assertIn("Doctrine book 1 Tema 1", hv_it["remarks"])
+
+            self.assertEqual(mw_it["parish"], "MALANAS PARISH")
+            self.assertEqual(mw_it["families"], 1)
+            self.assertEqual(mw_it["people"], 1)
+            self.assertEqual(mw_it["names"], "Judy Padilla Sr.")
+            self.assertIn("Evangecube", mw_it["remarks"])
+            self.assertIn("Pinag-usapang Follow-up Date: sunday", mw_it["remarks"])
+
+            self.assertEqual(ind_it["parish"], "MALANAS PARISH")
+            self.assertEqual(ind_it["families"], 1)
+            self.assertEqual(ind_it["people"], 1)
+            self.assertEqual(ind_it["names"], "Judy Padilla Sr.")
+            self.assertIn("Indoctrination book 6", ind_it["remarks"])
+
+            # Verify sync_outreach_tasks_from_notion_to_excel_and_db populates BOTH December 1st Week AND January 1st Week!
+            cnt_sync, _ = ns["sync_outreach_tasks_from_notion_to_excel_and_db"](
+                target_month="January", target_week="1st Week", target_parish="MALANAS PARISH", target_year="2027"
+            )
+            self.assertEqual(cnt_sync, 3)
+            saved_db = _load_db()
+            self.assertIn("MALANAS PARISH__DECEMBER__1st Week", saved_db)
+            self.assertIn("MALANAS PARISH__JANUARY__1st Week", saved_db)
+            jan_rec = saved_db["MALANAS PARISH__JANUARY__1st Week"]
+            self.assertEqual(jan_rec["house_visitation"], "1")
+            self.assertEqual(jan_rec["hv_people_count"], 3)
+            self.assertEqual(jan_rec["missionary_work"], "1")
+            self.assertEqual(jan_rec["mw_people_count"], 1)
+            self.assertEqual(jan_rec["indoctrination"], "1")
+            self.assertEqual(jan_rec["ind_people_count"], 1)
+            self.assertEqual(jan_rec["hv_slots"][0]["names"], "Mylene Padilla, John Mark Padilla, Judy")
+            self.assertEqual(jan_rec["mw_slots"][0]["names"], "Judy Padilla Sr.")
+            self.assertEqual(jan_rec["ind_slots"][0]["names"], "Judy Padilla Sr.")
+
+
 if __name__ == "__main__":
     unittest.main()

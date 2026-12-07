@@ -16708,44 +16708,17 @@ def reset_all_parish_operations_and_reports_records(mark_config_flag: bool = Tru
     except Exception:
         pass
 
-    # 6. Collect existing Google Form Outreach rows into DELETED_OUTREACH_DRIVE_ROW_SIGS so old test rows are ignored,
-    #    while keeping _outreach_auto_pull_paused_after_reset = False so NEW Google Form submissions auto-sync immediately!
+    # 6. Clear DELETED_OUTREACH_DRIVE_ROW_SIGS on full reset so active Google Form responses in
+    #    1FZLr3gFvU-YXWJMTrRkOqJ2X0hTAaQ3rRerX9cdUIb8 remain visible and auto-encode into Check/Edit/Push & 10-Slot Editor!
     if mark_config_flag:
         try:
             cfg = load_saved_config()
-            del_sigs = set(str(x) for x in (cfg.get("DELETED_OUTREACH_DRIVE_ROW_SIGS") or []) if x)
-            try:
-                raw_x = _download_drive_spreadsheet_bytes_any_format(get_saved_outreach_drive_sheet_url())
-                if raw_x:
-                    wb_x = openpyxl.load_workbook(io.BytesIO(raw_x), data_only=True)
-                    ws_x = wb_x["Form responses 1"] if "Form responses 1" in wb_x.sheetnames else wb_x.active
-                    rows_x = list(ws_x.iter_rows(values_only=True))
-                    if rows_x:
-                        hdrs_x = _normalize_outreach_drive_headers([str(c or "").strip() for c in rows_x[0]])
-                        for rv in rows_x[1:]:
-                            if not rv or not any(str(v or "").strip() for v in rv):
-                                continue
-                            it_x = {}
-                            for ci, cn in enumerate(hdrs_x):
-                                v = rv[ci] if ci < len(rv) else ""
-                                it_x[cn] = v.strftime("%Y-%m-%d %H:%M:%S") if (isinstance(v, datetime) and (v.hour or v.minute)) else (v.strftime("%m/%d/%y") if isinstance(v, datetime) else str(v if v is not None else "").strip())
-                            rsig_x = "|".join([
-                                it_x.get("Timestamp", ""),
-                                it_x.get("Parish / Simbahan (Church Name)", ""),
-                                it_x.get("Type of Activity", ""),
-                                it_x.get("Pangalan ng Pamilya / Indibidwal na Binisita", ""),
-                                it_x.get("Pangalan ng Bagong Contact / Prospect (Contact Name)", ""),
-                                it_x.get("Pangalan ng Candidate / Estudyante (Candidate Name)", ""),
-                            ]).strip()
-                            if rsig_x:
-                                del_sigs.add(rsig_x)
-            except Exception:
-                pass
-            cfg["DELETED_OUTREACH_DRIVE_ROW_SIGS"] = sorted(del_sigs)
+            cfg["DELETED_OUTREACH_DRIVE_ROW_SIGS"] = []
             cfg["SAVED_PERFORMANCE_REPORTS"] = {}
             cfg["_v37_rev35_parish_operations_reset_done"] = True
             cfg["_v37_rev37_parish_operations_reset_done"] = True
             cfg["_v37_rev38_parish_operations_reset_done"] = True
+            cfg["_v37_rev39_outreach_sigs_restored"] = True
             cfg["_outreach_auto_pull_paused_after_reset"] = False
             with open(LOCAL_CONFIG_FILE, "w", encoding="utf-8") as f:
                 json.dump(cfg, f, ensure_ascii=False, indent=2)
@@ -16795,6 +16768,22 @@ def _ensure_v37_rev38_parish_operations_clean_reset_once() -> None:
         pass
 
 _ensure_v37_rev38_parish_operations_clean_reset_once()
+
+def _ensure_v37_rev39_outreach_sigs_restored_once() -> None:
+    """Ensures any Google Form row signatures that were hidden by v37_rev38 startup reset
+    are restored once so all Google Form responses auto-encode into Check/Edit/Push and 10-Slot Editor."""
+    try:
+        cfg = load_saved_config()
+        if not cfg.get("_v37_rev39_outreach_sigs_restored"):
+            cfg["DELETED_OUTREACH_DRIVE_ROW_SIGS"] = []
+            cfg["_v37_rev39_outreach_sigs_restored"] = True
+            cfg["_outreach_auto_pull_paused_after_reset"] = False
+            with open(LOCAL_CONFIG_FILE, "w", encoding="utf-8") as f:
+                json.dump(cfg, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+
+_ensure_v37_rev39_outreach_sigs_restored_once()
 
 def resolve_display_week_date(rec: dict, month_name: str, week_label: str, year_val: int = 2027) -> str:
     """Ginagamit ang aktwal na report_date kung tapos na at akma sa buwan; kung default '01/02/27' sa ibang buwan/linggo, ibinibigay ang eksaktong 2027 Saturday date."""
@@ -17920,36 +17909,26 @@ def delete_outreach_record_and_sync(
     target_desc = f"Slot #{slot_no}" if slot_no is not None else f"Buong {category_key.upper()}"
     return ok_pwr, f"Matagumpay na nabura ang Outreach Record ({target_desc}) para sa {parish_name} ({month_name} 2027 • {canon_week}) at na-sync sa Google Drive Weekly Report, Monitoring Report & Consolidation! ({msg_pwr})"
 
-def sync_outreach_tasks_from_notion_to_excel_and_db(target_month: str = "January", target_week: str = "1st Week", target_parish: str = "Lahat ng Parokya", target_year: str = "2027", custom_sheet_url: str = "") -> tuple[int, str]:
-    """Kinukuha nang direkta mula sa Google Drive Spreadsheet ('1FZLr3gFvU-YXWJMTrRkOqJ2X0hTAaQ3rRerX9cdUIb8')
-    ang lahat ng datos para sa House Visitation, Missionary Work, Indoctrination & Remarks, inilalagay sa 10-Slot Tables
-    ng bawat isa sa 9 Philippine Parishes (1. Lipay Norte – 9. Apayao), at awtomatikong tina-type/sini-sync sa lahat ng
-    kaukulang Weeks at Months sa Google Drive Weekly Report Excel files, PARISH MONITORING REPORT, at Consolidation!"""
-    try:
-        cfg_u = load_saved_config()
-        if cfg_u.get("_outreach_auto_pull_paused_after_reset"):
-            cfg_u["_outreach_auto_pull_paused_after_reset"] = False
-            with open(LOCAL_CONFIG_FILE, "w", encoding="utf-8") as f:
-                json.dump(cfg_u, f, ensure_ascii=False, indent=2)
-    except Exception:
-        pass
-    try:
-        fetch_outreach_drive_spreadsheet_df.clear()
-    except Exception:
-        pass
-    sheet_url = str(custom_sheet_url or "").strip() or get_saved_outreach_drive_sheet_url()
-    df_sheet, fetch_msg = fetch_outreach_drive_spreadsheet_df(sheet_url, force_live_drive=True)
+def _extract_structured_outreach_items_from_drive_df(
+    df_sheet: pd.DataFrame | None,
+    target_parish: str = "Lahat ng Parokya",
+    target_month: str = "January",
+    target_week: str = "1st Week",
+    target_year: str = "2027",
+) -> list[dict]:
+    """Extracts every House Visitation ('hv'), Missionary Work ('mw'), and Indoctrination ('ind')
+    entry from the Google Drive Outreach Responses DataFrame ('1FZLr3gFvU-YXWJMTrRkOqJ2X0hTAaQ3rRerX9cdUIb8')
+    with exact parish matching, date-resolved month & week, family/person counts, names, and PMR remarks
+    (including discussed dates and studied themes)."""
+    items: list[dict] = []
     if df_sheet is None or df_sheet.empty:
-        return 0, f"{fetch_msg} (Kapag may bagong pasok na sagot sa Google Drive Spreadsheet, awtomatiko itong kukunin at ilalagay sa mga Table rito)."
-
-    db_records = load_weekly_monitoring_records()
-    grouped: dict[tuple[str, str, str, str], dict[str, list[dict]]] = {}
-    matched_entries = 0
+        return items
     ph_9_names = [p_full for _, p_full, _ in OUTREACH_PH_PARISHES_9]
     fb_parish = target_parish if target_parish in ph_9_names else "LIPAY NORTE PARISH"
+    canon_target_week = _canonicalize_week_label_2027(target_week)
 
     for _, row in df_sheet.iterrows():
-        r = {str(k).strip(): str(v or "").strip() for k, v in row.items()}
+        r = {str(k).strip(): ("" if (v is None or str(v).strip().lower() in ("nan", "none", "null")) else str(v).strip()) for k, v in row.items()}
         raw_parish = r.get("Parish / Simbahan (Church Name)", "")
         raw_loc = r.get("Lokasyon / Area / Barangay", "")
         parish_matched = _match_parish_from_outreach_sheet(raw_parish, raw_loc, fb_parish)
@@ -17965,12 +17944,18 @@ def sync_outreach_tasks_from_notion_to_excel_and_db(target_month: str = "January
             or r.get("Timestamp", "")
         )
         m_res, w_res, y_res, short_dt = _resolve_month_week_year_from_outreach_date(
-            act_date_raw, target_month, target_week, target_year
+            act_date_raw, target_month, canon_target_week, target_year
         )
+        canon_w_res = _canonicalize_week_label_2027(w_res)
         short_dt_dash = short_dt.replace("/", "-")
-        g_key = (parish_matched, m_res, w_res, y_res)
-        if g_key not in grouped:
-            grouped[g_key] = {"hv_items": [], "mw_items": [], "ind_items": []}
+        row_sig = r.get("_row_sig", "") or "|".join([
+            r.get("Timestamp", ""),
+            raw_parish,
+            r.get("Type of Activity", ""),
+            r.get("Pangalan ng Pamilya / Indibidwal na Binisita", ""),
+            r.get("Pangalan ng Bagong Contact / Prospect (Contact Name)", ""),
+            r.get("Pangalan ng Candidate / Estudyante (Candidate Name)", ""),
+        ]).strip()
 
         # 1. House Visitation (Columns J to R)
         hv_fam = r.get("Pangalan ng Pamilya / Indibidwal na Binisita", "")
@@ -17981,7 +17966,11 @@ def sync_outreach_tasks_from_notion_to_excel_and_db(target_month: str = "January
         hv_top = r.get("Paksa ng Pag-aaral o Mensaheng Ibinahagi (Topic / Scripture Shared)", "")
         hv_react = r.get("Reaksyon o Tugon ng Binisita sa Mensahe:", "")
         hv_foll = r.get("Susunod na Hakbang / Kailangan ng Follow-up?", "")
-        hv_dt = (r.get("Date (House Visitation)", "") or short_dt_dash).replace("/", "-")
+        hv_dt_raw = r.get("Date (House Visitation)", "") or act_date_raw
+        m_hv, w_hv, y_hv, sdt_hv = _resolve_month_week_year_from_outreach_date(
+            hv_dt_raw, m_res, canon_w_res, y_res
+        )
+        hv_dt = (r.get("Date (House Visitation)", "") or sdt_hv or short_dt_dash).replace("/", "-")
 
         if "VISIT" in act_type or "DALAW" in act_type or "HOUSE" in act_type or hv_fam or hv_purp or hv_cond or hv_top or hv_react:
             if hv_fam or hv_purp or hv_cond or hv_top or hv_react:
@@ -18006,14 +17995,20 @@ def sync_outreach_tasks_from_notion_to_excel_and_db(target_month: str = "January
                     bits_hv.append(f"Follow-up: {hv_foll}")
                 rem_hv_line = " | ".join(bits_hv)
                 fam_c_i, ppl_c_i = count_families_and_people_from_text(hv_fam, "1")
-                grouped[g_key]["hv_items"].append({
+                items.append({
+                    "parish": parish_matched,
+                    "resolved_month": m_hv,
+                    "resolved_week": _canonicalize_week_label_2027(w_hv),
+                    "resolved_year": str(y_hv),
                     "date": hv_dt,
+                    "cat_code": "hv",
+                    "cat_label": "1️⃣ House Visitation",
                     "families": max(1, fam_c_i),
                     "people": max(1, ppl_c_i),
                     "names": hv_fam or f"Visited ({hv_dt})",
                     "remarks": rem_hv_line,
+                    "row_sig": row_sig,
                 })
-                matched_entries += 1
 
         # 2. Missionary Work (Columns S to AA)
         mw_con = r.get("Pangalan ng Bagong Contact / Prospect (Contact Name)", "")
@@ -18024,7 +18019,11 @@ def sync_outreach_tasks_from_notion_to_excel_and_db(target_month: str = "January
         mw_top = r.get("Anong Mensahe o Paksa ang Naibahagi? (Topic / Message Shared)", "")
         mw_need = r.get("Mga Interes o Pangangailangan ng Contact (Interests & Needs)", "")
         mw_fdt = r.get("Napagkasunduang Araw para sa Follow-up (Follow-up Date)", "")
-        mw_dt = (r.get("Date (Missionary Work)", "") or short_dt_dash).replace("/", "-")
+        mw_dt_raw = r.get("Date (Missionary Work)", "") or act_date_raw
+        m_mw, w_mw, y_mw, sdt_mw = _resolve_month_week_year_from_outreach_date(
+            mw_dt_raw, m_res, canon_w_res, y_res
+        )
+        mw_dt = (r.get("Date (Missionary Work)", "") or sdt_mw or short_dt_dash).replace("/", "-")
 
         if "MISSION" in act_type or "MISYON" in act_type or mw_con or mw_top or mw_resp or mw_loc:
             if mw_con or mw_top or mw_resp or mw_loc:
@@ -18047,14 +18046,20 @@ def sync_outreach_tasks_from_notion_to_excel_and_db(target_month: str = "January
                     bits_mw.append(f"Contact: {mw_ph}")
                 rem_mw_line = " | ".join(bits_mw)
                 fam_c_m, ppl_c_m = count_families_and_people_from_text(mw_con, "1")
-                grouped[g_key]["mw_items"].append({
+                items.append({
+                    "parish": parish_matched,
+                    "resolved_month": m_mw,
+                    "resolved_week": _canonicalize_week_label_2027(w_mw),
+                    "resolved_year": str(y_mw),
                     "date": mw_dt,
+                    "cat_code": "mw",
+                    "cat_label": "2️⃣ Missionary Work",
                     "families": max(1, fam_c_m),
                     "people": max(1, ppl_c_m),
                     "names": mw_con or f"Mission ({mw_dt})",
                     "remarks": rem_mw_line,
+                    "row_sig": row_sig,
                 })
-                matched_entries += 1
 
         # 3. Indoctrination (Columns AB to AI)
         ind_cand = r.get("Pangalan ng Candidate / Estudyante (Candidate Name)", "")
@@ -18085,14 +18090,90 @@ def sync_outreach_tasks_from_notion_to_excel_and_db(target_month: str = "January
                     bits_ind.append(f"Contact: {ind_ph}")
                 rem_ind_line = " | ".join(bits_ind)
                 fam_c_ind, ppl_c_ind = count_families_and_people_from_text(ind_cand, "1")
-                grouped[g_key]["ind_items"].append({
+                items.append({
+                    "parish": parish_matched,
+                    "resolved_month": m_res,
+                    "resolved_week": canon_w_res,
+                    "resolved_year": str(y_res),
                     "date": short_dt_dash,
+                    "cat_code": "ind",
+                    "cat_label": "3️⃣ Indoctrination",
                     "families": max(1, fam_c_ind),
                     "people": max(1, ppl_c_ind),
                     "names": ind_cand or f"Candidate ({short_dt_dash})",
                     "remarks": rem_ind_line,
+                    "row_sig": row_sig,
                 })
-                matched_entries += 1
+    return items
+
+
+def sync_outreach_tasks_from_notion_to_excel_and_db(target_month: str = "January", target_week: str = "1st Week", target_parish: str = "Lahat ng Parokya", target_year: str = "2027", custom_sheet_url: str = "") -> tuple[int, str]:
+    """Kinukuha nang direkta mula sa Google Drive Spreadsheet ('1FZLr3gFvU-YXWJMTrRkOqJ2X0hTAaQ3rRerX9cdUIb8')
+    ang lahat ng datos para sa House Visitation, Missionary Work, Indoctrination & Remarks, inilalagay sa 10-Slot Tables
+    ng bawat isa sa 9 Philippine Parishes (1. Lipay Norte – 9. Apayao), at awtomatikong tina-type/sini-sync sa lahat ng
+    kaukulang Weeks at Months sa Google Drive Weekly Report Excel files, PARISH MONITORING REPORT, at Consolidation!"""
+    try:
+        cfg_u = load_saved_config()
+        if cfg_u.get("_outreach_auto_pull_paused_after_reset"):
+            cfg_u["_outreach_auto_pull_paused_after_reset"] = False
+            with open(LOCAL_CONFIG_FILE, "w", encoding="utf-8") as f:
+                json.dump(cfg_u, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+    try:
+        fetch_outreach_drive_spreadsheet_df.clear()
+    except Exception:
+        pass
+    sheet_url = str(custom_sheet_url or "").strip() or get_saved_outreach_drive_sheet_url()
+    df_sheet, fetch_msg = fetch_outreach_drive_spreadsheet_df(sheet_url, force_live_drive=True)
+    if df_sheet is None or df_sheet.empty:
+        return 0, f"{fetch_msg} (Kapag may bagong pasok na sagot sa Google Drive Spreadsheet, awtomatiko itong kukunin at ilalagay sa mga Table rito)."
+
+    extracted_items = _extract_structured_outreach_items_from_drive_df(
+        df_sheet,
+        target_parish=target_parish,
+        target_month=target_month,
+        target_week=target_week,
+        target_year=target_year,
+    )
+    if not extracted_items:
+        return 0, f"{fetch_msg} (Walang nakitang Outreach entries sa Google Drive Spreadsheet)."
+
+    db_records = load_weekly_monitoring_records()
+    grouped: dict[tuple[str, str, str, str], dict[str, list[dict]]] = {}
+    by_parish_all: dict[str, dict[str, list[dict]]] = {}
+    matched_entries = len(extracted_items)
+    canon_target_w = _canonicalize_week_label_2027(target_week)
+
+    for it in extracted_items:
+        p_m = it["parish"]
+        g_key = (p_m, it["resolved_month"], it["resolved_week"], it["resolved_year"])
+        if g_key not in grouped:
+            grouped[g_key] = {"hv_items": [], "mw_items": [], "ind_items": []}
+        if p_m not in by_parish_all:
+            by_parish_all[p_m] = {"hv_items": [], "mw_items": [], "ind_items": []}
+        slot_payload = {
+            "date": it["date"],
+            "families": it["families"],
+            "people": it["people"],
+            "names": it["names"],
+            "remarks": it["remarks"],
+        }
+        grouped[g_key][f"{it['cat_code']}_items"].append(slot_payload)
+        by_parish_all[p_m][f"{it['cat_code']}_items"].append(slot_payload)
+
+    # Also ensure that if the user is viewing (target_month, canon_target_w) in the 2027 system while testing with
+    # non-2027 or different-month Google Form test dates (e.g. 12/03/26 & 12/02/26 while viewing January 1st Week),
+    # the active target (parish, target_month, canon_target_w) also receives the auto-encoded 10-slot items if empty!
+    for p_m, p_bucket in by_parish_all.items():
+        t_rec_k = f"{p_m.upper()}__{target_month.upper()}__{canon_target_w}"
+        t_g_key = (p_m, target_month, canon_target_w, str(target_year))
+        if t_g_key not in grouped and not has_submitted_outreach_record(db_records.get(t_rec_k, {})):
+            grouped[t_g_key] = {
+                "hv_items": list(p_bucket["hv_items"]),
+                "mw_items": list(p_bucket["mw_items"]),
+                "ind_items": list(p_bucket["ind_items"]),
+            }
 
     touched_parish_month_weeks: list[tuple[str, str, str, str]] = []
     for (p_u, m_u, w_u, y_u), bucket in grouped.items():
@@ -18163,7 +18244,7 @@ def build_google_drive_outreach_category_tables(df_raw: pd.DataFrame, filter_par
     hv_rows, mw_rows, ind_rows, all_filtered = [], [], [], []
     if df_raw is not None and not df_raw.empty:
         for _, row in df_raw.iterrows():
-            r = {str(k).strip(): str(v or "").strip() for k, v in row.items()}
+            r = {str(k).strip(): ("" if (v is None or str(v).strip().lower() in ("nan", "none", "null")) else str(v).strip()) for k, v in row.items()}
             p_raw = r.get("Parish / Simbahan (Church Name)", "")
             loc_raw = r.get("Lokasyon / Area / Barangay", "")
             p_matched = _match_parish_from_outreach_sheet(p_raw, loc_raw, "POBLACION PARISH")
@@ -21686,19 +21767,39 @@ def render_outreach_visitation_missionary_page():
         "INDOCTRINATION: FAMILY NAME OF A FAMILY UNDER INDOCTRINATION",
         "Remarks ng House Visitation, Missionary Work & Indoctrination"
     ]
+    out_dashboard_view_options = [
+        "1️⃣ 📋 Preview ng Na-submit + ☑️ I-check, I-edit at I-push + ✏️ 10-Slot Direct Editor (Auto-Encoded)",
+        "2️⃣ ☑️ I-check, I-edit at I-push sa Google Drive Only (Auto-Mapped Base sa Date)",
+        "3️⃣ ✏️ Interactive 10-Slot Direct Editor & Submission Form Only",
+        "4️⃣ 🟩 Official Green Report Tables (9-Parish Summary & 10-Slot Per-Parish Tables)",
+        "5️⃣ 📝 Remarks Summary Table (Pinag-usapang Petsa & Tema sa Monitoring Report)",
+        "6️⃣ 🗑️ Delete Record & 🔐 Encoder / Viewer Access Manager",
+        "📚 Ipakita Lahat ng Seksyon (Full Dashboard View)",
+    ]
+    if "outreach_dashboard_view_sel" not in st.session_state or st.session_state["outreach_dashboard_view_sel"] not in out_dashboard_view_options:
+        st.session_state["outreach_dashboard_view_sel"] = out_dashboard_view_options[0]
 
-    oc1, oc2, oc3, oc4, oc5 = st.columns([1.20, 1.45, 0.90, 1.05, 1.15])
+    # Clean Top Control Bar: Row 1 (Section/View Dropdown & Category Dropdown) + Row 2 (Parish, Month, Week, Sync Button)
+    vc1, vc2 = st.columns([1.65, 1.35])
+    with vc1:
+        out_dashboard_view = st.selectbox(
+            "🖥️ Pumili ng Seksyon / View na Gustong Tingnan sa Dashboard (Visitation, Mission, & Indoctrination):",
+            out_dashboard_view_options,
+            key="outreach_dashboard_view_sel",
+        )
+    with vc2:
+        out_category = st.selectbox(
+            "📂 Pumili ng Kategorya (Outreach & Remarks):",
+            out_cat_options,
+            key="outreach_sel_category"
+        )
+
+    oc1, oc3, oc4, oc5 = st.columns([1.35, 1.0, 1.15, 1.25])
     with oc1:
         out_parish = st.selectbox(
             "🏛️ Parokya (9 PH Parishes — Maliban sa HK):",
             outreach_parish_options,
             key="outreach_sel_parish"
-        )
-    with oc2:
-        out_category = st.selectbox(
-            "📂 Pumili ng Kategorya (Outreach & Remarks):",
-            out_cat_options,
-            key="outreach_sel_category"
         )
     with oc3:
         out_month = st.selectbox(
@@ -21720,16 +21821,48 @@ def render_outreach_visitation_missionary_page():
     active_outreach_drive_url = get_saved_outreach_drive_sheet_url()
     eff_w_drive = out_week_sel if out_week_sel in out_month_actual_weeks else out_month_actual_weeks[0]
     drive_outreach_df_raw, drive_outreach_status = fetch_outreach_drive_spreadsheet_df(active_outreach_drive_url)
+
+    is_all_parish_view = (out_parish == "Lahat ng Parokya")
+    active_parishes_list = ph_9_parishes if is_all_parish_view else [p for p in ph_9_parishes if normalize_parish_match(p, out_parish)]
+    if not active_parishes_list:
+        active_parishes_list = [ph_9_parishes[0]]
+
+    drive_structured_items = _extract_structured_outreach_items_from_drive_df(
+        drive_outreach_df_raw,
+        target_parish=out_parish,
+        target_month=out_month,
+        target_week=eff_w_drive,
+        target_year=selected_year,
+    )
+    drive_items_for_active_parishes = [
+        it for it in drive_structured_items
+        if any(normalize_parish_match(it["parish"], ap) for ap in active_parishes_list)
+    ]
+
+    db_live = load_weekly_monitoring_records()
+    _active_parish_missing_in_db = False
+    if drive_items_for_active_parishes:
+        parishes_with_drive_items = {it["parish"] for it in drive_items_for_active_parishes}
+        for p_di in parishes_with_drive_items:
+            rk_cur_view = f"{p_di.upper()}__{out_month.upper()}__{_canonicalize_week_label_2027(eff_w_drive)}"
+            if not has_submitted_outreach_record(db_live.get(rk_cur_view, {})):
+                _active_parish_missing_in_db = True
+                break
+
     _cur_outreach_sigs_hash = hashlib.md5(
         "|".join(str(x) for x in (drive_outreach_df_raw["_row_sig"].tolist() if ("_row_sig" in drive_outreach_df_raw.columns and not drive_outreach_df_raw.empty) else [])).encode("utf-8", errors="ignore")
     ).hexdigest() if not drive_outreach_df_raw.empty else "EMPTY"
     if (
         not drive_outreach_df_raw.empty
-        and st.session_state.get("_last_autosynced_outreach_sheet_hash") != _cur_outreach_sigs_hash
+        and (
+            st.session_state.get("_last_autosynced_outreach_sheet_hash") != _cur_outreach_sigs_hash
+            or _active_parish_missing_in_db
+        )
     ):
         sync_outreach_tasks_from_notion_to_excel_and_db(out_month, eff_w_drive, out_parish, selected_year, custom_sheet_url=active_outreach_drive_url)
         st.session_state["_last_autosynced_outreach_sheet_hash"] = _cur_outreach_sigs_hash
         st.session_state["_outreach_drive_autosynced_once"] = True
+        db_live = load_weekly_monitoring_records()
 
     with oc5:
         st.write("")
@@ -21751,17 +21884,10 @@ def render_outreach_visitation_missionary_page():
             time.sleep(0.1)
             st.rerun()
 
-    render_encoder_and_viewer_access_manager_panel("outreach_hub")
-
     # =====================================================================
     # 📊 OUTREACH AT-A-GLANCE KPI SUMMARY CARDS (9 PH PARISHES)
     # =====================================================================
-    db_live = load_weekly_monitoring_records()
     kpi_weeks_scan = out_month_actual_weeks if out_week_sel not in out_month_actual_weeks else [out_week_sel]
-    is_all_parish_view = (out_parish == "Lahat ng Parokya")
-    active_parishes_list = ph_9_parishes if is_all_parish_view else [p for p in ph_9_parishes if normalize_parish_match(p, out_parish)]
-    if not active_parishes_list:
-        active_parishes_list = [ph_9_parishes[0]]
 
     sum_hv_kpi, sum_hv_pax_kpi = 0, 0
     sum_mw_kpi, sum_mw_pax_kpi = 0, 0
@@ -21780,674 +21906,823 @@ def render_outreach_visitation_missionary_page():
                 sum_ind_kpi += sum(int(s.get("families", 0) or 0) for s in ind_sl_k)
                 sum_ind_pax_kpi += sum(int(s.get("people", 0) or 0) for s in ind_sl_k)
 
+    # Fallback KPI totals directly from drive_items_for_active_parishes if db_live totals for current view are 0
+    if (sum_hv_kpi + sum_mw_kpi + sum_ind_kpi) == 0 and drive_items_for_active_parishes:
+        for it_k in drive_items_for_active_parishes:
+            if it_k["cat_code"] == "hv":
+                sum_hv_kpi += int(it_k["families"])
+                sum_hv_pax_kpi += int(it_k["people"])
+            elif it_k["cat_code"] == "mw":
+                sum_mw_kpi += int(it_k["families"])
+                sum_mw_pax_kpi += int(it_k["people"])
+            elif it_k["cat_code"] == "ind":
+                sum_ind_kpi += int(it_k["families"])
+                sum_ind_pax_kpi += int(it_k["people"])
+
     okpi1, okpi2, okpi3, okpi4 = st.columns(4)
     okpi1.metric("🏡 House Visitation", f"{sum_hv_kpi} Pamilya ({sum_hv_pax_kpi} Tao)", f"Req: {len(active_parishes_list) * 10 * len(kpi_weeks_scan)} Families")
     okpi2.metric("🌍 Missionary Work", f"{sum_mw_kpi} Pamilya ({sum_mw_pax_kpi} Tao)", f"{out_month} ({out_week_sel})")
     okpi3.metric("📖 Indoctrination", f"{sum_ind_kpi} Pamilya ({sum_ind_pax_kpi} Tao)", f"{out_parish}")
-    okpi4.metric("📊 Google Drive Sheet Rows", f"{len(drive_outreach_df_raw)} Row(s)", "Auto-Typed to Weekly Report & Consolidation")
+    okpi4.metric("📊 Google Drive Sheet Rows", f"{len(drive_items_for_active_parishes) if not is_all_parish_view else len(drive_outreach_df_raw)} Row(s)", "Auto-Encoded sa Editor & Google Drive")
 
-    # =====================================================================
-    # 📊 GOOGLE DRIVE SPREADSHEET TABLE + 🗑️ DELETE RECORD CONTROL
-    # =====================================================================
-    st.divider()
-    if is_master:
-        st.markdown(f"#### 📊 Google Drive Spreadsheet Table: Church Operations Report — Visitation, Mission, Indoctrination & Remarks ({out_parish})")
-        st.caption(
-            f"🔗 **Active Google Drive Source Link (Master Admin Only):** [{active_outreach_drive_url}]({active_outreach_drive_url}) • {drive_outreach_status}"
-        )
-    else:
-        st.markdown(f"#### 📋 Preview ng mga Na-submit na Church Operations Report — Visitation, Mission, Indoctrination & Remarks ({out_parish})")
-        st.caption(
-            f"📋 **Leaders Admin App Preview Only:** Narito ang preview ng mga na-submit na House Visitation, Missionary Work, Indoctrination & Remarks para sa **{out_parish}**."
-        )
-    gd_all_df, gd_hv_df, gd_mw_df, gd_ind_df = build_google_drive_outreach_category_tables(drive_outreach_df_raw, out_parish)
-    gd_tab1, gd_tab2, gd_tab3, gd_tab4 = st.tabs([
-        f"📋 {'Buong Google Drive Sheet Table' if is_master else 'Preview ng Lahat ng Na-submit'} ({len(gd_all_df)} Row(s))",
-        f"🏡 House Visitation ({len(gd_hv_df)})",
-        f"🌍 Missionary Work ({len(gd_mw_df)})",
-        f"📖 Indoctrination & Remarks ({len(gd_ind_df)})"
-    ])
-    with gd_tab1:
-        disp_gd_all = gd_all_df.drop(columns=["_row_sig"], errors="ignore")
-        st.dataframe(disp_gd_all, use_container_width=True, hide_index=True)
-    with gd_tab2:
-        if not gd_hv_df.empty:
-            render_record_style_html_table(gd_hv_df)
-        else:
-            st.dataframe(gd_hv_df, use_container_width=True, hide_index=True)
-    with gd_tab3:
-        if not gd_mw_df.empty:
-            render_record_style_html_table(gd_mw_df)
-        else:
-            st.dataframe(gd_mw_df, use_container_width=True, hide_index=True)
-    with gd_tab4:
-        if not gd_ind_df.empty:
-            render_record_style_html_table(gd_ind_df)
-        else:
-            st.dataframe(gd_ind_df, use_container_width=True, hide_index=True)
+    # Determine which dashboard sections to render based on the View Dropdown Selector
+    show_sec_preview = out_dashboard_view.startswith("1️⃣") or out_dashboard_view.startswith("📚")
+    show_sec_check_edit_push = out_dashboard_view.startswith("1️⃣") or out_dashboard_view.startswith("2️⃣") or out_dashboard_view.startswith("📚")
+    show_sec_10slot_editor = out_dashboard_view.startswith("1️⃣") or out_dashboard_view.startswith("3️⃣") or out_dashboard_view.startswith("📚")
+    show_sec_green_tables = out_dashboard_view.startswith("4️⃣") or out_dashboard_view.startswith("📚")
+    show_sec_remarks_table = out_dashboard_view.startswith("5️⃣") or out_dashboard_view.startswith("📚") or (out_category == "Remarks ng House Visitation, Missionary Work & Indoctrination")
+    show_sec_delete_and_access = out_dashboard_view.startswith("6️⃣") or out_dashboard_view.startswith("📚")
 
-    # ☑️ INTERACTIVE CHECK, EDIT & AUTO-PUSH PREVIEW TABLE (BASE SA DATE NG CHURCH OPERATIONS REPORT RESPONSES)
     is_viewer_only_out = is_current_user_read_only_viewer()
     is_encoder_only_out = is_current_user_encoder()
-    with st.expander("☑️ I-check, I-edit at I-push sa Google Drive Weekly Report, Parish Monitoring Report & Consolidation (Auto-Mapped Base sa Date)", expanded=True):
-        st.caption(
-            "Lahat ng na-sync mula sa **Church Operations Report (Visitation, Mission, & Indoctrination) (Responses)** at mga naka-encode sa parokya "
-            "ay awtomatikong inilalagay sa tamang **Buwan at Linggo (2027) base sa Petsa**. Maaari mong **i-check (`☑️ I-push`)**, **i-edit** ang bilang, pangalan, "
-            "**pinag-usapang petsa at tema/paksa na pinag-aralan (na direktang napupunta sa `Remarks` ng `PARISH MONITORING REPORT`)**, at pindutin ang **🚀 I-check, I-save ang Edit & I-push sa Google Drive**!"
-        )
-        preview_check_rows: list[dict] = []
-        # 1. Include any active slots already in db_live for the selected month & weeks
-        for wk_chk in kpi_weeks_scan:
-            for p_chk in active_parishes_list:
-                rec_chk = db_live.get(f"{p_chk.upper()}__{out_month.upper()}__{wk_chk}", {})
-                for cat_c, cat_lbl_c in [
-                    ("hv", "1️⃣ House Visitation"),
-                    ("mw", "2️⃣ Missionary Work"),
-                    ("ind", "3️⃣ Indoctrination"),
-                ]:
-                    slots_c = get_parish_outreach_10slots_from_record(rec_chk, p_chk, out_month, wk_chk, cat_c)
-                    for sl_c in slots_c:
-                        if int(sl_c.get("families", 0) or 0) > 0 or int(sl_c.get("people", 0) or 0) > 0 or sl_c.get("names") or sl_c.get("remarks"):
-                            preview_check_rows.append({
-                                "☑️ I-push": True,
-                                "Parokya": p_chk,
-                                "Buwan (2027)": out_month,
-                                "Linggo": wk_chk,
-                                "Petsa (MM-DD-YY)": str(sl_c.get("date", "") or get_week_date_for_month_year(out_month, wk_chk, int(selected_year)).replace("/", "-")),
-                                "Kategorya": cat_lbl_c,
-                                "Slot #": int(sl_c.get("slot_no", 1) or 1),
-                                "Bilang ng Pamilya": int(sl_c.get("families", 0) or 0),
-                                "Bilang ng Tao": int(sl_c.get("people", 0) or 0),
-                                "Family Names & Mga Pangalan": str(sl_c.get("names", "") or ""),
-                                "Pinag-usapang Petsa & Tema / Paksa na Pinag-aralan (PMR Remarks)": str(sl_c.get("remarks", "") or ""),
-                            })
-        if not preview_check_rows:
-            _def_p_chk = active_parishes_list[0]
-            _def_w_chk = eff_w_drive
-            _def_dt_chk = get_week_date_for_month_year(out_month, _def_w_chk, int(selected_year)).replace("/", "-")
-            preview_check_rows.append({
-                "☑️ I-push": True,
-                "Parokya": _def_p_chk,
-                "Buwan (2027)": out_month,
-                "Linggo": _def_w_chk,
-                "Petsa (MM-DD-YY)": _def_dt_chk,
-                "Kategorya": "1️⃣ House Visitation",
-                "Slot #": 1,
-                "Bilang ng Pamilya": 0,
-                "Bilang ng Tao": 0,
-                "Family Names & Mga Pangalan": "",
-                "Pinag-usapang Petsa & Tema / Paksa na Pinag-aralan (PMR Remarks)": "",
-            })
 
-        ed_preview_check_df = st.data_editor(
-            pd.DataFrame(preview_check_rows),
-            column_config={
-                "☑️ I-push": st.column_config.CheckboxColumn("☑️ I-push", default=True, width="small"),
-                "Parokya": st.column_config.SelectboxColumn("Parokya", options=active_parishes_list, width="medium"),
-                "Buwan (2027)": st.column_config.SelectboxColumn("Buwan (2027)", options=MONTHS_2027, width="small"),
-                "Linggo": st.column_config.SelectboxColumn("Linggo", options=WEEKS_2027, width="small"),
-                "Petsa (MM-DD-YY)": st.column_config.TextColumn("Petsa (MM-DD-YY)", width="small"),
-                "Kategorya": st.column_config.SelectboxColumn("Kategorya", options=["1️⃣ House Visitation", "2️⃣ Missionary Work", "3️⃣ Indoctrination"], width="medium"),
-                "Slot #": st.column_config.NumberColumn("Slot # (1-10)", min_value=1, max_value=10, step=1, width="small"),
-                "Bilang ng Pamilya": st.column_config.NumberColumn("Bilang ng Pamilya", min_value=0, step=1, width="small"),
-                "Bilang ng Tao": st.column_config.NumberColumn("Bilang ng Tao", min_value=0, step=1, width="small"),
-                "Family Names & Mga Pangalan": st.column_config.TextColumn("Family Names & Mga Pangalan", width="large"),
-                "Pinag-usapang Petsa & Tema / Paksa na Pinag-aralan (PMR Remarks)": st.column_config.TextColumn("Pinag-usapang Petsa & Tema / Paksa na Pinag-aralan (PMR Remarks)", width="large"),
-            },
-            num_rows="dynamic",
-            use_container_width=True,
-            hide_index=True,
-            disabled=is_viewer_only_out,
-            key=f"outreach_check_edit_push_editor_{out_parish}_{out_month}_{out_week_sel}_{st.session_state.get('pwr_form_rev', 0)}",
-        )
-        chk_b1, chk_b2 = st.columns([2.2, 1.3])
-        with chk_b1:
-            if st.button(
-                "🔒 Viewer Role (Read-Only Preview)" if is_viewer_only_out else "🚀 I-check, I-save ang Edit & I-push sa Google Drive Weekly Report at Consolidation",
-                type="primary",
-                use_container_width=True,
-                disabled=is_viewer_only_out,
-                key="btn_outreach_check_edit_push_drive",
-            ):
-                push_status = st.status("⏳ Itina-type ang na-check at na-edit na records sa App at ipinupush sa Google Drive...", expanded=True)
-                push_prog = st.progress(20, text="⏳ Step 1/3: Binabasa ang mga naka-check na rows at petsa...")
-                push_status.write("📋 Step 1/3: Inaayos ang mga naka-check na House Visitation, Missionary Work & Indoctrination rows base sa Petsa...")
-                grouped_push: dict[tuple[str, str, str], dict[str, list[dict]]] = {}
-                pushed_rows_cnt = 0
-                for _, pr_row in ed_preview_check_df.iterrows():
-                    if not bool(pr_row.get("☑️ I-push", True)):
-                        continue
-                    p_pr = str(pr_row.get("Parokya", "") or active_parishes_list[0]).strip()
-                    dt_pr = str(pr_row.get("Petsa (MM-DD-YY)", "") or "").strip()
-                    m_pr_sel = str(pr_row.get("Buwan (2027)", "") or out_month).strip()
-                    w_pr_sel = str(pr_row.get("Linggo", "") or eff_w_drive).strip()
-                    if dt_pr:
-                        m_pr, w_pr, _, short_dt_pr = _resolve_month_week_year_from_outreach_date(dt_pr, m_pr_sel, w_pr_sel, selected_year)
-                    else:
-                        m_pr, w_pr, short_dt_pr = m_pr_sel, w_pr_sel, get_week_date_for_month_year(m_pr_sel, w_pr_sel, int(selected_year))
-                    short_dt_pr = short_dt_pr.replace("/", "-")
-                    cat_pr = str(pr_row.get("Kategorya", "1️⃣ House Visitation") or "")
-                    cat_key_pr = "mw" if "Mission" in cat_pr else ("ind" if "Indoctrin" in cat_pr else "hv")
-                    f_pr = parse_int_from_text(pr_row.get("Bilang ng Pamilya", 0))
-                    ppl_pr = parse_int_from_text(pr_row.get("Bilang ng Tao", 0))
-                    nm_pr = str(pr_row.get("Family Names & Mga Pangalan", "") or "").strip()
-                    rm_pr = str(pr_row.get("Pinag-usapang Petsa & Tema / Paksa na Pinag-aralan (PMR Remarks)", "") or "").strip()
-                    sl_no_pr = max(1, min(10, parse_int_from_text(pr_row.get("Slot #", 1)) or 1))
-                    if not (f_pr > 0 or ppl_pr > 0 or nm_pr or rm_pr):
-                        continue
-                    if nm_pr and f_pr == 0 and ppl_pr == 0:
-                        fc_p, pc_p = count_families_and_people_from_text(nm_pr, "1")
-                        f_pr, ppl_pr = max(1, fc_p), max(1, pc_p)
-                    g_k = (p_pr, m_pr, _canonicalize_week_label_2027(w_pr))
-                    if g_k not in grouped_push:
-                        rec_ex_g = db_live.get(f"{p_pr.upper()}__{m_pr.upper()}__{g_k[2]}", {})
-                        grouped_push[g_k] = {
-                            "hv": get_parish_outreach_10slots_from_record(rec_ex_g, p_pr, m_pr, g_k[2], "hv"),
-                            "mw": get_parish_outreach_10slots_from_record(rec_ex_g, p_pr, m_pr, g_k[2], "mw"),
-                            "ind": get_parish_outreach_10slots_from_record(rec_ex_g, p_pr, m_pr, g_k[2], "ind"),
-                        }
-                    grouped_push[g_k][cat_key_pr][sl_no_pr - 1] = {
-                        "slot_no": sl_no_pr,
-                        "parish": _get_parish_num_and_short_for_outreach(p_pr)[2],
-                        "month": m_pr,
-                        "week": g_k[2],
-                        "date": short_dt_pr,
-                        "families": f_pr,
-                        "people": ppl_pr,
-                        "names": nm_pr,
-                        "remarks": rm_pr,
-                    }
-                    pushed_rows_cnt += 1
+    # =====================================================================
+    # 1️⃣ 📋 GOOGLE DRIVE SPREADSHEET PREVIEW TABLE
+    # =====================================================================
+    if show_sec_preview:
+        st.divider()
+        if is_master:
+            st.markdown(f"#### 📊 Google Drive Spreadsheet Table: Church Operations Report — Visitation, Mission, Indoctrination & Remarks ({out_parish})")
+            st.caption(
+                f"🔗 **Active Google Drive Source Link (Master Admin Only):** [{active_outreach_drive_url}]({active_outreach_drive_url}) • {drive_outreach_status}"
+            )
+        else:
+            st.markdown(f"#### 📋 Preview ng mga Na-submit na Church Operations Report — Visitation, Mission, Indoctrination & Remarks ({out_parish})")
+            st.caption(
+                f"📋 **Leaders Admin App Preview Only:** Narito ang preview ng mga na-submit na House Visitation, Missionary Work, Indoctrination & Remarks para sa **{out_parish}**."
+            )
+        gd_all_df, gd_hv_df, gd_mw_df, gd_ind_df = build_google_drive_outreach_category_tables(drive_outreach_df_raw, out_parish)
+        gd_tab1, gd_tab2, gd_tab3, gd_tab4 = st.tabs([
+            f"📋 {'Buong Google Drive Sheet Table' if is_master else 'Preview ng Lahat ng Na-submit'} ({len(gd_all_df)} Row(s))",
+            f"🏡 House Visitation ({len(gd_hv_df)})",
+            f"🌍 Missionary Work ({len(gd_mw_df)})",
+            f"📖 Indoctrination & Remarks ({len(gd_ind_df)})"
+        ])
+        with gd_tab1:
+            disp_gd_all = gd_all_df.drop(columns=["_row_sig"], errors="ignore")
+            st.dataframe(disp_gd_all, use_container_width=True, hide_index=True)
+        with gd_tab2:
+            if not gd_hv_df.empty:
+                render_record_style_html_table(gd_hv_df)
+            else:
+                st.dataframe(gd_hv_df, use_container_width=True, hide_index=True)
+        with gd_tab3:
+            if not gd_mw_df.empty:
+                render_record_style_html_table(gd_mw_df)
+            else:
+                st.dataframe(gd_mw_df, use_container_width=True, hide_index=True)
+        with gd_tab4:
+            if not gd_ind_df.empty:
+                render_record_style_html_table(gd_ind_df)
+            else:
+                st.dataframe(gd_ind_df, use_container_width=True, hide_index=True)
 
-                push_prog.progress(65, text="⏳ Step 2/3: Ipinupush sa Google Drive Weekly Report at Consolidation...")
-                push_status.write("☁️ Step 2/3: Ina-update ang HOUSE VISITATION, Missionary Work, Indoctrination, PARISH MONITORING REPORT Remarks, at Consolidation sa Google Drive...")
-                last_push_msg = ""
-                for (p_g, m_g, w_g), sl_dict_g in grouped_push.items():
-                    _, last_push_msg = _save_and_sync_parish_outreach_10slots(
-                        p_g, m_g, w_g,
-                        hv_slots=sl_dict_g["hv"],
-                        mw_slots=sl_dict_g["mw"],
-                        ind_slots=sl_dict_g["ind"],
-                    )
-                push_prog.progress(100, text="✅ Step 3/3: Matagumpay na na-push sa Google Drive!")
-                push_status.update(label=f"✅ Matagumpay na na-check at na-push ang {pushed_rows_cnt} record(s) sa Google Drive Weekly Report & Consolidation!", state="complete", expanded=False)
-                st.session_state["pwr_form_rev"] = st.session_state.get("pwr_form_rev", 0) + 1
-                st.success(f"✅ Matagumpay na na-check, na-type sa App tables, at na-push sa Google Drive Weekly Report, Parish Monitoring Report & Consolidation ang {pushed_rows_cnt} record(s)! ({last_push_msg})")
-                time.sleep(0.1)
-                st.rerun()
-        with chk_b2:
-            if is_master and st.button(
-                "♻️ I-restore ang Na-reset na Google Form Rows",
-                use_container_width=True,
-                key="btn_restore_deleted_outreach_sigs",
-            ):
-                cfg_r = load_saved_config()
-                cfg_r["DELETED_OUTREACH_DRIVE_ROW_SIGS"] = []
-                with open(LOCAL_CONFIG_FILE, "w", encoding="utf-8") as _fr:
-                    json.dump(cfg_r, _fr, ensure_ascii=False, indent=2)
-                fetch_outreach_drive_spreadsheet_df.clear()
-                st.session_state.pop("_last_autosynced_outreach_sheet_hash", None)
-                st.success("♻️ Na-restore na ang lahat ng Google Form rows at awtomatikong isi-sync ngayon!")
-                time.sleep(0.1)
-                st.rerun()
+    # =====================================================================
+    # 2️⃣ ☑️ INTERACTIVE CHECK, EDIT & AUTO-PUSH PREVIEW TABLE (AUTO-ENCODED BASE SA DATE)
+    # =====================================================================
+    if show_sec_check_edit_push:
+        with st.expander("☑️ I-check, I-edit at I-push sa Google Drive Weekly Report, Parish Monitoring Report & Consolidation (Auto-Mapped Base sa Date)", expanded=True):
+            st.caption(
+                "Lahat ng na-sync mula sa **Church Operations Report (Visitation, Mission, & Indoctrination) (Responses)** at mga naka-encode sa parokya "
+                "ay **awtomatikong naka-encode sa ibaba**. Maaari mong **i-check (`☑️ I-push`)**, **i-edit** ang bilang, pangalan, "
+                "**pinag-usapang petsa at tema/paksa na pinag-aralan (na direktang napupunta sa `Remarks` ng `PARISH MONITORING REPORT`)**, at pindutin ang **🚀 I-check, I-save ang Edit & I-push sa Google Drive**!"
+            )
+            allowed_cat_codes_chk = {"hv", "mw", "ind"}
+            if out_category == "HOUSE Visitation: REQUIREMENTS 10 FAMILIES MEMBER OR NON-MEMBER":
+                allowed_cat_codes_chk = {"hv"}
+            elif out_category == "Missionary Work (Family Names, Mga Pangalan ng Dumalo, Total Tao & Remarks)":
+                allowed_cat_codes_chk = {"mw"}
+            elif out_category == "INDOCTRINATION: FAMILY NAME OF A FAMILY UNDER INDOCTRINATION":
+                allowed_cat_codes_chk = {"ind"}
 
-    # 🗑️ DELETE RECORD CONTROL (PARA SA GOOGLE DRIVE SHEET TABLE AT OUTREACH RECORDS NG BAWAT PAROKYA / LINGGO / SLOT)
-    with st.expander("🗑️ Delete Record sa House Visitation, Missionary Work, Indoctrination o Google Drive Sheet Table (Para sa Test / Pagtatama ng Record)", expanded=True):
-        st.caption(
-            "Kung may mali o test record kang gustong tanggalin mula sa **Google Drive Spreadsheet Table** o mula sa **10-Slot Tables**, "
-            "piliin lamang sa ibaba at pindutin ang **🗑️ Delete Record**. Awtomatikong ia-update din nito sa `0` o babawasan ang total sa "
-            "**Google Drive Weekly Report Excel (`PWR. {Month} {Week}.xlsx`)**, **PARISH MONITORING REPORT**, at **Consolidation**!"
-        )
-        del_out_options: list[str] = []
-        del_out_map: dict[str, dict] = {}
+            preview_check_rows: list[dict] = []
+            seen_preview_sigs: set[tuple[str, str, str]] = set()
 
-        # 1. Options from Google Drive Spreadsheet rows (if any)
-        if drive_outreach_df_raw is not None and not drive_outreach_df_raw.empty:
-            for idx_dr, r_dr in drive_outreach_df_raw.iterrows():
-                p_raw_d = str(r_dr.get("Parish / Simbahan (Church Name)", "") or "")
-                loc_raw_d = str(r_dr.get("Lokasyon / Area / Barangay", "") or "")
-                p_mat_d = _match_parish_from_outreach_sheet(p_raw_d, loc_raw_d, "LIPAY NORTE PARISH")
-                if p_mat_d == "HONGKONG PARISH":
-                    continue
-                if not is_all_parish_view and not normalize_parish_match(p_mat_d, out_parish):
-                    continue
-                act_dt_d = (
-                    str(r_dr.get("Petsa ng Gawain (Date of Activity)", "") or "")
-                    or str(r_dr.get("Date (House Visitation)", "") or "")
-                    or str(r_dr.get("Date (Missionary Work)", "") or "")
-                    or str(r_dr.get("Timestamp", "") or "")
-                )
-                m_d, w_d, _, short_d = _resolve_month_week_year_from_outreach_date(act_dt_d, out_month, eff_w_drive, selected_year)
-                act_t_d = str(r_dr.get("Type of Activity", "") or "Outreach")
-                who_d = (
-                    str(r_dr.get("Pangalan ng Pamilya / Indibidwal na Binisita", "") or "")
-                    or str(r_dr.get("Pangalan ng Bagong Contact / Prospect (Contact Name)", "") or "")
-                    or str(r_dr.get("Pangalan ng Candidate / Estudyante (Candidate Name)", "") or "")
-                    or str(r_dr.get("Pangalan ng Nag-uulat (Worker / Priest / Volunteer Name)", "") or "-")
-                )
-                rsig_d = str(r_dr.get("_row_sig", "") or "") or "|".join([
-                    str(r_dr.get("Timestamp", "") or ""),
-                    p_raw_d,
-                    act_t_d,
-                    str(r_dr.get("Pangalan ng Pamilya / Indibidwal na Binisita", "") or ""),
-                    str(r_dr.get("Pangalan ng Bagong Contact / Prospect (Contact Name)", "") or ""),
-                    str(r_dr.get("Pangalan ng Candidate / Estudyante (Candidate Name)", "") or ""),
-                ]).strip()
-                lbl_dr = f"🗑️ [Google Drive Sheet Row #{idx_dr + 1}] {p_mat_d} • {m_d} ({w_d}, {short_d}) — {act_t_d}: {who_d}"
-                del_out_options.append(lbl_dr)
-                del_out_map[lbl_dr] = {
-                    "parish": p_mat_d,
-                    "month": m_d,
-                    "week": w_d,
-                    "category": "ALL",
-                    "slot_no": None,
-                    "drive_sig": rsig_d,
-                }
-
-        # 2. Options from saved Weekly Monitoring DB records (per slot, per category, and full week)
-        for p_scan in active_parishes_list:
-            for m_scan in MONTHS_2027:
-                for w_scan in WEEKS_2027:
-                    rk_scan = f"{p_scan.upper()}__{m_scan.upper()}__{w_scan}"
-                    rec_scan = db_live.get(rk_scan, {})
-                    if not has_submitted_outreach_record(rec_scan):
-                        continue
-                    for cat_code, cat_title in [
+            # 1. Include active slots from db_live for the selected month & weeks
+            for wk_chk in kpi_weeks_scan:
+                for p_chk in active_parishes_list:
+                    rec_chk = db_live.get(f"{p_chk.upper()}__{out_month.upper()}__{wk_chk}", {})
+                    for cat_c, cat_lbl_c in [
                         ("hv", "1️⃣ House Visitation"),
                         ("mw", "2️⃣ Missionary Work"),
                         ("ind", "3️⃣ Indoctrination"),
                     ]:
-                        slots_cat = get_parish_outreach_10slots_from_record(rec_scan, p_scan, m_scan, w_scan, cat_code)
-                        active_slots_cat = [
-                            s for s in slots_cat
-                            if (int(s.get("families", 0) or 0) > 0 or int(s.get("people", 0) or 0) > 0 or s.get("names") or s.get("remarks"))
-                        ]
-                        for s_act in active_slots_cat:
-                            sl_lbl = (
-                                f"🗑️ [{cat_title} — Slot #{s_act['slot_no']}] {p_scan} • {m_scan} 2027 ({w_scan}) — "
-                                f"Pamilya: {s_act['families']} | Tao: {s_act['people']} | Pangalan: {s_act['names'] or '-'}"
-                            )
-                            del_out_options.append(sl_lbl)
-                            del_out_map[sl_lbl] = {
-                                "parish": p_scan,
-                                "month": m_scan,
-                                "week": w_scan,
-                                "category": cat_code,
-                                "slot_no": int(s_act["slot_no"]),
-                                "drive_sig": "",
-                            }
-                        if active_slots_cat:
-                            cat_all_lbl = f"🗑️ [Buong {cat_title} — Lahat ng 10 Slots] {p_scan} • {m_scan} 2027 ({w_scan})"
-                            del_out_options.append(cat_all_lbl)
-                            del_out_map[cat_all_lbl] = {
-                                "parish": p_scan,
-                                "month": m_scan,
-                                "week": w_scan,
-                                "category": cat_code,
-                                "slot_no": None,
-                                "drive_sig": "",
-                            }
-                    wk_all_lbl = f"🗑️ [Buong Linggo — Lahat ng House Visitation, Missionary Work & Indoctrination] {p_scan} • {m_scan} 2027 ({w_scan})"
-                    del_out_options.append(wk_all_lbl)
-                    del_out_map[wk_all_lbl] = {
-                        "parish": p_scan,
-                        "month": m_scan,
-                        "week": w_scan,
-                        "category": "ALL",
-                        "slot_no": None,
-                        "drive_sig": "",
-                    }
+                        if cat_c not in allowed_cat_codes_chk:
+                            continue
+                        slots_c = get_parish_outreach_10slots_from_record(rec_chk, p_chk, out_month, wk_chk, cat_c)
+                        for sl_c in slots_c:
+                            if int(sl_c.get("families", 0) or 0) > 0 or int(sl_c.get("people", 0) or 0) > 0 or sl_c.get("names") or sl_c.get("remarks"):
+                                nm_s = str(sl_c.get("names", "") or "").strip()
+                                dt_s = str(sl_c.get("date", "") or get_week_date_for_month_year(out_month, wk_chk, int(selected_year)).replace("/", "-"))
+                                seen_preview_sigs.add((p_chk.upper(), cat_c, nm_s.upper()))
+                                preview_check_rows.append({
+                                    "☑️ I-push": True,
+                                    "Parokya": p_chk,
+                                    "Buwan (2027)": out_month,
+                                    "Linggo": wk_chk,
+                                    "Petsa (MM-DD-YY)": dt_s,
+                                    "Kategorya": cat_lbl_c,
+                                    "Slot #": int(sl_c.get("slot_no", 1) or 1),
+                                    "Bilang ng Pamilya": int(sl_c.get("families", 0) or 0),
+                                    "Bilang ng Tao": int(sl_c.get("people", 0) or 0),
+                                    "Family Names & Mga Pangalan": nm_s,
+                                    "Pinag-usapang Petsa & Tema / Paksa na Pinag-aralan (PMR Remarks)": str(sl_c.get("remarks", "") or ""),
+                                })
 
-        if del_out_options:
-            d_col1, d_col2 = st.columns([2.5, 1.1])
-            with d_col1:
-                sel_del_out_lbl = st.selectbox(
-                    "Pumili ng Outreach Record / Slot / Google Drive Sheet Row na Nais Burahin:",
-                    del_out_options,
-                    key="outreach_delete_record_selector",
-                )
-            with d_col2:
-                st.markdown("<div style='height:26px;'></div>", unsafe_allow_html=True)
-                _del_out_disabled = is_viewer_only_out or is_encoder_only_out
-                if st.button(
-                    "🔒 Delete Locked (Para sa Parish Leader / Master Admin)" if _del_out_disabled else "🗑️ Delete Selected Record",
-                    type="primary",
-                    use_container_width=True,
-                    disabled=_del_out_disabled,
-                    key="btn_delete_outreach_record_now",
-                ):
-                    d_info = del_out_map[sel_del_out_lbl]
-                    _, d_msg = delete_outreach_record_and_sync(
-                        parish_name=d_info["parish"],
-                        month_name=d_info["month"],
-                        week_name=d_info["week"],
-                        category_key=d_info["category"],
-                        slot_no=d_info["slot_no"],
-                        delete_drive_row_sig=d_info["drive_sig"],
-                    )
-                    st.session_state["pwr_form_rev"] = st.session_state.get("pwr_form_rev", 0) + 1
-                    st.success(f"✅ {d_msg}")
-                    time.sleep(0.1)
-                    st.rerun()
-        else:
-            st.caption("Wala pang naka-save na Outreach record para sa napiling parokya.")
+            # 2. Directly auto-encode any Google Form response rows from drive_items_for_active_parishes
+            #    that are not yet in preview_check_rows (for example, when date resolved to another month/year)
+            slot_counters_by_p_cat: dict[tuple[str, str], int] = {}
+            for r_ex in preview_check_rows:
+                c_k_ex = "mw" if "Mission" in r_ex["Kategorya"] else ("ind" if "Indoctrin" in r_ex["Kategorya"] else "hv")
+                pk_ex = (r_ex["Parokya"], c_k_ex)
+                slot_counters_by_p_cat[pk_ex] = max(slot_counters_by_p_cat.get(pk_ex, 0), int(r_ex["Slot #"]))
 
-    # =====================================================================
-    # ✏️ INTERACTIVE 10-SLOT EDITOR & QUICK FORM (AUTO-SYNC SA WEEKLY REPORT, MONITORING REPORT & CONSOLIDATION)
-    # =====================================================================
-    form_parish_choices = [p for p in get_allowed_parishes_for_current_user() if p in ph_9_parishes] or [ph_9_parishes[0]]
-    default_form_parish = out_parish if out_parish in form_parish_choices else form_parish_choices[0]
-    default_form_week = out_week_sel if out_week_sel in out_month_actual_weeks else out_month_actual_weeks[0]
+            for it_dr in drive_items_for_active_parishes:
+                cat_c_dr = it_dr["cat_code"]
+                if cat_c_dr not in allowed_cat_codes_chk:
+                    continue
+                p_dr = it_dr["parish"]
+                nm_dr = str(it_dr["names"] or "").strip()
+                sig_dr = (p_dr.upper(), cat_c_dr, nm_dr.upper())
+                if sig_dr in seen_preview_sigs:
+                    continue
+                seen_preview_sigs.add(sig_dr)
+                pk_dr = (p_dr, cat_c_dr)
+                next_sl_no = min(10, slot_counters_by_p_cat.get(pk_dr, 0) + 1)
+                slot_counters_by_p_cat[pk_dr] = next_sl_no
+                eff_m_row = it_dr["resolved_month"] if str(it_dr.get("resolved_year", "")) == str(selected_year) else out_month
+                eff_w_row = it_dr["resolved_week"] if str(it_dr.get("resolved_year", "")) == str(selected_year) else eff_w_drive
+                preview_check_rows.append({
+                    "☑️ I-push": True,
+                    "Parokya": p_dr,
+                    "Buwan (2027)": eff_m_row,
+                    "Linggo": eff_w_row,
+                    "Petsa (MM-DD-YY)": it_dr["date"],
+                    "Kategorya": it_dr["cat_label"],
+                    "Slot #": next_sl_no,
+                    "Bilang ng Pamilya": int(it_dr["families"]),
+                    "Bilang ng Tao": int(it_dr["people"]),
+                    "Family Names & Mga Pangalan": nm_dr,
+                    "Pinag-usapang Petsa & Tema / Paksa na Pinag-aralan (PMR Remarks)": it_dr["remarks"],
+                })
 
-    with st.expander("✏️ Interactive 10-Slot Direct Editor & Submission Form (Auto-Encode sa Lahat ng Weeks sa Weekly Report sa Google Drive, Monitoring Report & Consolidation)", expanded=False):
-        f_col1, f_col2, f_col3 = st.columns(3)
-        with f_col1:
-            sub_out_parish = st.selectbox("🏛️ Parokya na Nag-rereport (1–9 PH Parishes):", form_parish_choices, index=form_parish_choices.index(default_form_parish), key="form_out_parish")
-        with f_col2:
-            sub_out_month = st.selectbox("📅 Buwan (2027):", MONTHS_2027, index=MONTHS_2027.index(out_month), key="form_out_month")
-        sub_out_weeks = get_weeks_for_month_year(sub_out_month, int(selected_year))
-        with f_col3:
-            sub_out_week = st.selectbox("🗓️ Linggo:", sub_out_weeks, index=sub_out_weeks.index(default_form_week) if default_form_week in sub_out_weeks else 0, key="form_out_week")
+            if not preview_check_rows:
+                _def_p_chk = active_parishes_list[0]
+                _def_w_chk = eff_w_drive
+                _def_dt_chk = get_week_date_for_month_year(out_month, _def_w_chk, int(selected_year)).replace("/", "-")
+                preview_check_rows.append({
+                    "☑️ I-push": True,
+                    "Parokya": _def_p_chk,
+                    "Buwan (2027)": out_month,
+                    "Linggo": _def_w_chk,
+                    "Petsa (MM-DD-YY)": _def_dt_chk,
+                    "Kategorya": "1️⃣ House Visitation",
+                    "Slot #": 1,
+                    "Bilang ng Pamilya": 0,
+                    "Bilang ng Tao": 0,
+                    "Family Names & Mga Pangalan": "",
+                    "Pinag-usapang Petsa & Tema / Paksa na Pinag-aralan (PMR Remarks)": "",
+                })
 
-        cur_out_key = f"{sub_out_parish.upper()}__{sub_out_month.upper()}__{sub_out_week}"
-        cur_out_rec = db_live.get(cur_out_key, {})
-        _, _, sub_p_short = _get_parish_num_and_short_for_outreach(sub_out_parish)
-        out_rev = f"{st.session_state.get('pwr_form_rev', 0)}_{cur_out_key}"
-
-        ed_tab_hv, ed_tab_mw, ed_tab_ind, ed_tab_quick = st.tabs([
-            "1️⃣ House Visitation (10-Slot Editor)",
-            "2️⃣ Missionary Work & Outreach (10-Slot Editor)",
-            "3️⃣ Indoctrination & Discipleship (10-Slot Editor)",
-            "⚡ Quick Summary Form (1-Step Encode)"
-        ])
-
-        def _render_10slot_category_editor(cat_code: str, cat_title_str: str, names_col_lbl: str, rem_col_lbl: str):
-            cur_10 = get_parish_outreach_10slots_from_record(cur_out_rec, sub_out_parish, sub_out_month, sub_out_week, cat_code)
-            df_10_in = pd.DataFrame([
-                {
-                    "Slot #": int(s["slot_no"]),
-                    "Parokya": sub_p_short,
-                    "Buwan": sub_out_month,
-                    "Linggo": sub_out_week,
-                    "Petsa ng Pagbisita / Gawain": str(s.get("date", "") or ""),
-                    "Bilang ng Pamilya": int(s.get("families", 0) or 0),
-                    "Bilang ng Tao": int(s.get("people", 0) or 0),
-                    names_col_lbl: str(s.get("names", "") or ""),
-                    rem_col_lbl: str(s.get("remarks", "") or ""),
-                }
-                for s in cur_10
-            ])
-            ed_df_10 = st.data_editor(
-                df_10_in,
+            ed_preview_check_df = st.data_editor(
+                pd.DataFrame(preview_check_rows),
+                column_config={
+                    "☑️ I-push": st.column_config.CheckboxColumn("☑️ I-push", default=True, width="small"),
+                    "Parokya": st.column_config.SelectboxColumn("Parokya", options=active_parishes_list, width="medium"),
+                    "Buwan (2027)": st.column_config.SelectboxColumn("Buwan (2027)", options=MONTHS_2027, width="small"),
+                    "Linggo": st.column_config.SelectboxColumn("Linggo", options=WEEKS_2027, width="small"),
+                    "Petsa (MM-DD-YY)": st.column_config.TextColumn("Petsa (MM-DD-YY)", width="small"),
+                    "Kategorya": st.column_config.SelectboxColumn("Kategorya", options=["1️⃣ House Visitation", "2️⃣ Missionary Work", "3️⃣ Indoctrination"], width="medium"),
+                    "Slot #": st.column_config.NumberColumn("Slot # (1-10)", min_value=1, max_value=10, step=1, width="small"),
+                    "Bilang ng Pamilya": st.column_config.NumberColumn("Bilang ng Pamilya", min_value=0, step=1, width="small"),
+                    "Bilang ng Tao": st.column_config.NumberColumn("Bilang ng Tao", min_value=0, step=1, width="small"),
+                    "Family Names & Mga Pangalan": st.column_config.TextColumn("Family Names & Mga Pangalan", width="large"),
+                    "Pinag-usapang Petsa & Tema / Paksa na Pinag-aralan (PMR Remarks)": st.column_config.TextColumn("Pinag-usapang Petsa & Tema / Paksa na Pinag-aralan (PMR Remarks)", width="large"),
+                },
+                num_rows="dynamic",
                 use_container_width=True,
                 hide_index=True,
-                num_rows="fixed",
-                disabled=["Slot #", "Parokya", "Buwan", "Linggo"],
-                key=f"out_10slot_ed_{cat_code}_{out_rev}",
+                disabled=is_viewer_only_out,
+                key=f"outreach_check_edit_push_editor_{out_parish}_{out_month}_{out_week_sel}_{out_category}_{st.session_state.get('pwr_form_rev', 0)}",
             )
-            b_c1, b_c2 = st.columns([2.2, 1.2])
-            with b_c1:
+            chk_b1, chk_b2 = st.columns([2.2, 1.3])
+            with chk_b1:
                 if st.button(
-                    f"💾 I-save ang 10-Slot {cat_title_str} ({sub_out_parish} • {sub_out_month} {sub_out_week}) & I-sync sa Google Drive",
+                    "🔒 Viewer Role (Read-Only Preview)" if is_viewer_only_out else "🚀 I-check, I-save ang Edit & I-push sa Google Drive Weekly Report at Consolidation",
                     type="primary",
                     use_container_width=True,
-                    key=f"btn_save_10slot_{cat_code}_{out_rev}",
+                    disabled=is_viewer_only_out,
+                    key="btn_outreach_check_edit_push_drive",
                 ):
-                    new_10_list = []
-                    for _, r_10 in ed_df_10.iterrows():
-                        f_i = parse_int_from_text(r_10.get("Bilang ng Pamilya", 0))
-                        p_i = parse_int_from_text(r_10.get("Bilang ng Tao", 0))
-                        nm_i = str(r_10.get(names_col_lbl, "") or "").strip()
-                        rm_i = str(r_10.get(rem_col_lbl, "") or "").strip()
-                        dt_i = str(r_10.get("Petsa ng Pagbisita / Gawain", "") or "").strip()
-                        if nm_i and f_i == 0 and p_i == 0:
-                            fc_a, pc_a = count_families_and_people_from_text(nm_i, "1")
-                            f_i = max(1, fc_a)
-                            p_i = max(1, pc_a)
-                        new_10_list.append({
-                            "slot_no": parse_int_from_text(r_10.get("Slot #", 1)),
-                            "parish": sub_p_short,
-                            "month": sub_out_month,
-                            "week": sub_out_week,
-                            "date": dt_i,
-                            "families": f_i,
-                            "people": p_i,
-                            "names": nm_i,
-                            "remarks": rm_i,
-                        })
-                    kw_save = {f"{cat_code}_slots": new_10_list}
-                    _, msg_10 = _save_and_sync_parish_outreach_10slots(sub_out_parish, sub_out_month, sub_out_week, **kw_save)
+                    push_status = st.status("⏳ Itina-type ang na-check at na-edit na records sa App at ipinupush sa Google Drive...", expanded=True)
+                    push_prog = st.progress(20, text="⏳ Step 1/3: Binabasa ang mga naka-check na rows at petsa...")
+                    push_status.write("📋 Step 1/3: Inaayos ang mga naka-check na House Visitation, Missionary Work & Indoctrination rows base sa Petsa at napiling Buwan/Linggo...")
+                    grouped_push: dict[tuple[str, str, str], dict[str, list[dict]]] = {}
+                    pushed_rows_cnt = 0
+                    for _, pr_row in ed_preview_check_df.iterrows():
+                        if not bool(pr_row.get("☑️ I-push", True)):
+                            continue
+                        p_pr = str(pr_row.get("Parokya", "") or active_parishes_list[0]).strip()
+                        dt_pr = str(pr_row.get("Petsa (MM-DD-YY)", "") or "").strip()
+                        m_pr_sel = str(pr_row.get("Buwan (2027)", "") or out_month).strip()
+                        w_pr_sel = _canonicalize_week_label_2027(str(pr_row.get("Linggo", "") or eff_w_drive).strip())
+                        if dt_pr:
+                            m_dt, w_dt, y_dt, short_dt_pr = _resolve_month_week_year_from_outreach_date(dt_pr, m_pr_sel, w_pr_sel, selected_year)
+                        else:
+                            m_dt, w_dt, y_dt, short_dt_pr = m_pr_sel, w_pr_sel, str(selected_year), get_week_date_for_month_year(m_pr_sel, w_pr_sel, int(selected_year))
+                        short_dt_pr = short_dt_pr.replace("/", "-")
+                        cat_pr = str(pr_row.get("Kategorya", "1️⃣ House Visitation") or "")
+                        cat_key_pr = "mw" if "Mission" in cat_pr else ("ind" if "Indoctrin" in cat_pr else "hv")
+                        f_pr = parse_int_from_text(pr_row.get("Bilang ng Pamilya", 0))
+                        ppl_pr = parse_int_from_text(pr_row.get("Bilang ng Tao", 0))
+                        nm_pr = str(pr_row.get("Family Names & Mga Pangalan", "") or "").strip()
+                        rm_pr = str(pr_row.get("Pinag-usapang Petsa & Tema / Paksa na Pinag-aralan (PMR Remarks)", "") or "").strip()
+                        sl_no_pr = max(1, min(10, parse_int_from_text(pr_row.get("Slot #", 1)) or 1))
+                        if not (f_pr > 0 or ppl_pr > 0 or nm_pr or rm_pr):
+                            continue
+                        if nm_pr and f_pr == 0 and ppl_pr == 0:
+                            fc_p, pc_p = count_families_and_people_from_text(nm_pr, "1")
+                            f_pr, ppl_pr = max(1, fc_p), max(1, pc_p)
+
+                        target_keys_for_row = [(p_pr, m_pr_sel, w_pr_sel)]
+                        canon_w_dt = _canonicalize_week_label_2027(w_dt)
+                        if (m_dt, canon_w_dt) != (m_pr_sel, w_pr_sel):
+                            target_keys_for_row.append((p_pr, m_dt, canon_w_dt))
+
+                        for g_k in target_keys_for_row:
+                            if g_k not in grouped_push:
+                                rec_ex_g = db_live.get(f"{g_k[0].upper()}__{g_k[1].upper()}__{g_k[2]}", {})
+                                grouped_push[g_k] = {
+                                    "hv": get_parish_outreach_10slots_from_record(rec_ex_g, g_k[0], g_k[1], g_k[2], "hv"),
+                                    "mw": get_parish_outreach_10slots_from_record(rec_ex_g, g_k[0], g_k[1], g_k[2], "mw"),
+                                    "ind": get_parish_outreach_10slots_from_record(rec_ex_g, g_k[0], g_k[1], g_k[2], "ind"),
+                                }
+                            grouped_push[g_k][cat_key_pr][sl_no_pr - 1] = {
+                                "slot_no": sl_no_pr,
+                                "parish": _get_parish_num_and_short_for_outreach(g_k[0])[2],
+                                "month": g_k[1],
+                                "week": g_k[2],
+                                "date": short_dt_pr,
+                                "families": f_pr,
+                                "people": ppl_pr,
+                                "names": nm_pr,
+                                "remarks": rm_pr,
+                            }
+                        pushed_rows_cnt += 1
+
+                    push_prog.progress(65, text="⏳ Step 2/3: Ipinupush sa Google Drive Weekly Report at Consolidation...")
+                    push_status.write("☁️ Step 2/3: Ina-update ang HOUSE VISITATION, Missionary Work, Indoctrination, PARISH MONITORING REPORT Remarks, at Consolidation sa Google Drive...")
+                    last_push_msg = ""
+                    for (p_g, m_g, w_g), sl_dict_g in grouped_push.items():
+                        _, last_push_msg = _save_and_sync_parish_outreach_10slots(
+                            p_g, m_g, w_g,
+                            hv_slots=sl_dict_g["hv"],
+                            mw_slots=sl_dict_g["mw"],
+                            ind_slots=sl_dict_g["ind"],
+                        )
+                    push_prog.progress(100, text="✅ Step 3/3: Matagumpay na na-push sa Google Drive!")
+                    push_status.update(label=f"✅ Matagumpay na na-check at na-push ang {pushed_rows_cnt} record(s) sa Google Drive Weekly Report & Consolidation!", state="complete", expanded=False)
                     st.session_state["pwr_form_rev"] = st.session_state.get("pwr_form_rev", 0) + 1
-                    st.success(f"✅ Matagumpay na na-save at na-sync sa Google Drive Weekly Report, Monitoring Report & Consolidation ang {cat_title_str} ng **{sub_out_parish}** ({sub_out_month} {sub_out_week})! ({msg_10})")
+                    st.success(f"✅ Matagumpay na na-check, na-type sa App tables, at na-push sa Google Drive Weekly Report, Parish Monitoring Report & Consolidation ang {pushed_rows_cnt} record(s)! ({last_push_msg})")
                     time.sleep(0.1)
                     st.rerun()
-            with b_c2:
-                if st.button(
-                    f"🗑️ Clear 10 Slots ({cat_title_str})",
+            with chk_b2:
+                if is_master and st.button(
+                    "♻️ I-restore ang Na-reset na Google Form Rows",
                     use_container_width=True,
-                    key=f"btn_clr_10slot_{cat_code}_{out_rev}",
+                    key="btn_restore_deleted_outreach_sigs",
                 ):
-                    _, msg_clr = delete_outreach_record_and_sync(sub_out_parish, sub_out_month, sub_out_week, category_key=cat_code, slot_no=None)
-                    st.session_state["pwr_form_rev"] = st.session_state.get("pwr_form_rev", 0) + 1
-                    st.success(f"🗑️ {msg_clr}")
+                    cfg_r = load_saved_config()
+                    cfg_r["DELETED_OUTREACH_DRIVE_ROW_SIGS"] = []
+                    with open(LOCAL_CONFIG_FILE, "w", encoding="utf-8") as _fr:
+                        json.dump(cfg_r, _fr, ensure_ascii=False, indent=2)
+                    fetch_outreach_drive_spreadsheet_df.clear()
+                    st.session_state.pop("_last_autosynced_outreach_sheet_hash", None)
+                    st.success("♻️ Na-restore na ang lahat ng Google Form rows at awtomatikong isi-sync ngayon!")
                     time.sleep(0.1)
                     st.rerun()
 
-        with ed_tab_hv:
-            _render_10slot_category_editor(
-                "hv",
-                "House Visitation",
-                "Family Names & Mga Pangalan (Hal. 11-14-26: Nico Q; Remedios Q; Arjon Q; Milagro R; Imee N.)",
-                "Remarks sa House Visitation",
-            )
-        with ed_tab_mw:
-            _render_10slot_category_editor(
-                "mw",
-                "Missionary Work & Outreach",
-                "Missionary Work — Family Names & Mga Pangalan ng Dumalo",
-                "Remarks sa Missionary Work",
-            )
-        with ed_tab_ind:
-            _render_10slot_category_editor(
-                "ind",
-                "Indoctrination & Discipleship",
-                "Indoctrination — Family Names & Mga Pangalan (Hal. Pasito L; Nathan L.)",
-                "Remarks sa Indoctrination",
-            )
-        with ed_tab_quick:
-            parsed_out_ro = parse_remarks_into_mass_and_outreach(str(cur_out_rec.get("remarks", "")))
-            with st.form("outreach_dedicated_submission_form"):
-                st.markdown("##### 1️⃣ House Visitation (Requirement: 10 Families Member or Non-Member)")
-                hc1, hc2, hc3 = st.columns([0.8, 1.8, 1.2])
-                with hc1:
-                    in_hv_cnt = st.text_input("Bilang ng Pamilya (House Visitation):", value=str(cur_out_rec.get("house_visitation", "0")).replace("(No Report)", "0"), key=f"ohv_c_{out_rev}")
-                    in_hv_ppl = st.number_input("Total ng mga Tao (House Visitation):", min_value=0, value=int(cur_out_rec.get("hv_people_count", 0) or parsed_out_ro.get("hv_people_count", 0)), key=f"ohv_p_{out_rev}")
-                with hc2:
-                    in_hv_names = st.text_area(
-                        "Family Names & Mga Pangalan (Hal. 11-14-26: Nico Q; Remedios Q; Arjon Q; Milagro R; Imee N.):",
-                        value=str(cur_out_rec.get("hv_names", "") or parsed_out_ro.get("hv_names", "")).replace("(No Report)", ""),
-                        height=75,
-                        key=f"ohv_n_{out_rev}"
-                    )
-                with hc3:
-                    in_hv_rem = st.text_area(
-                        "Remarks sa House Visitation:",
-                        value=str(cur_out_rec.get("hv_remarks", "") or parsed_out_ro.get("hv_remarks", "")).replace("(No Report)", ""),
-                        height=75,
-                        key=f"ohv_r_{out_rev}"
-                    )
+    # =====================================================================
+    # 3️⃣ ✏️ INTERACTIVE 10-SLOT DIRECT EDITOR & SUBMISSION FORM (AUTO-ENCODED MULA SA GOOGLE DRIVE)
+    # =====================================================================
+    if show_sec_10slot_editor:
+        form_parish_choices = [p for p in get_allowed_parishes_for_current_user() if p in ph_9_parishes] or [ph_9_parishes[0]]
+        default_form_parish = out_parish if out_parish in form_parish_choices else form_parish_choices[0]
+        default_form_week = out_week_sel if out_week_sel in out_month_actual_weeks else out_month_actual_weeks[0]
+        if st.session_state.get("_last_synced_out_parish_for_form") != out_parish and out_parish in form_parish_choices:
+            st.session_state["form_out_parish"] = out_parish
+            st.session_state["_last_synced_out_parish_for_form"] = out_parish
+        if st.session_state.get("_last_synced_out_month_for_form") != out_month:
+            st.session_state["form_out_month"] = out_month
+            st.session_state["_last_synced_out_month_for_form"] = out_month
 
-                st.markdown("##### 2️⃣ Missionary Work")
-                mc1, mc2, mc3 = st.columns([0.8, 1.8, 1.2])
-                with mc1:
-                    in_mw_cnt = st.text_input("Bilang ng Pamilya (Missionary Work):", value=str(cur_out_rec.get("missionary_work", "0")).replace("(No Report)", "0"), key=f"omw_c_{out_rev}")
-                    in_mw_ppl = st.number_input("Total ng mga Tao (Missionary Work):", min_value=0, value=int(cur_out_rec.get("mw_people_count", 0) or parsed_out_ro.get("mw_people_count", 0)), key=f"omw_p_{out_rev}")
-                with mc2:
-                    in_mw_names = st.text_area(
-                        "Missionary Work — Family Names & Mga Pangalan ng Dumalo:",
-                        value=str(cur_out_rec.get("mw_names", "") or parsed_out_ro.get("mw_names", "")).replace("(No Report)", ""),
-                        height=75,
-                        key=f"omw_n_{out_rev}"
-                    )
-                with mc3:
-                    in_mw_rem = st.text_area(
-                        "Remarks sa Missionary Work:",
-                        value=str(cur_out_rec.get("mw_remarks", "") or parsed_out_ro.get("mw_remarks", "")).replace("(No Report)", ""),
-                        height=75,
-                        key=f"omw_r_{out_rev}"
-                    )
+        with st.expander("✏️ Interactive 10-Slot Direct Editor & Submission Form (Auto-Encode sa Lahat ng Weeks sa Weekly Report sa Google Drive, Monitoring Report & Consolidation)", expanded=True):
+            st.caption(
+                "Awtomatikong naka-encode rin dito sa **10-Slot Direct Editor** at **Quick Summary Form** ang lahat ng na-submit sa **Church Operations Report (Visitation, Mission, & Indoctrination)**. "
+                "Maaari mong direktang i-edit ang bawat Slot (1–10) at i-save upang i-sync sa Google Drive Weekly Report, Parish Monitoring Report & Consolidation!"
+            )
+            f_col1, f_col2, f_col3 = st.columns(3)
+            with f_col1:
+                sub_out_parish = st.selectbox("🏛️ Parokya na Nag-rereport (1–9 PH Parishes):", form_parish_choices, index=form_parish_choices.index(default_form_parish), key="form_out_parish")
+            with f_col2:
+                sub_out_month = st.selectbox("📅 Buwan (2027):", MONTHS_2027, index=MONTHS_2027.index(out_month), key="form_out_month")
+            sub_out_weeks = get_weeks_for_month_year(sub_out_month, int(selected_year))
+            with f_col3:
+                sub_out_week = st.selectbox("🗓️ Linggo:", sub_out_weeks, index=sub_out_weeks.index(default_form_week) if default_form_week in sub_out_weeks else 0, key="form_out_week")
 
-                st.markdown("##### 3️⃣ Indoctrination (Family Name of a Family Under Indoctrination)")
-                ic1, ic2, ic3 = st.columns([0.8, 1.8, 1.2])
-                with ic1:
-                    in_ind_cnt = st.text_input("Bilang ng Pamilya (Indoctrination):", value=str(cur_out_rec.get("indoctrination", "0")).replace("(No Report)", "0"), key=f"oind_c_{out_rev}")
-                    in_ind_ppl = st.number_input("Total ng mga Tao (Indoctrination):", min_value=0, value=int(cur_out_rec.get("ind_people_count", 0) or parsed_out_ro.get("ind_people_count", 0)), key=f"oind_p_{out_rev}")
-                with ic2:
-                    in_ind_names = st.text_area(
-                        "Indoctrination — Family Names & Mga Pangalan (Hal. Pasito L; Nathan L.):",
-                        value=str(cur_out_rec.get("ind_names", "") or parsed_out_ro.get("ind_names", "")).replace("(No Report)", ""),
-                        height=75,
-                        key=f"oind_n_{out_rev}"
-                    )
-                with ic3:
-                    in_ind_rem = st.text_area(
-                        "Remarks sa Indoctrination:",
-                        value=str(cur_out_rec.get("ind_remarks", "") or parsed_out_ro.get("ind_remarks", "")).replace("(No Report)", ""),
-                        height=75,
-                        key=f"oind_r_{out_rev}"
-                    )
+            cur_out_key = f"{sub_out_parish.upper()}__{sub_out_month.upper()}__{sub_out_week}"
+            cur_out_rec = dict(db_live.get(cur_out_key, {}))
 
-                st.markdown("##### 4️⃣ Pangkalahatang Remarks para sa Performance Report")
-                in_gen_out_rem = st.text_area(
-                    "Remarks (Ito ang awtomatikong lalabas sa `Remarks:` ng Parish Ministry Performance Report ni Master Admin):",
-                    value=str(cur_out_rec.get("outreach_general_remarks", "")),
-                    height=75,
-                    key=f"ogen_r_{out_rev}"
+            # Auto-populate cur_out_rec from drive_structured_items for sub_out_parish if cur_out_rec has no outreach slots yet
+            sub_parish_drive_items = [
+                it for it in drive_structured_items
+                if normalize_parish_match(it["parish"], sub_out_parish)
+            ]
+            if not has_submitted_outreach_record(cur_out_rec) and sub_parish_drive_items:
+                auto_hv = [
+                    {"slot_no": idx + 1, "date": it["date"], "families": it["families"], "people": it["people"], "names": it["names"], "remarks": it["remarks"]}
+                    for idx, it in enumerate([x for x in sub_parish_drive_items if x["cat_code"] == "hv"][:10])
+                ] or None
+                auto_mw = [
+                    {"slot_no": idx + 1, "date": it["date"], "families": it["families"], "people": it["people"], "names": it["names"], "remarks": it["remarks"]}
+                    for idx, it in enumerate([x for x in sub_parish_drive_items if x["cat_code"] == "mw"][:10])
+                ] or None
+                auto_ind = [
+                    {"slot_no": idx + 1, "date": it["date"], "families": it["families"], "people": it["people"], "names": it["names"], "remarks": it["remarks"]}
+                    for idx, it in enumerate([x for x in sub_parish_drive_items if x["cat_code"] == "ind"][:10])
+                ] or None
+                cur_out_rec = _apply_outreach_slots_to_record_dict(
+                    cur_out_rec, sub_out_parish, sub_out_month, sub_out_week,
+                    hv_slots=auto_hv, mw_slots=auto_mw, ind_slots=auto_ind
                 )
 
-                if st.form_submit_button("💾 I-save ang House Visitation, Missionary Work, Indoctrination & Remarks", type="primary", use_container_width=True):
-                    r_date_out = resolve_display_week_date(cur_out_rec, sub_out_month, sub_out_week, int(selected_year)).replace("/", "-")
-                    hv_f_q, hv_p_q = count_families_and_people_from_text(in_hv_names.strip(), in_hv_cnt.strip() or "0")
-                    if in_hv_ppl > 0:
-                        hv_p_q = int(in_hv_ppl)
-                    mw_f_q, mw_p_q = count_families_and_people_from_text(in_mw_names.strip(), in_mw_cnt.strip() or "0")
-                    if in_mw_ppl > 0:
-                        mw_p_q = int(in_mw_ppl)
-                    ind_f_q, ind_p_q = count_families_and_people_from_text(in_ind_names.strip(), in_ind_cnt.strip() or "0")
-                    if in_ind_ppl > 0:
-                        ind_p_q = int(in_ind_ppl)
+            _, _, sub_p_short = _get_parish_num_and_short_for_outreach(sub_out_parish)
+            out_rev = f"{st.session_state.get('pwr_form_rev', 0)}_{cur_out_key}"
 
-                    hv_sl_q = [{"slot_no": 1, "date": r_date_out, "families": hv_f_q, "people": hv_p_q, "names": in_hv_names.strip(), "remarks": in_hv_rem.strip()}] if (hv_f_q > 0 or hv_p_q > 0 or in_hv_names.strip() or in_hv_rem.strip()) else []
-                    mw_sl_q = [{"slot_no": 1, "date": r_date_out, "families": mw_f_q, "people": mw_p_q, "names": in_mw_names.strip(), "remarks": in_mw_rem.strip()}] if (mw_f_q > 0 or mw_p_q > 0 or in_mw_names.strip() or in_mw_rem.strip()) else []
-                    ind_sl_q = [{"slot_no": 1, "date": r_date_out, "families": ind_f_q, "people": ind_p_q, "names": in_ind_names.strip(), "remarks": in_ind_rem.strip()}] if (ind_f_q > 0 or ind_p_q > 0 or in_ind_names.strip() or in_ind_rem.strip()) else []
+            ed_tab_hv, ed_tab_mw, ed_tab_ind, ed_tab_quick = st.tabs([
+                "1️⃣ House Visitation (10-Slot Editor)",
+                "2️⃣ Missionary Work & Outreach (10-Slot Editor)",
+                "3️⃣ Indoctrination & Discipleship (10-Slot Editor)",
+                "⚡ Quick Summary Form (1-Step Encode)"
+            ])
 
-                    _, msg_o = _save_and_sync_parish_outreach_10slots(
-                        sub_out_parish, sub_out_month, sub_out_week,
-                        hv_slots=hv_sl_q, mw_slots=mw_sl_q, ind_slots=ind_sl_q,
-                        general_remarks=in_gen_out_rem.strip(),
+            def _render_10slot_category_editor(cat_code: str, cat_title_str: str, names_col_lbl: str, rem_col_lbl: str):
+                cur_10 = get_parish_outreach_10slots_from_record(cur_out_rec, sub_out_parish, sub_out_month, sub_out_week, cat_code)
+                df_10_in = pd.DataFrame([
+                    {
+                        "Slot #": int(s["slot_no"]),
+                        "Parokya": sub_p_short,
+                        "Buwan": sub_out_month,
+                        "Linggo": sub_out_week,
+                        "Petsa ng Pagbisita / Gawain": str(s.get("date", "") or ""),
+                        "Bilang ng Pamilya": int(s.get("families", 0) or 0),
+                        "Bilang ng Tao": int(s.get("people", 0) or 0),
+                        names_col_lbl: str(s.get("names", "") or ""),
+                        rem_col_lbl: str(s.get("remarks", "") or ""),
+                    }
+                    for s in cur_10
+                ])
+                ed_df_10 = st.data_editor(
+                    df_10_in,
+                    use_container_width=True,
+                    hide_index=True,
+                    num_rows="fixed",
+                    disabled=(["Slot #", "Parokya", "Buwan", "Linggo"] if not is_viewer_only_out else True),
+                    key=f"out_10slot_ed_{cat_code}_{out_rev}",
+                )
+                b_c1, b_c2 = st.columns([2.2, 1.2])
+                with b_c1:
+                    if st.button(
+                        f"💾 I-save ang 10-Slot {cat_title_str} ({sub_out_parish} • {sub_out_month} {sub_out_week}) & I-sync sa Google Drive",
+                        type="primary",
+                        use_container_width=True,
+                        disabled=is_viewer_only_out,
+                        key=f"btn_save_10slot_{cat_code}_{out_rev}",
+                    ):
+                        new_10_list = []
+                        for _, r_10 in ed_df_10.iterrows():
+                            f_i = parse_int_from_text(r_10.get("Bilang ng Pamilya", 0))
+                            p_i = parse_int_from_text(r_10.get("Bilang ng Tao", 0))
+                            nm_i = str(r_10.get(names_col_lbl, "") or "").strip()
+                            rm_i = str(r_10.get(rem_col_lbl, "") or "").strip()
+                            dt_i = str(r_10.get("Petsa ng Pagbisita / Gawain", "") or "").strip()
+                            if nm_i and f_i == 0 and p_i == 0:
+                                fc_a, pc_a = count_families_and_people_from_text(nm_i, "1")
+                                f_i = max(1, fc_a)
+                                p_i = max(1, pc_a)
+                            new_10_list.append({
+                                "slot_no": parse_int_from_text(r_10.get("Slot #", 1)),
+                                "parish": sub_p_short,
+                                "month": sub_out_month,
+                                "week": sub_out_week,
+                                "date": dt_i,
+                                "families": f_i,
+                                "people": p_i,
+                                "names": nm_i,
+                                "remarks": rm_i,
+                            })
+                        kw_save = {f"{cat_code}_slots": new_10_list}
+                        _, msg_10 = _save_and_sync_parish_outreach_10slots(sub_out_parish, sub_out_month, sub_out_week, **kw_save)
+                        st.session_state["pwr_form_rev"] = st.session_state.get("pwr_form_rev", 0) + 1
+                        st.success(f"✅ Matagumpay na na-save at na-sync sa Google Drive Weekly Report, Monitoring Report & Consolidation ang {cat_title_str} ng **{sub_out_parish}** ({sub_out_month} {sub_out_week})! ({msg_10})")
+                        time.sleep(0.1)
+                        st.rerun()
+                with b_c2:
+                    if st.button(
+                        f"🗑️ Clear 10 Slots ({cat_title_str})",
+                        use_container_width=True,
+                        disabled=(is_viewer_only_out or is_encoder_only_out),
+                        key=f"btn_clr_10slot_{cat_code}_{out_rev}",
+                    ):
+                        _, msg_clr = delete_outreach_record_and_sync(sub_out_parish, sub_out_month, sub_out_week, category_key=cat_code, slot_no=None)
+                        st.session_state["pwr_form_rev"] = st.session_state.get("pwr_form_rev", 0) + 1
+                        st.success(f"🗑️ {msg_clr}")
+                        time.sleep(0.1)
+                        st.rerun()
+
+            with ed_tab_hv:
+                _render_10slot_category_editor(
+                    "hv",
+                    "House Visitation",
+                    "Family Names & Mga Pangalan (Hal. 11-14-26: Nico Q; Remedios Q; Arjon Q; Milagro R; Imee N.)",
+                    "Remarks sa House Visitation",
+                )
+            with ed_tab_mw:
+                _render_10slot_category_editor(
+                    "mw",
+                    "Missionary Work & Outreach",
+                    "Missionary Work — Family Names & Mga Pangalan ng Dumalo",
+                    "Remarks sa Missionary Work",
+                )
+            with ed_tab_ind:
+                _render_10slot_category_editor(
+                    "ind",
+                    "Indoctrination & Discipleship",
+                    "Indoctrination — Family Names & Mga Pangalan (Hal. Pasito L; Nathan L.)",
+                    "Remarks sa Indoctrination",
+                )
+            with ed_tab_quick:
+                parsed_out_ro = parse_remarks_into_mass_and_outreach(str(cur_out_rec.get("remarks", "")))
+                with st.form("outreach_dedicated_submission_form"):
+                    st.markdown("##### 1️⃣ House Visitation (Requirement: 10 Families Member or Non-Member)")
+                    hc1, hc2, hc3 = st.columns([0.8, 1.8, 1.2])
+                    with hc1:
+                        in_hv_cnt = st.text_input("Bilang ng Pamilya (House Visitation):", value=str(cur_out_rec.get("house_visitation", "0")).replace("(No Report)", "0"), key=f"ohv_c_{out_rev}")
+                        in_hv_ppl = st.number_input("Total ng mga Tao (House Visitation):", min_value=0, value=int(cur_out_rec.get("hv_people_count", 0) or parsed_out_ro.get("hv_people_count", 0)), key=f"ohv_p_{out_rev}")
+                    with hc2:
+                        in_hv_names = st.text_area(
+                            "Family Names & Mga Pangalan (Hal. 11-14-26: Nico Q; Remedios Q; Arjon Q; Milagro R; Imee N.):",
+                            value=str(cur_out_rec.get("hv_names", "") or parsed_out_ro.get("hv_names", "")).replace("(No Report)", ""),
+                            height=75,
+                            key=f"ohv_n_{out_rev}"
+                        )
+                    with hc3:
+                        in_hv_rem = st.text_area(
+                            "Remarks sa House Visitation:",
+                            value=str(cur_out_rec.get("hv_remarks", "") or parsed_out_ro.get("hv_remarks", "")).replace("(No Report)", ""),
+                            height=75,
+                            key=f"ohv_r_{out_rev}"
+                        )
+
+                    st.markdown("##### 2️⃣ Missionary Work")
+                    mc1, mc2, mc3 = st.columns([0.8, 1.8, 1.2])
+                    with mc1:
+                        in_mw_cnt = st.text_input("Bilang ng Pamilya (Missionary Work):", value=str(cur_out_rec.get("missionary_work", "0")).replace("(No Report)", "0"), key=f"omw_c_{out_rev}")
+                        in_mw_ppl = st.number_input("Total ng mga Tao (Missionary Work):", min_value=0, value=int(cur_out_rec.get("mw_people_count", 0) or parsed_out_ro.get("mw_people_count", 0)), key=f"omw_p_{out_rev}")
+                    with mc2:
+                        in_mw_names = st.text_area(
+                            "Missionary Work — Family Names & Mga Pangalan ng Dumalo:",
+                            value=str(cur_out_rec.get("mw_names", "") or parsed_out_ro.get("mw_names", "")).replace("(No Report)", ""),
+                            height=75,
+                            key=f"omw_n_{out_rev}"
+                        )
+                    with mc3:
+                        in_mw_rem = st.text_area(
+                            "Remarks sa Missionary Work:",
+                            value=str(cur_out_rec.get("mw_remarks", "") or parsed_out_ro.get("mw_remarks", "")).replace("(No Report)", ""),
+                            height=75,
+                            key=f"omw_r_{out_rev}"
+                        )
+
+                    st.markdown("##### 3️⃣ Indoctrination (Family Name of a Family Under Indoctrination)")
+                    ic1, ic2, ic3 = st.columns([0.8, 1.8, 1.2])
+                    with ic1:
+                        in_ind_cnt = st.text_input("Bilang ng Pamilya (Indoctrination):", value=str(cur_out_rec.get("indoctrination", "0")).replace("(No Report)", "0"), key=f"oind_c_{out_rev}")
+                        in_ind_ppl = st.number_input("Total ng mga Tao (Indoctrination):", min_value=0, value=int(cur_out_rec.get("ind_people_count", 0) or parsed_out_ro.get("ind_people_count", 0)), key=f"oind_p_{out_rev}")
+                    with ic2:
+                        in_ind_names = st.text_area(
+                            "Indoctrination — Family Names & Mga Pangalan (Hal. Pasito L; Nathan L.):",
+                            value=str(cur_out_rec.get("ind_names", "") or parsed_out_ro.get("ind_names", "")).replace("(No Report)", ""),
+                            height=75,
+                            key=f"oind_n_{out_rev}"
+                        )
+                    with ic3:
+                        in_ind_rem = st.text_area(
+                            "Remarks sa Indoctrination:",
+                            value=str(cur_out_rec.get("ind_remarks", "") or parsed_out_ro.get("ind_remarks", "")).replace("(No Report)", ""),
+                            height=75,
+                            key=f"oind_r_{out_rev}"
+                        )
+
+                    st.markdown("##### 4️⃣ Pangkalahatang Remarks para sa Performance Report")
+                    in_gen_out_rem = st.text_area(
+                        "Remarks (Ito ang awtomatikong lalabas sa `Remarks:` ng Parish Ministry Performance Report ni Master Admin):",
+                        value=str(cur_out_rec.get("outreach_general_remarks", "")),
+                        height=75,
+                        key=f"ogen_r_{out_rev}"
                     )
-                    dispatch_app_notification_and_messenger_alert(
-                        sender_id=my_chat_identity,
-                        recipient_id="MASTER ADMIN",
-                        title=f"Outreach Report Updated ({sub_out_parish})",
-                        details=f"Na-update ang House Visitation ({hv_f_q}), Missionary Work ({mw_f_q}), Indoctrination ({ind_f_q}) & Remarks ng {sub_out_parish} para sa {sub_out_month} {selected_year} ({sub_out_week}).",
-                        is_error=False
-                    )
-                    st.session_state["pwr_form_rev"] = st.session_state.get("pwr_form_rev", 0) + 1
-                    st.success(f"✅ Matagumpay na na-save ang House Visitation, Missionary Work, Indoctrination & Remarks para sa **{sub_out_parish}** ({sub_out_month} {sub_out_week})! ({msg_o})")
-                    time.sleep(0.1)
-                    st.rerun()
+
+                    if st.form_submit_button("💾 I-save ang House Visitation, Missionary Work, Indoctrination & Remarks", type="primary", use_container_width=True, disabled=is_viewer_only_out):
+                        r_date_out = resolve_display_week_date(cur_out_rec, sub_out_month, sub_out_week, int(selected_year)).replace("/", "-")
+                        hv_f_q, hv_p_q = count_families_and_people_from_text(in_hv_names.strip(), in_hv_cnt.strip() or "0")
+                        if in_hv_ppl > 0:
+                            hv_p_q = int(in_hv_ppl)
+                        mw_f_q, mw_p_q = count_families_and_people_from_text(in_mw_names.strip(), in_mw_cnt.strip() or "0")
+                        if in_mw_ppl > 0:
+                            mw_p_q = int(in_mw_ppl)
+                        ind_f_q, ind_p_q = count_families_and_people_from_text(in_ind_names.strip(), in_ind_cnt.strip() or "0")
+                        if in_ind_ppl > 0:
+                            ind_p_q = int(in_ind_ppl)
+
+                        hv_sl_q = [{"slot_no": 1, "date": r_date_out, "families": hv_f_q, "people": hv_p_q, "names": in_hv_names.strip(), "remarks": in_hv_rem.strip()}] if (hv_f_q > 0 or hv_p_q > 0 or in_hv_names.strip() or in_hv_rem.strip()) else []
+                        mw_sl_q = [{"slot_no": 1, "date": r_date_out, "families": mw_f_q, "people": mw_p_q, "names": in_mw_names.strip(), "remarks": in_mw_rem.strip()}] if (mw_f_q > 0 or mw_p_q > 0 or in_mw_names.strip() or in_mw_rem.strip()) else []
+                        ind_sl_q = [{"slot_no": 1, "date": r_date_out, "families": ind_f_q, "people": ind_p_q, "names": in_ind_names.strip(), "remarks": in_ind_rem.strip()}] if (ind_f_q > 0 or ind_p_q > 0 or in_ind_names.strip() or in_ind_rem.strip()) else []
+
+                        _, msg_o = _save_and_sync_parish_outreach_10slots(
+                            sub_out_parish, sub_out_month, sub_out_week,
+                            hv_slots=hv_sl_q, mw_slots=mw_sl_q, ind_slots=ind_sl_q,
+                            general_remarks=in_gen_out_rem.strip(),
+                        )
+                        dispatch_app_notification_and_messenger_alert(
+                            sender_id=my_chat_identity,
+                            recipient_id="MASTER ADMIN",
+                            title=f"Outreach Report Updated ({sub_out_parish})",
+                            details=f"Na-update ang House Visitation ({hv_f_q}), Missionary Work ({mw_f_q}), Indoctrination ({ind_f_q}) & Remarks ng {sub_out_parish} para sa {sub_out_month} {selected_year} ({sub_out_week}).",
+                            is_error=False
+                        )
+                        st.session_state["pwr_form_rev"] = st.session_state.get("pwr_form_rev", 0) + 1
+                        st.success(f"✅ Matagumpay na na-save ang House Visitation, Missionary Work, Indoctrination & Remarks para sa **{sub_out_parish}** ({sub_out_month} {sub_out_week})! ({msg_o})")
+                        time.sleep(0.1)
+                        st.rerun()
 
     # =====================================================================
-    # 🟩 OFFICIAL GREEN TABLES (EXACT SCREENSHOT LAYOUTS FOR MASTER 9 PARISHES & PER-PARISH 10 SLOTS)
+    # 4️⃣ 🟩 OFFICIAL GREEN TABLES (EXACT SCREENSHOT LAYOUTS FOR MASTER 9 PARISHES & PER-PARISH 10 SLOTS)
     # =====================================================================
-    st.divider()
     out_weeks_list = out_month_actual_weeks if out_week_sel not in out_month_actual_weeks else [out_week_sel]
     out_scope_label = f"{out_week_sel} of {out_month.upper()} {selected_year} — {out_parish}"
 
-    for wk_disp in out_weeks_list:
-        hv_slots_by_p: dict[str, list[dict]] = {}
-        mw_slots_by_p: dict[str, list[dict]] = {}
-        ind_slots_by_p: dict[str, list[dict]] = {}
-        for _, p_full_9, _ in OUTREACH_PH_PARISHES_9:
-            rec_9 = db_live.get(f"{p_full_9.upper()}__{out_month.upper()}__{wk_disp}", {})
-            hv_slots_by_p[p_full_9] = get_parish_outreach_10slots_from_record(rec_9, p_full_9, out_month, wk_disp, "hv")
-            mw_slots_by_p[p_full_9] = get_parish_outreach_10slots_from_record(rec_9, p_full_9, out_month, wk_disp, "mw")
-            ind_slots_by_p[p_full_9] = get_parish_outreach_10slots_from_record(rec_9, p_full_9, out_month, wk_disp, "ind")
-
-        # -----------------------------------------------------------------
-        # 1️⃣ HOUSE VISITATION REPORT (Master 9-Parish Summary + Per-Parish 10-Slot Tables)
-        # -----------------------------------------------------------------
-        if out_category in ("Lahat (House Visitation, Missionary Work, Indoctrination & Remarks)", "HOUSE Visitation: REQUIREMENTS 10 FAMILIES MEMBER OR NON-MEMBER"):
-            st.markdown(f"#### 1️⃣ HOUSE VISITATION REPORT — `{wk_disp} of {out_month.upper()} {selected_year}`")
-            if is_master and is_all_parish_view:
-                st.markdown(
-                    render_outreach_master_9parish_green_table_html("hv", out_month, wk_disp, hv_slots_by_p, int(selected_year)),
-                    unsafe_allow_html=True,
+    if show_sec_green_tables:
+        st.divider()
+        per_parish_green_target_list = active_parishes_list
+        if is_master and is_all_parish_view:
+            gp_c1, _ = st.columns([1.6, 1.4])
+            with gp_c1:
+                sel_green_parish_10slot = st.selectbox(
+                    "🏛️ Pumili ng Parokya para sa 10-Slot Green Table View (Upang Hindi Magulo ang Screen):",
+                    ph_9_parishes + ["Lahat ng 9 PH Parishes (1. Lipay Norte – 9. Apayao)"],
+                    key="outreach_green_10slot_parish_sel",
                 )
-                with st.expander(f"📂 Tingnan ang 10-Slot House Visitation Tables ng Bawat Parokya (1. Lipay Norte – 9. Apayao • {out_month} {wk_disp})", expanded=True):
+            if sel_green_parish_10slot in ph_9_parishes:
+                per_parish_green_target_list = [sel_green_parish_10slot]
+            else:
+                per_parish_green_target_list = ph_9_parishes
+
+        for wk_disp in out_weeks_list:
+            hv_slots_by_p: dict[str, list[dict]] = {}
+            mw_slots_by_p: dict[str, list[dict]] = {}
+            ind_slots_by_p: dict[str, list[dict]] = {}
+            for _, p_full_9, _ in OUTREACH_PH_PARISHES_9:
+                rec_9 = dict(db_live.get(f"{p_full_9.upper()}__{out_month.upper()}__{wk_disp}", {}))
+                if not has_submitted_outreach_record(rec_9):
+                    p9_drive_its = [it for it in drive_structured_items if normalize_parish_match(it["parish"], p_full_9)]
+                    if p9_drive_its:
+                        rec_9 = _apply_outreach_slots_to_record_dict(
+                            rec_9, p_full_9, out_month, wk_disp,
+                            hv_slots=[{"slot_no": i + 1, **x} for i, x in enumerate([it for it in p9_drive_its if it["cat_code"] == "hv"][:10])] or None,
+                            mw_slots=[{"slot_no": i + 1, **x} for i, x in enumerate([it for it in p9_drive_its if it["cat_code"] == "mw"][:10])] or None,
+                            ind_slots=[{"slot_no": i + 1, **x} for i, x in enumerate([it for it in p9_drive_its if it["cat_code"] == "ind"][:10])] or None,
+                        )
+                hv_slots_by_p[p_full_9] = get_parish_outreach_10slots_from_record(rec_9, p_full_9, out_month, wk_disp, "hv")
+                mw_slots_by_p[p_full_9] = get_parish_outreach_10slots_from_record(rec_9, p_full_9, out_month, wk_disp, "mw")
+                ind_slots_by_p[p_full_9] = get_parish_outreach_10slots_from_record(rec_9, p_full_9, out_month, wk_disp, "ind")
+
+            # 1️⃣ HOUSE VISITATION REPORT
+            if out_category in ("Lahat (House Visitation, Missionary Work, Indoctrination & Remarks)", "HOUSE Visitation: REQUIREMENTS 10 FAMILIES MEMBER OR NON-MEMBER"):
+                st.markdown(f"#### 1️⃣ HOUSE VISITATION REPORT — `{wk_disp} of {out_month.upper()} {selected_year}`")
+                if is_master and is_all_parish_view:
+                    st.markdown(
+                        render_outreach_master_9parish_green_table_html("hv", out_month, wk_disp, hv_slots_by_p, int(selected_year)),
+                        unsafe_allow_html=True,
+                    )
+                    with st.expander(f"📂 Tingnan ang 10-Slot House Visitation Table ({', '.join(per_parish_green_target_list)} • {out_month} {wk_disp})", expanded=True):
+                        for p_show in per_parish_green_target_list:
+                            st.markdown(
+                                render_outreach_parish_10slot_green_table_html("hv", p_show, out_month, wk_disp, hv_slots_by_p.get(p_show, [])),
+                                unsafe_allow_html=True,
+                            )
+                else:
                     for p_show in active_parishes_list:
                         st.markdown(
                             render_outreach_parish_10slot_green_table_html("hv", p_show, out_month, wk_disp, hv_slots_by_p.get(p_show, [])),
                             unsafe_allow_html=True,
                         )
-            else:
-                for p_show in active_parishes_list:
+
+            # 2️⃣ MISSIONARY WORK & OUTREACH REPORT
+            if out_category in ("Lahat (House Visitation, Missionary Work, Indoctrination & Remarks)", "Missionary Work (Family Names, Mga Pangalan ng Dumalo, Total Tao & Remarks)"):
+                st.markdown(f"#### 2️⃣ MISSIONARY WORK & OUTREACH REPORT — `{wk_disp} of {out_month.upper()} {selected_year}`")
+                if is_master and is_all_parish_view:
                     st.markdown(
-                        render_outreach_parish_10slot_green_table_html("hv", p_show, out_month, wk_disp, hv_slots_by_p.get(p_show, [])),
+                        render_outreach_master_9parish_green_table_html("mw", out_month, wk_disp, mw_slots_by_p, int(selected_year)),
                         unsafe_allow_html=True,
                     )
-
-        # -----------------------------------------------------------------
-        # 2️⃣ MISSIONARY WORK & OUTREACH REPORT (Master 9-Parish Summary + Per-Parish 10-Slot Tables)
-        # -----------------------------------------------------------------
-        if out_category in ("Lahat (House Visitation, Missionary Work, Indoctrination & Remarks)", "Missionary Work (Family Names, Mga Pangalan ng Dumalo, Total Tao & Remarks)"):
-            st.markdown(f"#### 2️⃣ MISSIONARY WORK & OUTREACH REPORT — `{wk_disp} of {out_month.upper()} {selected_year}`")
-            if is_master and is_all_parish_view:
-                st.markdown(
-                    render_outreach_master_9parish_green_table_html("mw", out_month, wk_disp, mw_slots_by_p, int(selected_year)),
-                    unsafe_allow_html=True,
-                )
-                with st.expander(f"📂 Tingnan ang 10-Slot Missionary Work & Outreach Tables ng Bawat Parokya (1. Lipay Norte – 9. Apayao • {out_month} {wk_disp})", expanded=True):
+                    with st.expander(f"📂 Tingnan ang 10-Slot Missionary Work & Outreach Table ({', '.join(per_parish_green_target_list)} • {out_month} {wk_disp})", expanded=True):
+                        for p_show in per_parish_green_target_list:
+                            st.markdown(
+                                render_outreach_parish_10slot_green_table_html("mw", p_show, out_month, wk_disp, mw_slots_by_p.get(p_show, [])),
+                                unsafe_allow_html=True,
+                            )
+                else:
                     for p_show in active_parishes_list:
                         st.markdown(
                             render_outreach_parish_10slot_green_table_html("mw", p_show, out_month, wk_disp, mw_slots_by_p.get(p_show, [])),
                             unsafe_allow_html=True,
                         )
-            else:
-                for p_show in active_parishes_list:
+
+            # 3️⃣ INDOCTRINATION & DISCIPLESHIP REPORT
+            if out_category in ("Lahat (House Visitation, Missionary Work, Indoctrination & Remarks)", "INDOCTRINATION: FAMILY NAME OF A FAMILY UNDER INDOCTRINATION"):
+                st.markdown(f"#### 3️⃣ INDOCTRINATION & DISCIPLESHIP REPORT — `{wk_disp} of {out_month.upper()} {selected_year}`")
+                if is_master and is_all_parish_view:
                     st.markdown(
-                        render_outreach_parish_10slot_green_table_html("mw", p_show, out_month, wk_disp, mw_slots_by_p.get(p_show, [])),
+                        render_outreach_master_9parish_green_table_html("ind", out_month, wk_disp, ind_slots_by_p, int(selected_year)),
                         unsafe_allow_html=True,
                     )
-
-        # -----------------------------------------------------------------
-        # 3️⃣ INDOCTRINATION & DISCIPLESHIP REPORT (Master 9-Parish Summary + Per-Parish 10-Slot Tables)
-        # -----------------------------------------------------------------
-        if out_category in ("Lahat (House Visitation, Missionary Work, Indoctrination & Remarks)", "INDOCTRINATION: FAMILY NAME OF A FAMILY UNDER INDOCTRINATION"):
-            st.markdown(f"#### 3️⃣ INDOCTRINATION & DISCIPLESHIP REPORT — `{wk_disp} of {out_month.upper()} {selected_year}`")
-            if is_master and is_all_parish_view:
-                st.markdown(
-                    render_outreach_master_9parish_green_table_html("ind", out_month, wk_disp, ind_slots_by_p, int(selected_year)),
-                    unsafe_allow_html=True,
-                )
-                with st.expander(f"📂 Tingnan ang 10-Slot Indoctrination Tables ng Bawat Parokya (1. Lipay Norte – 9. Apayao • {out_month} {wk_disp})", expanded=True):
+                    with st.expander(f"📂 Tingnan ang 10-Slot Indoctrination Table ({', '.join(per_parish_green_target_list)} • {out_month} {wk_disp})", expanded=True):
+                        for p_show in per_parish_green_target_list:
+                            st.markdown(
+                                render_outreach_parish_10slot_green_table_html("ind", p_show, out_month, wk_disp, ind_slots_by_p.get(p_show, [])),
+                                unsafe_allow_html=True,
+                            )
+                else:
                     for p_show in active_parishes_list:
                         st.markdown(
                             render_outreach_parish_10slot_green_table_html("ind", p_show, out_month, wk_disp, ind_slots_by_p.get(p_show, [])),
                             unsafe_allow_html=True,
                         )
-            else:
-                for p_show in active_parishes_list:
-                    st.markdown(
-                        render_outreach_parish_10slot_green_table_html("ind", p_show, out_month, wk_disp, ind_slots_by_p.get(p_show, [])),
-                        unsafe_allow_html=True,
-                    )
 
-    if out_category in ("Lahat (House Visitation, Missionary Work, Indoctrination & Remarks)", "Remarks ng House Visitation, Missionary Work & Indoctrination"):
+    # =====================================================================
+    # 5️⃣ 📝 REMARKS SUMMARY TABLE (PINAG-USAPANG PETSA & TEMA SA MONITORING REPORT)
+    # =====================================================================
+    if show_sec_remarks_table:
+        st.divider()
         st.markdown(f"#### 📝 Remarks sa House Visitation, Remarks sa Missionary Work, at Remarks sa Indoctrination ({out_scope_label})")
         out_rem_df = build_multi_week_outreach_remarks_df(out_month, out_weeks_list, out_parish)
         render_record_style_html_table(out_rem_df)
+
+    # =====================================================================
+    # 6️⃣ 🗑️ DELETE RECORD CONTROL & 🔐 ENCODER / VIEWER ACCESS MANAGER
+    # =====================================================================
+    if show_sec_delete_and_access:
+        st.divider()
+        render_encoder_and_viewer_access_manager_panel("outreach_hub")
+        with st.expander("🗑️ Delete Record sa House Visitation, Missionary Work, Indoctrination o Google Drive Sheet Table (Para sa Test / Pagtatama ng Record)", expanded=True):
+            st.caption(
+                "Kung may mali o test record kang gustong tanggalin mula sa **Google Drive Spreadsheet Table** o mula sa **10-Slot Tables**, "
+                "piliin lamang sa ibaba at pindutin ang **🗑️ Delete Record**. Awtomatikong ia-update din nito sa `0` o babawasan ang total sa "
+                "**Google Drive Weekly Report Excel (`PWR. {Month} {Week}.xlsx`)**, **PARISH MONITORING REPORT**, at **Consolidation**!"
+            )
+            del_out_options: list[str] = []
+            del_out_map: dict[str, dict] = {}
+
+            # 1. Options from Google Drive Spreadsheet rows (if any)
+            if drive_outreach_df_raw is not None and not drive_outreach_df_raw.empty:
+                for idx_dr, r_dr in drive_outreach_df_raw.iterrows():
+                    p_raw_d = str(r_dr.get("Parish / Simbahan (Church Name)", "") or "")
+                    loc_raw_d = str(r_dr.get("Lokasyon / Area / Barangay", "") or "")
+                    p_mat_d = _match_parish_from_outreach_sheet(p_raw_d, loc_raw_d, "LIPAY NORTE PARISH")
+                    if p_mat_d == "HONGKONG PARISH":
+                        continue
+                    if not is_all_parish_view and not normalize_parish_match(p_mat_d, out_parish):
+                        continue
+                    act_dt_d = (
+                        str(r_dr.get("Petsa ng Gawain (Date of Activity)", "") or "")
+                        or str(r_dr.get("Date (House Visitation)", "") or "")
+                        or str(r_dr.get("Date (Missionary Work)", "") or "")
+                        or str(r_dr.get("Timestamp", "") or "")
+                    )
+                    m_d, w_d, _, short_d = _resolve_month_week_year_from_outreach_date(act_dt_d, out_month, eff_w_drive, selected_year)
+                    act_t_d = str(r_dr.get("Type of Activity", "") or "Outreach")
+                    who_d = (
+                        str(r_dr.get("Pangalan ng Pamilya / Indibidwal na Binisita", "") or "")
+                        or str(r_dr.get("Pangalan ng Bagong Contact / Prospect (Contact Name)", "") or "")
+                        or str(r_dr.get("Pangalan ng Candidate / Estudyante (Candidate Name)", "") or "")
+                        or str(r_dr.get("Pangalan ng Nag-uulat (Worker / Priest / Volunteer Name)", "") or "-")
+                    )
+                    rsig_d = str(r_dr.get("_row_sig", "") or "") or "|".join([
+                        str(r_dr.get("Timestamp", "") or ""),
+                        p_raw_d,
+                        act_t_d,
+                        str(r_dr.get("Pangalan ng Pamilya / Indibidwal na Binisita", "") or ""),
+                        str(r_dr.get("Pangalan ng Bagong Contact / Prospect (Contact Name)", "") or ""),
+                        str(r_dr.get("Pangalan ng Candidate / Estudyante (Candidate Name)", "") or ""),
+                    ]).strip()
+                    lbl_dr = f"🗑️ [Google Drive Sheet Row #{idx_dr + 1}] {p_mat_d} • {m_d} ({w_d}, {short_d}) — {act_t_d}: {who_d}"
+                    del_out_options.append(lbl_dr)
+                    del_out_map[lbl_dr] = {
+                        "parish": p_mat_d,
+                        "month": m_d,
+                        "week": w_d,
+                        "category": "ALL",
+                        "slot_no": None,
+                        "drive_sig": rsig_d,
+                    }
+
+            # 2. Options from saved Weekly Monitoring DB records (per slot, per category, and full week)
+            for p_scan in active_parishes_list:
+                for m_scan in MONTHS_2027:
+                    for w_scan in WEEKS_2027:
+                        rk_scan = f"{p_scan.upper()}__{m_scan.upper()}__{w_scan}"
+                        rec_scan = db_live.get(rk_scan, {})
+                        if not has_submitted_outreach_record(rec_scan):
+                            continue
+                        for cat_code, cat_title in [
+                            ("hv", "1️⃣ House Visitation"),
+                            ("mw", "2️⃣ Missionary Work"),
+                            ("ind", "3️⃣ Indoctrination"),
+                        ]:
+                            slots_cat = get_parish_outreach_10slots_from_record(rec_scan, p_scan, m_scan, w_scan, cat_code)
+                            active_slots_cat = [
+                                s for s in slots_cat
+                                if (int(s.get("families", 0) or 0) > 0 or int(s.get("people", 0) or 0) > 0 or s.get("names") or s.get("remarks"))
+                            ]
+                            for s_act in active_slots_cat:
+                                sl_lbl = (
+                                    f"🗑️ [{cat_title} — Slot #{s_act['slot_no']}] {p_scan} • {m_scan} 2027 ({w_scan}) — "
+                                    f"Pamilya: {s_act['families']} | Tao: {s_act['people']} | Pangalan: {s_act['names'] or '-'}"
+                                )
+                                del_out_options.append(sl_lbl)
+                                del_out_map[sl_lbl] = {
+                                    "parish": p_scan,
+                                    "month": m_scan,
+                                    "week": w_scan,
+                                    "category": cat_code,
+                                    "slot_no": int(s_act["slot_no"]),
+                                    "drive_sig": "",
+                                }
+                            if active_slots_cat:
+                                cat_all_lbl = f"🗑️ [Buong {cat_title} — Lahat ng 10 Slots] {p_scan} • {m_scan} 2027 ({w_scan})"
+                                del_out_options.append(cat_all_lbl)
+                                del_out_map[cat_all_lbl] = {
+                                    "parish": p_scan,
+                                    "month": m_scan,
+                                    "week": w_scan,
+                                    "category": cat_code,
+                                    "slot_no": None,
+                                    "drive_sig": "",
+                                }
+                        wk_all_lbl = f"🗑️ [Buong Linggo — Lahat ng House Visitation, Missionary Work & Indoctrination] {p_scan} • {m_scan} 2027 ({w_scan})"
+                        del_out_options.append(wk_all_lbl)
+                        del_out_map[wk_all_lbl] = {
+                            "parish": p_scan,
+                            "month": m_scan,
+                            "week": w_scan,
+                            "category": "ALL",
+                            "slot_no": None,
+                            "drive_sig": "",
+                        }
+
+            if del_out_options:
+                d_col1, d_col2 = st.columns([2.5, 1.1])
+                with d_col1:
+                    sel_del_out_lbl = st.selectbox(
+                        "Pumili ng Outreach Record / Slot / Google Drive Sheet Row na Nais Burahin:",
+                        del_out_options,
+                        key="outreach_delete_record_selector",
+                    )
+                with d_col2:
+                    st.markdown("<div style='height:26px;'></div>", unsafe_allow_html=True)
+                    _del_out_disabled = is_viewer_only_out or is_encoder_only_out
+                    if st.button(
+                        "🔒 Delete Locked (Para sa Parish Leader / Master Admin)" if _del_out_disabled else "🗑️ Delete Selected Record",
+                        type="primary",
+                        use_container_width=True,
+                        disabled=_del_out_disabled,
+                        key="btn_delete_outreach_record_now",
+                    ):
+                        d_info = del_out_map[sel_del_out_lbl]
+                        _, d_msg = delete_outreach_record_and_sync(
+                            parish_name=d_info["parish"],
+                            month_name=d_info["month"],
+                            week_name=d_info["week"],
+                            category_key=d_info["category"],
+                            slot_no=d_info["slot_no"],
+                            delete_drive_row_sig=d_info["drive_sig"],
+                        )
+                        st.session_state["pwr_form_rev"] = st.session_state.get("pwr_form_rev", 0) + 1
+                        st.success(f"✅ {d_msg}")
+                        time.sleep(0.1)
+                        st.rerun()
+            else:
+                st.caption("Wala pang naka-save na Outreach record para sa napiling parokya.")
 
 
 # =====================================================================
