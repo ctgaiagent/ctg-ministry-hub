@@ -1080,13 +1080,16 @@ class TestUINavigationRedesign(unittest.TestCase):
         self.assertIn("def is_transferred_parish_record(", app_src)
         self.assertIn("def load_transferred_sheet_members(", app_src)
 
-        # 3. Verify DEVOTIONAL DASHBOARD is below INACTIVE ATTENDANCE in sidebar & excluded for Hongkong Parish
+        # 3. Verify VISITOR & INACTIVE ATTENDANCE is a single combined button and DEVOTIONAL DASHBOARD is right below it
         self.assertEqual(PAGE_ID_TO_APP_MODE.get("devotional_dashboard"), "📖 Devotional Dashboard")
         master_groups = get_role_navigation_groups(user_role="Master Admin", login_role="Master Admin")
         grp1_ids = [it["page_id"] for it in master_groups[0]["items"]]
-        self.assertIn("inactive_attendance", grp1_ids)
+        grp1_labels = {it["page_id"]: it["label"] for it in master_groups[0]["items"]}
+        self.assertIn("visitor_attendance", grp1_ids)
+        self.assertNotIn("inactive_attendance", grp1_ids)
+        self.assertEqual(grp1_labels["visitor_attendance"], "VISITOR & INACTIVE ATTENDANCE")
         self.assertIn("devotional_dashboard", grp1_ids)
-        self.assertEqual(grp1_ids.index("devotional_dashboard"), grp1_ids.index("inactive_attendance") + 1)
+        self.assertEqual(grp1_ids.index("devotional_dashboard"), grp1_ids.index("visitor_attendance") + 1)
 
         ui_components._BARE_SESSION_STATE["assigned_parish"] = "HONGKONG PARISH"
         hk_groups = get_role_navigation_groups(user_role="Parish Leader", login_role="Parish Leader")
