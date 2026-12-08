@@ -1,7 +1,13 @@
-venv/
-.env
 __pycache__/
-*.log
+*.py[cod]
 .DS_Store
-*.xlsx
+.pytest_cache/
+venv/
+.venv/
+2027_blank_folders_build/
+
+.env
+.env.*
 .streamlit/secrets.toml
+streamlit.log
+*.log
