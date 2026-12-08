@@ -292,10 +292,24 @@ class AuthService:
         except Exception:
             return False, None
 
-        acc = self.db.fetch_one(
-            "SELECT account_id, username, full_name, email, role, assigned_parish, is_active FROM baptismal_accounts WHERE account_id = %s",
-            (acc_id,),
-        )
+        try:
+            acc = self.db.fetch_one(
+                "SELECT account_id, username, full_name, email, role, assigned_parish, is_active FROM baptismal_accounts WHERE account_id = %s",
+                (acc_id,),
+            )
+        except Exception as _db_err:
+            if "no such table" in str(_db_err).lower() or "operationalerror" in type(_db_err).__name__.lower():
+                try:
+                    from .migrations import run_migrations
+                    run_migrations(self.db)
+                    acc = self.db.fetch_one(
+                        "SELECT account_id, username, full_name, email, role, assigned_parish, is_active FROM baptismal_accounts WHERE account_id = %s",
+                        (acc_id,),
+                    )
+                except Exception:
+                    return False, None
+            else:
+                raise
         if not acc or not int(acc.get("is_active", 0)):
             return False, None
         if is_excluded_parish(acc.get("assigned_parish", "")):

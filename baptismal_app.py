@@ -77,7 +77,7 @@ from baptismal.security_crypto import (
 from baptismal.temporary_access import TemporaryAccessService
 from baptismal.validation import escape_html_text, validate_uploaded_file
 
-_BAP_SERVICES_VERSION = "2026-12-06-v7-templates-drive-sync"
+_BAP_SERVICES_VERSION = "2026-12-08-v8-final-auto-heal"
 
 
 @st.cache_resource
