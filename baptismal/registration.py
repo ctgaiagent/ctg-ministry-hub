@@ -370,6 +370,37 @@ class RegistrationService:
         uploaded_drive_ids: List[str] = []
         workbook_status = initial_wb_status
         if is_master and sync_to_drive_excel:
+            # Also index directly into local historical_records so it appears immediately in OVERALL BAPTISMAL CERTIFICATE LIST search
+            try:
+                self.db.execute(
+                    """
+                    INSERT OR REPLACE INTO historical_records (
+                        record_id, book_name, sheet_name, row_number, parish,
+                        name_of_child, date_of_baptism, year_of_baptism,
+                        name_of_father, name_of_mother, officiating_priest,
+                        page_number, payload_json, created_at, updated_at
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        record_id,
+                        str(clean_payload.get("Book Number") or ws_name),
+                        ws_name,
+                        0,
+                        clean_payload["Parish"],
+                        clean_payload["Name of the Child"],
+                        clean_payload["Date of Baptism"],
+                        bap_year,
+                        clean_payload["Name of the Father"],
+                        clean_payload["Name of the Mother"],
+                        clean_payload["Officiating Priest"],
+                        str(clean_payload.get("Page Number") or ""),
+                        json.dumps(clean_payload, ensure_ascii=False),
+                        now_iso,
+                        now_iso,
+                    ),
+                )
+            except Exception:
+                pass
             uploaded_drive_ids, workbook_status = self._push_images_and_encode_to_drive(
                 actor_account_id, record_id, bap_year, ws_name, clean_payload, validated_imgs
             )

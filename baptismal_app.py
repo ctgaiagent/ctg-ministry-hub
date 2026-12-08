@@ -1049,6 +1049,24 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
         c5.metric("Matched Images", stats["matched_images"])
         c6.metric("Unmatched / Pending Images", stats["unmatched_images"])
 
+        st.divider()
+        st.markdown("#### 💍 Marriage Records & Certificates Overview (3. Sacramental Certificates)")
+        try:
+            from marriage.records import ensure_marriage_tables, get_marriage_dashboard_metrics
+            ensure_marriage_tables(svc["db"])
+            _mar_dash_m = get_marriage_dashboard_metrics(svc["db"], actor=current_user)
+        except Exception:
+            _mar_dash_m = {"total_records": 0, "with_scanned_images": 0, "generated_certificates": 0}
+        mc_d1, mc_d2, mc_d3, mc_d4 = st.columns([1, 1, 1, 1.3])
+        mc_d1.metric("💍 Total Marriage Records", int(_mar_dash_m.get("total_records", 0)))
+        mc_d2.metric("🖼️ Scanned Marriage JPEGs", int(_mar_dash_m.get("with_scanned_images", 0)))
+        mc_d3.metric("📜 Generated Marriage Certs", int(_mar_dash_m.get("generated_certificates", 0)))
+        with mc_d4:
+            st.write("")
+            if st.button("💍 Buksan ang Marriage Certificates", type="primary", use_container_width=True, key="bap_dash_open_marriage_btn"):
+                st.session_state["current_nav_page"] = "💍 Marriage Records & Certificates"
+                st.rerun()
+
         col_b, col_p, col_y = st.columns(3)
         with col_b:
             st.subheader("Records by Book")
@@ -1610,7 +1628,7 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
             if m_reg_submit:
                 img_list = [{"bytes": uf.read(), "filename": uf.name, "mime_type": uf.type or "image/jpeg"} for uf in (up_imgs or [])]
                 try:
-                    res = reg_svc.register_new_baptism(account_id, payload, uploaded_images=img_list, sync_to_drive_excel=sync_drive)
+                    res = reg_svc.register_new_baptism(account_id, payload, uploaded_images=img_list, sync_to_drive_excel=True)
                     cert_auto_res = None
                     if auto_gen_cert_drive:
                         cert_auto_res = cert_svc.generate_certificate(

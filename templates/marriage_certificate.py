@@ -483,8 +483,15 @@ def render_marriage_certificate_html_preview(
         f"<td style='padding:5px 8px;color:#0F172A;border-bottom:1px dotted #CBD5E1;font-weight:600;font-size:0.86rem;'>{v}</td></tr>"
         for l, v in items
     )
+    _is_land_mpv = str(orientation or "Portrait").strip().lower() == "landscape"
+    _a4_mdim_css = (
+        "max-width:1050px;min-height:742px;aspect-ratio:297/210;"
+        if _is_land_mpv
+        else "max-width:794px;min-height:1123px;aspect-ratio:210/297;"
+    )
     return f"""
-    <div style="background:{bg_hex};border:4px double {pri_hex};outline:2px solid {acc_hex};outline-offset:-8px;border-radius:10px;padding:22px 26px;color:#0F172A;font-family:'Times New Roman',Georgia,serif;margin:10px 0;">
+    <div style="background:#0F172A;padding:18px 12px;border-radius:12px;margin:10px 0;">
+    <div style="{_a4_mdim_css}width:100%;margin:0 auto;box-sizing:border-box;display:flex;flex-direction:column;justify-content:space-between;background:{bg_hex};border:4px double {pri_hex};outline:2px solid {acc_hex};outline-offset:-10px;border-radius:4px;padding:34px 38px;color:#0F172A;font-family:'Times New Roman',Georgia,serif;box-shadow:0 10px 30px rgba(0,0,0,0.45);">
         <div style="display:flex;justify-content:space-between;font-family:Arial,sans-serif;font-size:0.72rem;color:#475569;margin-bottom:6px;">
             <span>🎨 <b>Active Template:</b> {_hm.escape(tpl_label)}</span>
             <span>📐 <b>Layout:</b> A4 {_hm.escape(orientation.upper())}</span>
@@ -503,5 +510,6 @@ def render_marriage_certificate_html_preview(
             <div style="text-align:center;width:20%;"><div style="border:2px solid {acc_hex};border-radius:50%;width:60px;height:60px;margin:0 auto;display:flex;flex-direction:column;justify-content:center;align-items:center;color:{acc_hex};font-weight:800;font-size:0.60rem;"><span>OFFICIAL</span><span>CTG SEAL</span></div></div>
             <div style="text-align:center;width:38%;"><div style="font-family:Georgia,serif;font-style:italic;font-weight:700;font-size:1.0rem;color:{pri_hex};">CTG Registrar</div><div style="border-top:1.5px solid {pri_hex};padding-top:3px;font-weight:700;font-size:0.78rem;color:{pri_hex};">Master Admin / Church Registrar</div></div>
         </div>
+    </div>
     </div>
     """

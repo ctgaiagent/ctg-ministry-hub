@@ -1,5 +1,5 @@
 # pyright: reportUnusedVariable=false, reportUnusedImport=false, reportUnusedFunction=false, reportUnusedClass=false, reportUnreachable=false, reportGeneralTypeIssues=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportOptionalCall=false, reportOptionalIterable=false, reportOptionalContextManager=false, reportOptionalOperand=false, reportArgumentType=false, reportAssignmentType=false, reportReturnType=false, reportIndexIssue=false, reportOperatorIssue=false, reportCallIssue=false, reportAttributeAccessIssue=false, reportMissingImports=false, reportMissingModuleSource=false
-CTG_BUILD_RELEASE_VERSION = "v37_FINAL_2027_fix3"
+CTG_BUILD_RELEASE_VERSION = "v37_FINAL_2027_fix4"
 """
 ================================================================================
 ⛪ CHURCH OF THE TEMPLE OF GOD (CTG) — MINISTRY OPERATIONS & MONITORING HUB
@@ -204,9 +204,8 @@ load_dotenv()
 # ==========================================
 def find_logo_file():
     preferred_names = [
-        "logo.png", "logo.jpg", "logo.jpeg",
-        "ctg_logo.png", "ctg_logo.jpg", "ctg_logo.jpeg",
-        "ctg.png", "ctg.jpg", "icon.png"
+        "logo.jpg", "logo.jpeg", "logo.png", "logo.pg",
+        "ctg_logo.jpg", "ctg_logo.jpeg", "ctg.png", "ctg.jpg", "icon.png"
     ]
     for name in preferred_names:
         if os.path.exists(name):
@@ -20387,6 +20386,17 @@ def render_weekly_report_page():
                             with st.expander(f"📖 Devotional & Prayer Meeting Log — {p_item} ({m_disp} {selected_year} • {wk_pair})", expanded=has_submitted_devotional_record(_dev_rec_t4)):
                                 st.markdown(
                                     render_devotional_green_log_table_html(p_item, m_disp, wk_pair, _dev_slots_t4),
+                                    unsafe_allow_html=True,
+                                )
+                        _hv_t4 = get_parish_outreach_10slots_from_record(_dev_rec_t4, p_item, m_disp, wk_pair, "hv")
+                        _mw_t4 = get_parish_outreach_10slots_from_record(_dev_rec_t4, p_item, m_disp, wk_pair, "mw")
+                        _ind_t4 = get_parish_outreach_10slots_from_record(_dev_rec_t4, p_item, m_disp, wk_pair, "ind")
+                        if has_submitted_outreach_record(_dev_rec_t4) or len(parishes_to_show_d) == 1:
+                            with st.expander(f"📊 Summary ng House Visitation, Missionary Work, Indoctrination & Buong Remarks — {p_item} ({m_disp} {selected_year} • {wk_pair})", expanded=has_submitted_outreach_record(_dev_rec_t4)):
+                                st.markdown(
+                                    render_outreach_full_summary_and_readable_remarks_html(
+                                        p_item, m_disp, wk_pair, int(selected_year), _hv_t4, _mw_t4, _ind_t4
+                                    ),
                                     unsafe_allow_html=True,
                                 )
             st.divider()

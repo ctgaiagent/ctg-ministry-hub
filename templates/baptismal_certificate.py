@@ -605,8 +605,15 @@ def render_baptismal_certificate_html_preview(
     )
     sub_color = acc_hex if t_key == "TEMPLATE_2_EMERALD_SANCTUARY" else "#334155"
 
+    _is_land_pv = str(orientation or "portrait").strip().lower() == "landscape"
+    _a4_dim_css = (
+        "max-width:1050px;min-height:742px;aspect-ratio:297/210;"
+        if _is_land_pv
+        else "max-width:794px;min-height:1123px;aspect-ratio:210/297;"
+    )
     return f"""
-    <div style="background:{bg_hex};border:4px double {pri_hex};outline:2px solid {acc_hex};outline-offset:-8px;border-radius:10px;padding:22px 26px;color:#0F172A;font-family:'Times New Roman',Georgia,serif;box-shadow:0 6px 20px rgba(15,23,42,0.18);margin:10px 0;">
+    <div style="background:#0F172A;padding:18px 12px;border-radius:12px;margin:10px 0;">
+    <div style="{_a4_dim_css}width:100%;margin:0 auto;box-sizing:border-box;display:flex;flex-direction:column;justify-content:space-between;background:{bg_hex};border:4px double {pri_hex};outline:2px solid {acc_hex};outline-offset:-10px;border-radius:4px;padding:34px 38px;color:#0F172A;font-family:'Times New Roman',Georgia,serif;box-shadow:0 10px 30px rgba(0,0,0,0.45);">
         <div style="display:flex;justify-content:space-between;align-items:center;font-family:Arial,sans-serif;font-size:0.72rem;color:#475569;margin-bottom:6px;">
             <span>🎨 <b>Active Template:</b> {_html_mod.escape(tpl_label)}</span>
             <span>📐 <b>Layout:</b> {_html_mod.escape(orientation.upper())}</span>
@@ -646,12 +653,14 @@ def render_baptismal_certificate_html_preview(
                 </div>
             </div>
             <div style="text-align:center;width:36%;">
+                <div style="font-family:Georgia,serif;font-style:italic;font-weight:700;font-size:1.0rem;color:{pri_hex};margin-bottom:2px;">CTG Archivist</div>
                 <div style="font-weight:700;font-size:0.85rem;color:#0F172A;min-height:18px;">CTG Baptismal Archivist</div>
                 <div style="border-top:1.5px solid {pri_hex};padding-top:4px;font-weight:700;font-size:0.80rem;color:{pri_hex};">
                     Master Admin / Archivist
                 </div>
             </div>
         </div>
+    </div>
     </div>
     """
 
