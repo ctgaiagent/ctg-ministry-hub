@@ -77,7 +77,7 @@ from baptismal.security_crypto import (
 from baptismal.temporary_access import TemporaryAccessService
 from baptismal.validation import escape_html_text, validate_uploaded_file
 
-_BAP_SERVICES_VERSION = "2026-12-08-v8-final-auto-heal"
+_BAP_SERVICES_VERSION = "2026-12-08-v9-sacramental-login-fix"
 
 
 @st.cache_resource
@@ -124,11 +124,27 @@ def _resolve_or_provision_hub_synced_user(auth_svc: AuthService, is_master: bool
     cache_key = "MASTER" if is_master else f"PARISH::{parish_name.strip().upper()}"
     if cache_key in _PROVISIONED_USERS_MEMO:
         cached = dict(_PROVISIONED_USERS_MEMO[cache_key])
-        cached["authenticated_at"] = now_iso
-        return cached
-    master_row = auth_svc.db.fetch_one(
-        "SELECT * FROM baptismal_accounts WHERE role = 'Master Admin' AND is_active = 1 LIMIT 1"
-    )
+        try:
+            _chk = auth_svc.db.fetch_one(
+                "SELECT account_id FROM baptismal_accounts WHERE account_id = %s AND is_active = 1",
+                (cached.get("account_id", ""),),
+            )
+            if _chk:
+                cached["authenticated_at"] = now_iso
+                return cached
+        except Exception:
+            pass
+        _PROVISIONED_USERS_MEMO.pop(cache_key, None)
+
+    try:
+        master_row = auth_svc.db.fetch_one(
+            "SELECT * FROM baptismal_accounts WHERE role = 'Master Admin' AND is_active = 1 LIMIT 1"
+        )
+    except Exception:
+        run_migrations(auth_svc.db)
+        master_row = auth_svc.db.fetch_one(
+            "SELECT * FROM baptismal_accounts WHERE role = 'Master Admin' AND is_active = 1 LIMIT 1"
+        )
     if not master_row:
         m_id = auth_svc.create_account(
             username=MASTER_ADMIN_BAPTISMAL_USERNAME,
@@ -894,6 +910,7 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
             if st.form_submit_button("Sign In to CTG BAPTISMAL RECORDS", type="primary"):
                 u_clean = str(in_u or "").strip().lower()
                 if u_clean == MASTER_ADMIN_BAPTISMAL_USERNAME and verify_password_pbkdf2(in_p, MASTER_ADMIN_BAPTISMAL_PW_HASH):
+                    _PROVISIONED_USERS_MEMO.pop("MASTER", None)
                     master_obj = _resolve_or_provision_hub_synced_user(auth_svc, is_master=True)
                     st.session_state["bap_auth_user"] = master_obj
                     st.session_state["bap_master_authenticated"] = True

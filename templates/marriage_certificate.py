@@ -54,8 +54,8 @@ def _find_default_logo_path(explicit_path: str = "") -> str:
         return explicit_path
     mod_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     for cand in (
-        "ctg_logo.png",
         "logo.png",
+        "logo.jpg",
         os.path.join(mod_root, "ctg_logo.png"),
         os.path.join(mod_root, "logo.png"),
     ):

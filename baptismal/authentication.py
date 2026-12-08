@@ -310,12 +310,23 @@ class AuthService:
                     return False, None
             else:
                 raise
+        if not acc:
+            _sess_u = str(session_user.get("username") or "").strip().lower()
+            if _sess_u:
+                try:
+                    acc = self.db.fetch_one(
+                        "SELECT account_id, username, full_name, email, role, assigned_parish, is_active FROM baptismal_accounts WHERE lower(username) = %s AND is_active = 1 LIMIT 1",
+                        (_sess_u,),
+                    )
+                except Exception:
+                    acc = None
         if not acc or not int(acc.get("is_active", 0)):
             return False, None
         if is_excluded_parish(acc.get("assigned_parish", "")):
             return False, None
         return True, {
             **session_user,
+            "account_id": acc["account_id"],
             "role": acc["role"],
             "assigned_parish": acc.get("assigned_parish", ""),
             "username": acc["username"],

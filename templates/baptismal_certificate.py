@@ -191,7 +191,7 @@ def render_baptismal_certificate_pdf(
     orientation: str = "portrait",
     custom_heading: str = "CERTIFICATE OF BAPTISM",
     custom_wording: str = "This is to certify that the person named below received the Sacrament of Christian Baptism according to the rites of the Church of the Temple of God.",
-    logo_path: str = "ctg_logo.png",
+    logo_path: str = "logo.png",
     blank_marker: str = "____________________________",
     template_key: str = "TEMPLATE_1_CLASSIC_GOLD_NAVY",
     custom_bg_image_bytes: bytes = b"",
@@ -283,7 +283,7 @@ def render_baptismal_certificate_pdf(
     _resolved_logo = logo_path
     if not (_resolved_logo and os.path.exists(_resolved_logo)):
         _mod_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        for _cand in ("ctg_logo.png", "logo.png", os.path.join(_mod_root, "ctg_logo.png"), os.path.join(_mod_root, "logo.png")):
+        for _cand in ("logo.png", "logo.jpg", os.path.join(_mod_root, "logo.png"), os.path.join(_mod_root, "logo.jpg")):
             if os.path.exists(_cand):
                 _resolved_logo = _cand
                 break

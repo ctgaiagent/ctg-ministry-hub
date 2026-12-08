@@ -23,7 +23,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 def _load_logo_rgba() -> Image.Image:
     mod_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    for cand in ("ctg_logo.png", "logo.png", os.path.join(mod_root, "ctg_logo.png"), os.path.join(mod_root, "logo.png")):
+    for cand in ("logo.png", "logo.jpg", os.path.join(mod_root, "logo.png"), os.path.join(mod_root, "logo.jpg")):
         if os.path.exists(cand):
             try:
                 return Image.open(cand).convert("RGBA")
