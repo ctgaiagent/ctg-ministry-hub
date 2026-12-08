@@ -1,5 +1,5 @@
 # pyright: reportUnusedVariable=false, reportUnusedImport=false, reportUnusedFunction=false, reportUnusedClass=false, reportUnreachable=false, reportGeneralTypeIssues=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportOptionalCall=false, reportOptionalIterable=false, reportOptionalContextManager=false, reportOptionalOperand=false, reportArgumentType=false, reportAssignmentType=false, reportReturnType=false, reportIndexIssue=false, reportOperatorIssue=false, reportCallIssue=false, reportAttributeAccessIssue=false, reportMissingImports=false, reportMissingModuleSource=false
-CTG_BUILD_RELEASE_VERSION = "v37_FINAL_2027_fix5"
+CTG_BUILD_RELEASE_VERSION = "v37_FINAL_2027_fix6"
 """
 ================================================================================
 ⛪ CHURCH OF THE TEMPLE OF GOD (CTG) — MINISTRY OPERATIONS & MONITORING HUB
@@ -20332,18 +20332,7 @@ def render_weekly_report_page():
                 with vis_col_t4:
                     st.markdown("**👋 VISITORS ATTENDANCE (`VISITORS` — Cols S–Z sa Google Drive Excel)**")
                     st.dataframe(mem_meta.get("visitors_df", pd.DataFrame()), use_container_width=True, hide_index=True)
-                if "HONG" not in focused_parish_for_sheets.upper():
-                    _dev_rec_mw = db_live.get(make_weekly_report_key(focused_parish_for_sheets, m_disp, mw_item), {})
-                    _dev_slots_mw = _normalize_7_devotional_slots_for_parish(
-                        _dev_rec_mw.get("devotion_slots") or [], focused_parish_for_sheets, m_disp, mw_item
-                    )
-                    st.markdown(
-                        f"**📖 Devotional & Prayer Meeting Record sa Parish Weekly Report — `{focused_parish_for_sheets}` ({m_disp} {selected_year} • {mw_item})**"
-                    )
-                    st.markdown(
-                        render_devotional_green_log_table_html(focused_parish_for_sheets, m_disp, mw_item, _dev_slots_mw),
-                        unsafe_allow_html=True,
-                    )
+
 
             st.divider()
 
@@ -20379,15 +20368,7 @@ def render_weekly_report_page():
                     st.dataframe(df_post_p, use_container_width=True, hide_index=True)
                     if "HONG" not in p_item.upper():
                         _dev_rec_t4 = db_live.get(make_weekly_report_key(p_item, m_disp, wk_pair), {})
-                        if has_submitted_devotional_record(_dev_rec_t4) or len(parishes_to_show_d) == 1:
-                            _dev_slots_t4 = _normalize_7_devotional_slots_for_parish(
-                                _dev_rec_t4.get("devotion_slots") or [], p_item, m_disp, wk_pair
-                            )
-                            with st.expander(f"📖 Devotional & Prayer Meeting Log — {p_item} ({m_disp} {selected_year} • {wk_pair})", expanded=has_submitted_devotional_record(_dev_rec_t4)):
-                                st.markdown(
-                                    render_devotional_green_log_table_html(p_item, m_disp, wk_pair, _dev_slots_t4),
-                                    unsafe_allow_html=True,
-                                )
+
                         if has_submitted_outreach_record(_dev_rec_t4) or len(parishes_to_show_d) == 1:
                             _hv_t4 = get_parish_outreach_10slots_from_record(_dev_rec_t4, p_item, m_disp, wk_pair, "hv")
                             _mw_t4 = get_parish_outreach_10slots_from_record(_dev_rec_t4, p_item, m_disp, wk_pair, "mw")
@@ -22684,13 +22665,16 @@ def render_outreach_visitation_missionary_page():
 # =====================================================================
 nav_options = list(PAGE_ID_TO_APP_MODE.values())
 if st.session_state.user_role != "Master Admin":
-    nav_options = [m for m in nav_options if m not in (
-        "💍 Marriage Records & Certificates",
+    _is_hk_nav = "HONG" in str(st.session_state.get("assigned_parish") or st.session_state.get("login_parish") or "").upper()
+    _blocked_nav_pages = [
         "📈 Live Activity & Update Dashboard",
         "🛡️ Master Admin Controller & Approval Queue",
         "🗄️ Data Management",
         "📢 Announcement Broadcaster",
-    )]
+    ]
+    if _is_hk_nav:
+        _blocked_nav_pages.append("💍 Marriage Records & Certificates")
+    nav_options = [m for m in nav_options if m not in _blocked_nav_pages]
 
 if "current_nav_page" not in st.session_state or st.session_state["current_nav_page"] not in nav_options:
     st.session_state["current_nav_page"] = PAGE_ID_TO_APP_MODE["home_overview"]
