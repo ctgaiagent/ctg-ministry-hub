@@ -1,5 +1,5 @@
 # pyright: reportUnusedVariable=false, reportUnusedImport=false, reportUnusedFunction=false, reportUnusedClass=false, reportUnreachable=false, reportGeneralTypeIssues=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportOptionalCall=false, reportOptionalIterable=false, reportOptionalContextManager=false, reportOptionalOperand=false, reportArgumentType=false, reportAssignmentType=false, reportReturnType=false, reportIndexIssue=false, reportOperatorIssue=false, reportCallIssue=false, reportAttributeAccessIssue=false, reportMissingImports=false, reportMissingModuleSource=false
-CTG_BUILD_RELEASE_VERSION = "v37_FINAL_2027_fix4"
+CTG_BUILD_RELEASE_VERSION = "v37_FINAL_2027_fix5"
 """
 ================================================================================
 ⛪ CHURCH OF THE TEMPLE OF GOD (CTG) — MINISTRY OPERATIONS & MONITORING HUB
@@ -20388,14 +20388,20 @@ def render_weekly_report_page():
                                     render_devotional_green_log_table_html(p_item, m_disp, wk_pair, _dev_slots_t4),
                                     unsafe_allow_html=True,
                                 )
-                        _hv_t4 = get_parish_outreach_10slots_from_record(_dev_rec_t4, p_item, m_disp, wk_pair, "hv")
-                        _mw_t4 = get_parish_outreach_10slots_from_record(_dev_rec_t4, p_item, m_disp, wk_pair, "mw")
-                        _ind_t4 = get_parish_outreach_10slots_from_record(_dev_rec_t4, p_item, m_disp, wk_pair, "ind")
                         if has_submitted_outreach_record(_dev_rec_t4) or len(parishes_to_show_d) == 1:
+                            _hv_t4 = get_parish_outreach_10slots_from_record(_dev_rec_t4, p_item, m_disp, wk_pair, "hv")
+                            _mw_t4 = get_parish_outreach_10slots_from_record(_dev_rec_t4, p_item, m_disp, wk_pair, "mw")
+                            _ind_t4 = get_parish_outreach_10slots_from_record(_dev_rec_t4, p_item, m_disp, wk_pair, "ind")
                             with st.expander(f"📊 Summary ng House Visitation, Missionary Work, Indoctrination & Buong Remarks — {p_item} ({m_disp} {selected_year} • {wk_pair})", expanded=has_submitted_outreach_record(_dev_rec_t4)):
                                 st.markdown(
                                     render_outreach_full_summary_and_readable_remarks_html(
-                                        p_item, m_disp, wk_pair, int(selected_year), _hv_t4, _mw_t4, _ind_t4
+                                        p_item,
+                                        m_disp,
+                                        wk_pair,
+                                        _hv_t4,
+                                        _mw_t4,
+                                        _ind_t4,
+                                        str(_dev_rec_t4.get("outreach_general_remarks", "") or ""),
                                     ),
                                     unsafe_allow_html=True,
                                 )
@@ -21728,7 +21734,7 @@ def render_outreach_full_summary_and_readable_remarks_html(
 
     def _active_slots(slots_list: list[dict]) -> list[dict]:
         return [
-            s for s in (slots_list or [])
+            s for s in (slots_list if isinstance(slots_list, list) else []) if isinstance(s, dict)
             if (int(s.get("families", 0) or 0) > 0 or int(s.get("people", 0) or 0) > 0 or str(s.get("names", "") or "").strip() or str(s.get("remarks", "") or "").strip())
         ]
 

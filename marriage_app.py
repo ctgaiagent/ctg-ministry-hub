@@ -287,8 +287,27 @@ def _render_parish_leader_marriage_dashboard(parish_name: str, db: Any, drive_mg
         unsafe_allow_html=True,
     )
 
+    # Ensure marriage_certificate_requests table exists for Parish Leader Admin requests (same workflow as Baptismal)
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS marriage_certificate_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            request_id TEXT UNIQUE NOT NULL,
+            parish TEXT NOT NULL,
+            husband_name TEXT NOT NULL,
+            wife_name TEXT NOT NULL,
+            date_of_marriage TEXT DEFAULT '',
+            purpose TEXT DEFAULT '',
+            requested_by TEXT DEFAULT '',
+            status TEXT DEFAULT 'Pending',
+            created_at TEXT NOT NULL
+        )
+        """
+    )
+
     p_tabs = st.tabs([
-        "✍️ Encode New Marriage & Live A4 Certificate Preview",
+        "✍️ Submit New Marriage & Live A4 Certificate Preview",
+        "📨 Request Official Marriage Certificate",
         "📂 Mga Marriage Records ng Parokya",
     ])
 
@@ -425,6 +444,54 @@ def _render_parish_leader_marriage_dashboard(parish_name: str, db: Any, drive_mg
             _render_inline_pdf_print_component(_pl_pdf, label=f"Print Marriage Certificate ({_cid_pv})")
 
     with p_tabs[1]:
+        st.markdown(f"#### 📨 Request Official Marriage Certificate — {escape_html_text(norm_p)}")
+        st.caption("Mag-submit ng opisyal na Marriage Certificate Request sa Master Admin (katulad ng Baptismal Certificate Requests).")
+        with st.form("pl_marriage_cert_request_form", clear_on_submit=True):
+            rq_c1, rq_c2 = st.columns(2)
+            with rq_c1:
+                rq_husb = st.text_input("Husband (Groom) Full Name *", placeholder="Buong Pangalan ng Lalaki")
+                rq_dom = st.text_input("Date of Marriage (Optional)", placeholder="e.g. June 15, 2018")
+            with rq_c2:
+                rq_wife = st.text_input("Wife (Bride) Full Name *", placeholder="Buong Pangalan ng Babae")
+                rq_purpose = st.text_input("Purpose / Dahilan ng Request *", placeholder="e.g. PSA / Civil Registry / Personal Copy")
+            if st.form_submit_button("📨 I-submit ang Marriage Certificate Request sa Master Admin", type="primary", use_container_width=True):
+                if not rq_husb.strip() or not rq_wife.strip() or not rq_purpose.strip():
+                    st.error("Punan ang pangalan ng Husband, Wife, at Purpose ng request.")
+                else:
+                    import uuid as _uuid_mr
+                    _req_id = f"MREQ-{_time_mod.strftime('%Y%m%d')}-{_uuid_mr.uuid4().hex[:5].upper()}"
+                    _now_mr = _time_mod.strftime("%Y-%m-%d %H:%M:%S")
+                    db.execute(
+                        """
+                        INSERT INTO marriage_certificate_requests
+                        (request_id, parish, husband_name, wife_name, date_of_marriage, purpose, requested_by, status, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            _req_id,
+                            norm_p,
+                            rq_husb.strip(),
+                            rq_wife.strip(),
+                            rq_dom.strip(),
+                            rq_purpose.strip(),
+                            str(st.session_state.get("logged_in_username") or norm_p),
+                            "Pending",
+                            _now_mr,
+                        ),
+                    )
+                    st.success(f"✅ Naipasa na ang Marriage Certificate Request `{_req_id}` sa Master Admin!")
+
+        my_reqs = db.fetch_all(
+            "SELECT request_id AS 'Request ID', husband_name AS 'Husband', wife_name AS 'Wife', date_of_marriage AS 'Date of Marriage', purpose AS 'Purpose', status AS 'Status', created_at AS 'Requested At' FROM marriage_certificate_requests WHERE parish = ? ORDER BY id DESC LIMIT 100",
+            (norm_p,),
+        )
+        if my_reqs:
+            st.markdown("##### 📋 Mga Naipasa Kong Marriage Certificate Requests")
+            st.dataframe(pd.DataFrame(my_reqs), use_container_width=True, hide_index=True)
+        else:
+            st.info(f"Wala pang naipasang Marriage Certificate Request mula sa {norm_p}.")
+
+    with p_tabs[2]:
         master_proxy = {"role": "Master Admin", "username": "parish_view_scoped"}
         all_m = search_marriage_records(db, query="", limit=600, actor=master_proxy)
         my_m = [r for r in all_m if norm_p.lower().replace(" parish", "") in str(r.get("Parish", "")).lower()]
