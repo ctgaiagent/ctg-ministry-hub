@@ -28,6 +28,33 @@ OFFICIAL_MARRIAGE_CERTIFICATE_TEMPLATES: Dict[str, str] = {
 }
 
 
+
+
+def clean_signature_image_bytes(raw_bytes: bytes) -> bytes:
+    """Converts an uploaded signature photo (JPG/PNG) into a crisp transparent-background PNG
+    so white paper background disappears cleanly on the A4 Portrait certificate."""
+    if not raw_bytes:
+        return b""
+    try:
+        from PIL import Image
+        im = Image.open(io.BytesIO(raw_bytes)).convert("RGBA")
+        datas = im.getdata()
+        new_data = []
+        for r, g, b, a in datas:
+            if r > 225 and g > 225 and b > 225:
+                new_data.append((255, 255, 255, 0))
+            else:
+                new_data.append((r, g, b, a))
+        im.putdata(new_data)
+        bbox = im.getbbox()
+        if bbox:
+            im = im.crop(bbox)
+        out = io.BytesIO()
+        im.save(out, format="PNG")
+        return out.getvalue()
+    except Exception:
+        return raw_bytes
+
 def normalize_marriage_template_key(raw_key: str) -> str:
     k = str(raw_key or "").strip()
     if k in OFFICIAL_MARRIAGE_CERTIFICATE_TEMPLATES:
@@ -155,6 +182,8 @@ def render_marriage_certificate_pdf(
     ),
     blank_marker: str = "________________________",
     template_key: str = "TEMPLATE_1_CLASSIC_GOLD_NAVY",
+    signature_image_bytes: bytes = b"",
+    signature_text: str = "",
 ) -> bytes:
     """
     Renders a printable official CTG Certificate of Marriage PDF in A4 Portrait (default) or Landscape
@@ -343,9 +372,28 @@ def render_marriage_certificate_pdf(
 
     sig_y = 74
     priest_str = str(record.get("Officiating Priest / Minister") or "Msgr. Servant Troadio T. Abaquita").strip()
+    _mar_sig_img_ok = False
+    if signature_image_bytes:
+        try:
+            _rl_utils = importlib.import_module("reportlab.lib.utils")
+            _clean_msb = clean_signature_image_bytes(signature_image_bytes)
+            c.drawImage(
+                _rl_utils.ImageReader(io.BytesIO(_clean_msb)),
+                100,
+                sig_y + 19,
+                width=120,
+                height=38,
+                preserveAspectRatio=True,
+                mask="auto",
+            )
+            _mar_sig_img_ok = True
+        except Exception:
+            _mar_sig_img_ok = False
     c.setFillColor(pri_col)
     c.setFont("Times-BoldItalic", 12.0)
-    c.drawCentredString(160, sig_y + 24, "T. T. Abaquita")
+    if not _mar_sig_img_ok:
+        _msig_txt = str(signature_text or "").strip() or "T. T. Abaquita"
+        c.drawCentredString(160, sig_y + 24, _msig_txt[:32])
     c.setStrokeColor(pri_col)
     c.setLineWidth(1.0)
     c.line(65, sig_y + 18, 255, sig_y + 18)
@@ -384,3 +432,76 @@ def render_marriage_certificate_pdf(
     c.showPage()
     c.save()
     return buf.getvalue()
+
+
+def render_marriage_certificate_html_preview(
+    record: Dict[str, Any],
+    certificate_id: str = "CTG-MAR-PREVIEW",
+    issuance_date: str = "",
+    template_key: str = "TEMPLATE_1_CLASSIC_GOLD_NAVY",
+    orientation: str = "Portrait",
+    custom_heading: str = "CERTIFICATE OF MARRIAGE",
+    signature_image_bytes: bytes = b"",
+    signature_text: str = "",
+) -> str:
+    """Renders an instant A4 Portrait HTML preview of the selected Marriage Certificate template with optional signature."""
+    import base64 as _b64
+    import html as _hm
+
+    t_key = normalize_marriage_template_key(template_key)
+    pri_hex, acc_hex, bg_hex, _, _, _ = _resolve_marriage_palette(t_key)
+    tpl_label = OFFICIAL_MARRIAGE_CERTIFICATE_TEMPLATES.get(t_key, t_key)
+
+    def _e(k: str, fallback: str = "______________________") -> str:
+        v = str(record.get(k) or "").strip()
+        return _hm.escape(v) if v else fallback
+
+    sig_html = (
+        f"<img src='data:image/png;base64,{_b64.b64encode(clean_signature_image_bytes(signature_image_bytes)).decode('ascii')}' style='max-height:46px;max-width:150px;object-fit:contain;margin-bottom:2px;'/>"
+        if signature_image_bytes
+        else f"<div style='font-family:Georgia,serif;font-style:italic;font-weight:700;font-size:1.05rem;color:{pri_hex};margin-bottom:2px;'>{_hm.escape(signature_text or 'T. T. Abaquita')}</div>"
+    )
+    banner_style = (
+        f"background:{pri_hex};color:#FFFFFF;padding:12px 16px;border-radius:6px;margin-bottom:10px;"
+        if t_key == "TEMPLATE_2_EMERALD_SANCTUARY"
+        else f"padding:6px 12px;margin-bottom:8px;color:{pri_hex};"
+    )
+    items = [
+        ("Husband (Groom)", _e("Husband Name")),
+        ("Wife (Bride)", _e("Wife Name")),
+        ("Husband Parents", f"{_e('Husband Father')} & {_e('Husband Mother')}"),
+        ("Wife Parents", f"{_e('Wife Father')} & {_e('Wife Mother')}"),
+        ("Date of Marriage", _e("Date of Marriage")),
+        ("Place of Marriage", _e("Place of Marriage")),
+        ("Marriage License No.", _e("Marriage License No.")),
+        ("Officiating Priest", _e("Officiating Priest / Minister")),
+        ("Witnesses / Sponsors", _e("Witnesses / Sponsors")),
+        ("MC / Book / Page", f"{_e('MC Number', 'AUTO')} | Book {_e('Book Number', '1')} / Page {_e('Page Number', '—')}"),
+    ]
+    rows_html = "".join(
+        f"<tr><td style='padding:5px 8px;font-weight:700;color:{pri_hex};border-bottom:1px dotted #CBD5E1;width:30%;font-size:0.84rem;'>{_hm.escape(l)}:</td>"
+        f"<td style='padding:5px 8px;color:#0F172A;border-bottom:1px dotted #CBD5E1;font-weight:600;font-size:0.86rem;'>{v}</td></tr>"
+        for l, v in items
+    )
+    return f"""
+    <div style="background:{bg_hex};border:4px double {pri_hex};outline:2px solid {acc_hex};outline-offset:-8px;border-radius:10px;padding:22px 26px;color:#0F172A;font-family:'Times New Roman',Georgia,serif;margin:10px 0;">
+        <div style="display:flex;justify-content:space-between;font-family:Arial,sans-serif;font-size:0.72rem;color:#475569;margin-bottom:6px;">
+            <span>🎨 <b>Active Template:</b> {_hm.escape(tpl_label)}</span>
+            <span>📐 <b>Layout:</b> A4 {_hm.escape(orientation.upper())}</span>
+        </div>
+        <div style="text-align:center;{banner_style}">
+            <div style="font-size:1.25rem;font-weight:800;letter-spacing:0.06em;">CHURCH OF THE TEMPLE OF GOD</div>
+            <div style="font-size:0.88rem;font-weight:700;color:{acc_hex if t_key == 'TEMPLATE_2_EMERALD_SANCTUARY' else '#334155'};">Parish: {_e('Parish', '9 Official Philippine Parishes')}</div>
+        </div>
+        <div style="text-align:center;margin:8px 0 10px 0;">
+            <div style="font-size:1.45rem;font-weight:800;color:{acc_hex if t_key != 'TEMPLATE_3_ROYAL_PARCHMENT' else pri_hex};border-bottom:2px solid {acc_hex};display:inline-block;">{_hm.escape(custom_heading.upper())}</div>
+            <div style="font-size:1.15rem;font-weight:800;color:{pri_hex};margin-top:8px;">{_e('Husband Name', '[Groom]')} &amp; {_e('Wife Name', '[Bride]')}</div>
+        </div>
+        <table style="width:100%;border-collapse:collapse;"><tbody>{rows_html}</tbody></table>
+        <div style="display:flex;justify-content:space-between;align-items:flex-end;margin-top:20px;padding-top:10px;">
+            <div style="text-align:center;width:38%;">{sig_html}<div style="font-weight:700;font-size:0.84rem;">{_e('Officiating Priest / Minister', '')}</div><div style="border-top:1.5px solid {pri_hex};padding-top:3px;font-weight:700;font-size:0.78rem;color:{pri_hex};">Officiating Minister / Parish Priest</div></div>
+            <div style="text-align:center;width:20%;"><div style="border:2px solid {acc_hex};border-radius:50%;width:60px;height:60px;margin:0 auto;display:flex;flex-direction:column;justify-content:center;align-items:center;color:{acc_hex};font-weight:800;font-size:0.60rem;"><span>OFFICIAL</span><span>CTG SEAL</span></div></div>
+            <div style="text-align:center;width:38%;"><div style="font-family:Georgia,serif;font-style:italic;font-weight:700;font-size:1.0rem;color:{pri_hex};">CTG Registrar</div><div style="border-top:1.5px solid {pri_hex};padding-top:3px;font-weight:700;font-size:0.78rem;color:{pri_hex};">Master Admin / Church Registrar</div></div>
+        </div>
+    </div>
+    """

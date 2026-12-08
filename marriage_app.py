@@ -251,6 +251,189 @@ def _render_inline_image_print_button(img_b64: str, mime: str, title: str) -> No
     components.html(html_code, height=48)
 
 
+
+def _render_parish_leader_marriage_dashboard(parish_name: str, db: Any, drive_mgr: Any) -> None:
+    """Dedicated Marriage Certificate Portal for the 9 Official Philippine Parish Leaders Admin (Hong Kong Excluded),
+    mirroring the Baptismal Parish Leader Admin workflow with 3 A4 Portrait Templates + Signature Upload."""
+    from baptismal.config import is_excluded_parish, normalize_official_nine_parish
+    from templates.marriage_certificate import (
+        OFFICIAL_MARRIAGE_CERTIFICATE_TEMPLATES,
+        render_marriage_certificate_html_preview,
+        render_marriage_certificate_pdf,
+    )
+
+    if is_excluded_parish(parish_name):
+        st.error(
+            "⛔ **Hong Kong Parish is Excluded:** Ang Marriage Certificate System ay para lamang sa **9 Official Philippine Parishes** "
+            f"({', '.join(OFFICIAL_NINE_PARISHES)})."
+        )
+        return
+
+    try:
+        norm_p = normalize_official_nine_parish(parish_name)
+    except Exception:
+        norm_p = OFFICIAL_NINE_PARISHES[0]
+
+    st.markdown(
+        f"""
+        <div class="mar-hero">
+            <span class="mar-gold-badge">💍 Parish Leader Admin Marriage Portal • {escape_html_text(norm_p)}</span>
+            <h2>💍 CTG MARRIAGE CERTIFICATES — {escape_html_text(norm_p)}</h2>
+            <p style="margin:0;opacity:0.92;font-size:0.90rem;">
+                Mag-encode ng bagong ikinasal, pumili ng A4 Portrait Template, mag-upload ng Signature, at mag-preview/mag-print ng Marriage Certificate para sa <b>{escape_html_text(norm_p)}</b>.
+            </p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    p_tabs = st.tabs([
+        "✍️ Encode New Marriage & Live A4 Certificate Preview",
+        "📂 Mga Marriage Records ng Parokya",
+    ])
+
+    with p_tabs[0]:
+        _mt_keys = list(OFFICIAL_MARRIAGE_CERTIFICATE_TEMPLATES.keys())
+        _mt_lbls = [OFFICIAL_MARRIAGE_CERTIFICATE_TEMPLATES[k] for k in _mt_keys]
+        _pl_t1, _pl_t2 = st.columns([1.8, 1.0])
+        with _pl_t1:
+            _pl_tpl_lbl = st.selectbox("🎨 Pumili ng A4 Portrait Marriage Certificate Template:", _mt_lbls, index=0, key="pl_mar_tpl_sel")
+            _pl_tpl_key = _mt_keys[_mt_lbls.index(_pl_tpl_lbl)]
+        with _pl_t2:
+            _pl_orient = st.radio("📐 Layout Orientation:", ["Portrait", "Landscape"], index=0, horizontal=True, key="pl_mar_orient_sel")
+
+        _ps1, _ps2 = st.columns(2)
+        with _ps1:
+            _pl_sig_up = st.file_uploader("✍️ Mag-upload ng Signature Image (PNG/JPG — Auto-ilagay sa A4 Template):", type=["png", "jpg", "jpeg"], key="pl_mar_sig_up")
+        with _ps2:
+            _pl_sig_txt = st.text_input("✍️ O I-type ang Signature Name (Calligraphic):", value="T. T. Abaquita", key="pl_mar_sig_txt")
+        _pl_sig_bytes = _pl_sig_up.getvalue() if _pl_sig_up is not None else b""
+
+        with st.form("pl_new_marriage_form", clear_on_submit=False):
+            fc1, fc2 = st.columns(2)
+            with fc1:
+                st.markdown("##### 🤵 Husband (Groom)")
+                ph_name = st.text_input("Husband Full Name *", placeholder="First Middle Last")
+                ph_age = st.text_input("Husband Age / Birthdate", placeholder="e.g. 26 yrs old")
+                ph_status = st.selectbox("Husband Civil Status", ["Single", "Widowed", "Divorced / Annulled"])
+                ph_res = st.text_input("Husband Residence", placeholder="Barangay, Municipality, Province")
+                ph_father = st.text_input("Husband's Father")
+                ph_mother = st.text_input("Husband's Mother")
+            with fc2:
+                st.markdown("##### 👰 Wife (Bride)")
+                pw_name = st.text_input("Wife Full Name *", placeholder="First Middle Maiden-Last")
+                pw_age = st.text_input("Wife Age / Birthdate", placeholder="e.g. 24 yrs old")
+                pw_status = st.selectbox("Wife Civil Status", ["Single", "Widowed", "Divorced / Annulled"])
+                pw_res = st.text_input("Wife Residence", placeholder="Barangay, Municipality, Province")
+                pw_father = st.text_input("Wife's Father")
+                pw_mother = st.text_input("Wife's Mother")
+
+            mc1, mc2 = st.columns(2)
+            with mc1:
+                p_dom = st.text_input("Date of Marriage *", placeholder="e.g. January 02, 2027")
+                p_pom = st.text_input("Place of Marriage", value=f"Church of the Temple of God, {norm_p}")
+                p_lic = st.text_input("Marriage License No.")
+            with mc2:
+                p_priest = st.text_input("Officiating Priest / Minister", value="Msgr. Servant Troadio T. Abaquita")
+                p_wit = st.text_input("Witnesses / Principal Sponsors")
+                p_book = st.text_input("Book / Page Number", value="BOOK 1")
+
+            b_c1, b_c2 = st.columns(2)
+            with b_c1:
+                btn_pl_prev = st.form_submit_button("👁️ Preview A4 Marriage Certificate", use_container_width=True)
+            with b_c2:
+                btn_pl_save = st.form_submit_button("💾 Submit Marriage Record & Generate A4 Certificate", type="primary", use_container_width=True)
+
+            _pl_payload = {
+                "Husband Name": ph_name,
+                "Husband Age / Birthdate": ph_age,
+                "Husband Single / Widowed": ph_status,
+                "Husband Nationality": "Filipino",
+                "Husband Residence": ph_res,
+                "Husband Father": ph_father,
+                "Husband Mother": ph_mother,
+                "Wife Name": pw_name,
+                "Wife Age / Birthdate": pw_age,
+                "Wife Single / Widowed": pw_status,
+                "Wife Nationality": "Filipina",
+                "Wife Residence": pw_res,
+                "Wife Father": pw_father,
+                "Wife Mother": pw_mother,
+                "Parish": norm_p,
+                "Place of Marriage": p_pom,
+                "Date of Marriage": p_dom,
+                "Marriage License No.": p_lic,
+                "Officiating Priest / Minister": p_priest,
+                "Priest Position / Religion": "Parish Priest / Bishop",
+                "Witnesses / Sponsors": p_wit,
+                "Book Number": p_book,
+                "Remarks": f"Submitted by Parish Leader Admin ({norm_p})",
+            }
+            if btn_pl_prev or btn_pl_save:
+                st.session_state["_pl_mar_preview_payload"] = dict(_pl_payload)
+            if btn_pl_save:
+                if not ph_name.strip() or not pw_name.strip():
+                    st.error("Ilagay ang pangalan ng Husband (Groom) at Wife (Bride).")
+                else:
+                    master_proxy = {"role": "Master Admin", "username": f"leader.{norm_p.lower().replace(' ', '_')}"}
+                    reg_out = register_new_marriage_record(
+                        db=db,
+                        actor=master_proxy,
+                        form_data=_pl_payload,
+                        drive_mgr=drive_mgr,
+                    )
+                    if reg_out.get("ok"):
+                        st.session_state["_pl_mar_preview_payload"] = {**_pl_payload, "Record ID": reg_out["record_id"], "MC Number": reg_out["mc_number"]}
+                        st.success(f"✅ Na-save ang Marriage Record `{reg_out['record_id']}` ({reg_out['mc_number']}) para sa **{norm_p}**!")
+                    else:
+                        st.error(reg_out.get("error") or "Hindi ma-save ang Marriage Record.")
+
+        if st.session_state.get("_pl_mar_preview_payload"):
+            _rec_pv = st.session_state["_pl_mar_preview_payload"]
+            _cid_pv = str(_rec_pv.get("Record ID") or "MAR-PREVIEW")
+            _dt_pv = _time_mod.strftime("%B %d, %Y")
+            st.markdown(
+                render_marriage_certificate_html_preview(
+                    record=_rec_pv,
+                    certificate_id=_cid_pv,
+                    issuance_date=_dt_pv,
+                    template_key=_pl_tpl_key,
+                    orientation=_pl_orient,
+                    signature_image_bytes=_pl_sig_bytes,
+                    signature_text=_pl_sig_txt,
+                ),
+                unsafe_allow_html=True,
+            )
+            _pl_pdf = render_marriage_certificate_pdf(
+                record=_rec_pv,
+                certificate_id=_cid_pv,
+                issuance_date=_dt_pv,
+                orientation=_pl_orient,
+                template_key=_pl_tpl_key,
+                signature_image_bytes=_pl_sig_bytes,
+                signature_text=_pl_sig_txt,
+            )
+            st.download_button(
+                f"⬇️ Download A4 Marriage Certificate PDF ({_cid_pv}.pdf)",
+                data=_pl_pdf,
+                file_name=f"Marriage_Certificate_{_cid_pv}.pdf",
+                mime="application/pdf",
+                type="primary",
+                use_container_width=True,
+                key="dl_pl_mar_cert_pdf",
+            )
+            _render_inline_pdf_print_component(_pl_pdf, label=f"Print Marriage Certificate ({_cid_pv})")
+
+    with p_tabs[1]:
+        master_proxy = {"role": "Master Admin", "username": "parish_view_scoped"}
+        all_m = search_marriage_records(db, query="", limit=600, actor=master_proxy)
+        my_m = [r for r in all_m if norm_p.lower().replace(" parish", "") in str(r.get("Parish", "")).lower()]
+        if my_m:
+            st.dataframe(pd.DataFrame(my_m)[["Record ID", "MC Number", "Husband Name", "Wife Name", "Date of Marriage", "Parish"]], use_container_width=True, hide_index=True)
+        else:
+            st.info(f"Wala pang naka-encode na Marriage Record para sa {norm_p}.")
+
+
 def render_marriage_portal(embedded_in_hub: bool = False) -> None:
     """Main entry point for the Master-Admin-Only CTG Marriage Records & Certification System."""
     _inject_marriage_theme_css()
@@ -270,10 +453,8 @@ def render_marriage_portal(embedded_in_hub: bool = False) -> None:
     is_hub_view_master = (not hub_is_authenticated) or (hub_active_view_role in ("Master Admin", "Super Admin"))
 
     if hub_is_authenticated and not is_hub_view_master:
-        st.error(
-            "🚫 **Access Denied (Master Admin Only):** Ang **CTG Marriage Records & Certification System** "
-            "ay eksklusibo lamang para sa **Master Admin**."
-        )
+        hub_active_parish_m = str(st.session_state.get("assigned_parish") or st.session_state.get("login_parish") or "").strip()
+        _render_parish_leader_marriage_dashboard(hub_active_parish_m, db, drive_mgr)
         return
 
     # Master Admin Vault Gate (shares session with CTG BAPTISMAL RECORDS)
@@ -1047,6 +1228,12 @@ def render_marriage_portal(embedded_in_hub: bool = False) -> None:
                         use_container_width=True,
                         key="dl_mar_psd_3",
                     )
+            _ms_c1, _ms_c2 = st.columns(2)
+            with _ms_c1:
+                _mar_sig_up = st.file_uploader("✍️ Mag-upload ng Signature Image (PNG/JPG — Auto-ilagay sa A4 Certificate):", type=["png", "jpg", "jpeg"], key="mar_tab5_sig_up")
+            with _ms_c2:
+                _mar_sig_txt = st.text_input("✍️ O I-type ang Signature Name (Calligraphic):", value=str(picked_rec.get("Officiating Priest / Minister") or "T. T. Abaquita"), key="mar_tab5_sig_txt")
+            _mar_sig_bytes = _mar_sig_up.getvalue() if _mar_sig_up is not None else b""
             custom_heading = st.text_input("Certificate Heading:", value="CERTIFICATE OF MARRIAGE", key="mar_cert_heading")
             if st.button("🖨️ Generate Official Marriage Certificate PDF", type="primary", use_container_width=True, key="mar_gen_tab5_btn"):
                 gen_out = generate_and_archive_marriage_certificate(
@@ -1058,6 +1245,8 @@ def render_marriage_portal(embedded_in_hub: bool = False) -> None:
                     drive_mgr=drive_mgr,
                     output_dir="",
                     template_key=_picked_mar_tpl_key,
+                    signature_image_bytes=_mar_sig_bytes,
+                    signature_text=_mar_sig_txt,
                 )
                 st.session_state["mar_tab5_cert"] = gen_out
                 st.session_state["mar_tab5_rec"] = picked_rec

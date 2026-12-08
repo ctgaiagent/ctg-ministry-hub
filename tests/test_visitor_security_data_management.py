@@ -71,7 +71,7 @@ class TestVisitorSecurityAndDataManagement(unittest.TestCase):
         self.assertIn("notion_crm", leader_pids)
         self.assertNotIn("data_management", leader_pids)
         self.assertNotIn("security_access", leader_pids)
-        self.assertNotIn("marriage_portal", leader_pids)
+        self.assertIn("marriage_portal", leader_pids)  # Enabled for 9 PH Parish Leaders Admin (Hongkong excluded)
 
         # 3. Ordinary/Viewer user cannot see PARISH CENSUS — FAMILY STATUS & REGISTRATION CENTER or SECURITY ACCESS
         viewer_groups = get_role_navigation_groups(user_role="Viewer", login_role="Viewer")

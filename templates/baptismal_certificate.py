@@ -65,6 +65,33 @@ BAPTISMAL_27_FIELDS_ORDER: List[str] = [
 ]
 
 
+
+
+def clean_signature_image_bytes(raw_bytes: bytes) -> bytes:
+    """Converts an uploaded signature photo (JPG/PNG) into a crisp transparent-background PNG
+    so white paper background disappears cleanly on the A4 Portrait certificate."""
+    if not raw_bytes:
+        return b""
+    try:
+        from PIL import Image
+        im = Image.open(io.BytesIO(raw_bytes)).convert("RGBA")
+        datas = im.getdata()
+        new_data = []
+        for r, g, b, a in datas:
+            if r > 225 and g > 225 and b > 225:
+                new_data.append((255, 255, 255, 0))
+            else:
+                new_data.append((r, g, b, a))
+        im.putdata(new_data)
+        bbox = im.getbbox()
+        if bbox:
+            im = im.crop(bbox)
+        out = io.BytesIO()
+        im.save(out, format="PNG")
+        return out.getvalue()
+    except Exception:
+        return raw_bytes
+
 def normalize_template_key(raw_key: str) -> str:
     k = str(raw_key or "").strip()
     if k in OFFICIAL_BAPTISMAL_CERTIFICATE_TEMPLATES:
@@ -104,6 +131,8 @@ def _render_via_pillow_pdf(
     blank_marker: str,
     template_key: str = "TEMPLATE_1_CLASSIC_GOLD_NAVY",
     custom_bg_image_bytes: bytes = b"",
+    signature_image_bytes: bytes = b"",
+    signature_text: str = "",
 ) -> bytes:
     """Zero-ReportLab fallback that generates a valid A4 PDF (%PDF-) using Pillow (PIL)."""
     from PIL import Image, ImageDraw
@@ -195,6 +224,8 @@ def render_baptismal_certificate_pdf(
     blank_marker: str = "____________________________",
     template_key: str = "TEMPLATE_1_CLASSIC_GOLD_NAVY",
     custom_bg_image_bytes: bytes = b"",
+    signature_image_bytes: bytes = b"",
+    signature_text: str = "",
 ) -> bytes:
     """Generates a print-ready A4 PDF Certificate of Baptism in the chosen template style (Portrait or Landscape)."""
     is_land = str(orientation).strip().lower() == "landscape"
@@ -462,9 +493,28 @@ def render_baptismal_certificate_pdf(
     c.line(width - margin - 72 * mm, sig_y, width - margin - 14 * mm, sig_y)
 
     cura_val = str(record.get("Cura Parocco") or record.get("Officiating Priest") or "Msgr. Servant Troadio T. Abaquita").strip()
+    _sig_drawn_img = False
+    if signature_image_bytes:
+        try:
+            _clean_sb = clean_signature_image_bytes(signature_image_bytes)
+            _sig_reader = utils_mod.ImageReader(io.BytesIO(_clean_sb))
+            c.drawImage(
+                _sig_reader,
+                margin + 22 * mm,
+                sig_y + 4.5 * mm,
+                width=42 * mm,
+                height=14 * mm,
+                preserveAspectRatio=True,
+                mask="auto",
+            )
+            _sig_drawn_img = True
+        except Exception:
+            _sig_drawn_img = False
     c.setFillColor(pri_col)
     c.setFont("Times-BoldItalic", 12.5)
-    c.drawCentredString(margin + 43 * mm, sig_y + 7.5 * mm, "T. T. Abaquita")
+    if not _sig_drawn_img:
+        _sig_txt_use = str(signature_text or "").strip() or "T. T. Abaquita"
+        c.drawCentredString(margin + 43 * mm, sig_y + 7.5 * mm, _sig_txt_use[:32])
     c.drawCentredString(width - margin - 43 * mm, sig_y + 7.5 * mm, "CTG Archivist")
     if cura_val:
         c.setFillColor(colors.black)
@@ -498,6 +548,8 @@ def render_baptismal_certificate_html_preview(
     orientation: str = "portrait",
     custom_heading: str = "CERTIFICATE OF BAPTISM",
     custom_wording: str = "This is to certify that the person named below received the Sacrament of Christian Baptism according to the rites of the Church of the Temple of God.",
+    signature_image_bytes: bytes = b"",
+    signature_text: str = "",
 ) -> str:
     """Renders an instant, high-clarity HTML preview of the selected Baptismal Certificate template
     so the user can inspect how all encoded fields look before printing or saving to Google Drive."""
@@ -581,6 +633,7 @@ def render_baptismal_certificate_html_preview(
         </table>
         <div style="display:flex;justify-content:space-between;align-items:flex-end;margin-top:22px;padding-top:12px;">
             <div style="text-align:center;width:36%;">
+                {(f"<img src='data:image/png;base64,{__import__('base64').b64encode(clean_signature_image_bytes(signature_image_bytes)).decode('ascii')}' style='max-height:46px;max-width:150px;object-fit:contain;margin-bottom:2px;'/>" if signature_image_bytes else f"<div style='font-family:Georgia,serif;font-style:italic;font-weight:700;font-size:1.05rem;color:{pri_hex};margin-bottom:2px;'>{_html_mod.escape(signature_text or 'T. T. Abaquita')}</div>")}
                 <div style="font-weight:700;font-size:0.85rem;color:#0F172A;min-height:18px;">{_e('Cura Parocco', '')}</div>
                 <div style="border-top:1.5px solid {pri_hex};padding-top:4px;font-weight:700;font-size:0.80rem;color:{pri_hex};">
                     Parish Priest / Cura Parocco

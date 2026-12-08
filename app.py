@@ -1,5 +1,5 @@
 # pyright: reportUnusedVariable=false, reportUnusedImport=false, reportUnusedFunction=false, reportUnusedClass=false, reportUnreachable=false, reportGeneralTypeIssues=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportOptionalCall=false, reportOptionalIterable=false, reportOptionalContextManager=false, reportOptionalOperand=false, reportArgumentType=false, reportAssignmentType=false, reportReturnType=false, reportIndexIssue=false, reportOperatorIssue=false, reportCallIssue=false, reportAttributeAccessIssue=false, reportMissingImports=false, reportMissingModuleSource=false
-CTG_BUILD_RELEASE_VERSION = "v37_FINAL_2027"
+CTG_BUILD_RELEASE_VERSION = "v37_FINAL_2027_fix3"
 """
 ================================================================================
 ⛪ CHURCH OF THE TEMPLE OF GOD (CTG) — MINISTRY OPERATIONS & MONITORING HUB
@@ -13075,7 +13075,7 @@ def build_pmr_outreach_dates_and_themes_remarks(data_row: dict) -> str:
 
     if out_parts:
         return " | ".join(out_parts)
-    return str(data_row.get("remarks", "") or data_row.get("mass_remarks", "") or "").strip()
+    return ""
 
 def update_master_pwr_excel_file(parish: str, month: str, week_num: str, report_date: str, data_row: dict) -> tuple[bool, str]:
     service = get_google_drive_service()
@@ -13235,7 +13235,7 @@ def update_master_pwr_excel_file(parish: str, month: str, week_num: str, report_
                     "(No Report)" if is_no_rep_row else data_row.get("house_visitation", "0"),
                     "(No Report)" if is_no_rep_row else data_row.get("missionary_work", "0"),
                     "(No Report)" if is_no_rep_row else data_row.get("indoctrination", "0"),
-                    "(No Report)" if is_no_rep_row else str(data_row.get("remarks", "") or data_row.get("devotion_summary_text", "")).strip()
+                    "(No Report)" if is_no_rep_row else build_pmr_outreach_dates_and_themes_remarks(data_row)
                 ])
 
         # 2. Update SUMMARY FOR POSTING sheet safely
@@ -21621,6 +21621,8 @@ def render_encoder_and_viewer_access_manager_panel(context_key: str = "outreach"
     - Master Admin can view, enable/disable, change roles ('Parish Leader', 'Encoder', 'Viewer'), and set passwords for all 10 parishes.
     - Parish Leader Admin can view and manage the dedicated Encoder ('{parish}.encoder') and Viewer ('{parish}.viewer') accounts for their own assigned parish."""
     is_master_u = (st.session_state.get("user_role") == "Master Admin")
+    if not is_master_u:
+        return
     cur_role_u = str(st.session_state.get("login_role") or st.session_state.get("user_role") or "Parish Leader")
     my_parish_u = str(st.session_state.get("assigned_parish", "LIPAY NORTE PARISH") or "LIPAY NORTE PARISH").strip()
 
@@ -21886,7 +21888,7 @@ def render_outreach_visitation_missionary_page():
         "3️⃣ 📊 Summary ng Visitation, Mission, Indoctrination & Buong Remarks (Para Mabasa Lahat)",
         "4️⃣ 🟩 Official Green Report Tables (9-Parish Summary & 10-Slot Per-Parish Tables)",
         "5️⃣ 📝 Remarks Summary Table (Pinag-usapang Petsa & Tema sa Monitoring Report)",
-        "6️⃣ 🗑️ Delete Record & 🔐 Encoder / Viewer Access Manager",
+        "6️⃣ 🗑️ Delete Record & 🔐 Encoder / Viewer Access Manager" if is_master else "6️⃣ 🗑️ Delete Record (Para sa Sariling Parokya)",
         "📚 Ipakita Lahat ng Seksyon (Full Dashboard View)",
     ]
     if "outreach_dashboard_view_sel" not in st.session_state or st.session_state["outreach_dashboard_view_sel"] not in out_dashboard_view_options:
@@ -21965,31 +21967,46 @@ def render_outreach_visitation_missionary_page():
     _cur_outreach_sigs_hash = hashlib.md5(
         "|".join(str(x) for x in (drive_outreach_df_raw["_row_sig"].tolist() if ("_row_sig" in drive_outreach_df_raw.columns and not drive_outreach_df_raw.empty) else [])).encode("utf-8", errors="ignore")
     ).hexdigest() if not drive_outreach_df_raw.empty else "EMPTY"
+    _now_out_ts = time.time()
+    _last_out_ts = float(st.session_state.get("_last_autosynced_outreach_ts", 0.0) or 0.0)
     if (
-        not drive_outreach_df_raw.empty
+        not is_master
+        and not drive_outreach_df_raw.empty
+        and (_now_out_ts - _last_out_ts) > 90.0
         and (
             st.session_state.get("_last_autosynced_outreach_sheet_hash") != _cur_outreach_sigs_hash
             or _active_parish_missing_in_db
         )
     ):
-        sync_outreach_tasks_from_notion_to_excel_and_db(out_month, eff_w_drive, out_parish, selected_year, custom_sheet_url=active_outreach_drive_url)
+        _t0_auto = time.perf_counter()
+        with st.status("⏳ Auto-Syncing Outreach mula sa Google Drive... Mangyaring maghintay (Please wait)...", expanded=False) as _auto_st:
+            _auto_st.write("📥 Binabasa ang latest Church Operations Report mula sa Google Drive...")
+            try:
+                sync_outreach_tasks_from_notion_to_excel_and_db(out_month, eff_w_drive, out_parish, selected_year, custom_sheet_url=active_outreach_drive_url)
+            except Exception:
+                pass
+            _el_auto = time.perf_counter() - _t0_auto
+            _auto_st.update(label=f"✅ Tapos na ang Auto-Sync mula sa Google Drive (⏱️ {_el_auto:.1f}s)", state="complete", expanded=False)
         st.session_state["_last_autosynced_outreach_sheet_hash"] = _cur_outreach_sigs_hash
+        st.session_state["_last_autosynced_outreach_ts"] = _now_out_ts
         st.session_state["_outreach_drive_autosynced_once"] = True
         db_live = load_weekly_monitoring_records()
 
     with oc5:
         st.write("")
         if st.button("🔄 Sync Outreach Mula sa Google Drive", use_container_width=True, type="primary"):
-            out_sync_status = st.status("⏳ Sini-sync ang Church Operations Report (Visitation, Mission, Indoctrination) mula sa Google Drive...", expanded=True)
-            out_sync_prog = st.progress(20, text="⏳ Step 1/3: Binabasa ang mga bagong sagot mula sa Google Form Spreadsheet...")
+            _t0_os = time.perf_counter()
+            out_sync_status = st.status("⏳ Mangyaring maghintay... Sini-sync ang Church Operations Report mula sa Google Drive...", expanded=True)
+            out_sync_prog = st.progress(20, text="⏳ Step 1/3 (0.0s): Binabasa ang mga bagong sagot mula sa Google Form Spreadsheet — huwag munang isara...")
             out_sync_status.write("📥 Step 1/3: Kinukuha ang latest responses mula sa Google Drive Spreadsheet...")
             fetch_outreach_drive_spreadsheet_df.clear()
-            out_sync_prog.progress(60, text="⏳ Step 2/3: Itina-type sa 10-Slot Tables at ina-update ang Google Drive Weekly Reports & Consolidation...")
+            out_sync_prog.progress(60, text=f"⏳ Step 2/3 ({time.perf_counter() - _t0_os:.1f}s): Itina-type sa 10-Slot Tables at ina-update ang Google Drive...")
             out_sync_status.write("✍️ Step 2/3: Itina-type base sa Petsa papunta sa 9-Parish Summary, 10-Slot Tables, PARISH MONITORING REPORT Remarks, at Consolidation...")
             n_cnt, n_msg = sync_outreach_tasks_from_notion_to_excel_and_db(out_month, eff_w_drive, out_parish, selected_year, custom_sheet_url=active_outreach_drive_url)
             st.cache_data.clear()
-            out_sync_prog.progress(100, text="✅ Step 3/3: Tapos na ang pag-sync at pag-push sa Google Drive!")
-            out_sync_status.update(label=f"✅ Matagumpay na na-sync ({n_cnt} record(s)) sa App at sa Google Drive!", state="complete", expanded=False)
+            _el_os = time.perf_counter() - _t0_os
+            out_sync_prog.progress(100, text=f"✅ Step 3/3 (⏱️ {_el_os:.1f}s): Tapos na ang pag-sync at pag-push sa Google Drive!")
+            out_sync_status.update(label=f"✅ Matagumpay na na-sync ({n_cnt} record(s)) sa loob ng {_el_os:.1f}s!", state="complete", expanded=False)
             if n_cnt > 0:
                 st.success(f"✅ {n_msg}")
             else:
@@ -22862,24 +22879,33 @@ with st.sidebar:
         _sb_w = st.session_state.get("mon_view_week", _sb_w_opts[0])
         if _sb_w not in _sb_w_opts:
             _sb_w = _sb_w_opts[0]
+        _default_auto_sync = (not _is_master_sb)
+        if "auto_sync_weekly_drive_enabled" not in st.session_state:
+            st.session_state["auto_sync_weekly_drive_enabled"] = _default_auto_sync
         st.checkbox(
-            "Auto-sync data from Google Drive",
-            value=bool(st.session_state.get("auto_sync_weekly_drive_enabled", True)),
+            "Auto-sync data from Google Drive (Auto sa Leaders Admin)",
+            value=bool(st.session_state.get("auto_sync_weekly_drive_enabled", _default_auto_sync)),
             key="auto_sync_weekly_drive_enabled",
-            help="Keep weekly monitoring and consolidation data synchronized with Google Drive.",
+            help="Naka-Auto Sync sa Google Drive para sa lahat ng Parish Leaders Admin (maliban sa Master Admin).",
         )
         _last_wk_sync_ts = st.session_state.get("last_weekly_drive_sync_ph", "Ready (Cached / Local Sync Active)")
         st.caption(f"📡 **Status:** Online (`{_sb_m} {_sb_y} — {_sb_w}`)")
         st.caption(f"🕒 **Last Sync:** `{_last_wk_sync_ts}`")
         if st.button("🔄 Manual Sync Data from Google Drive", use_container_width=True, type="primary", key="btn_exp_weekly_drive_sync"):
-            with st.spinner(f"Binabasa at sini-sync ang mga in-adjust na Excel files mula sa Google Drive para sa {_sb_m} {_sb_y} ({_sb_w})..."):
+            _t0_sb = time.perf_counter()
+            with st.status(f"⏳ Mangyaring maghintay... Sini-sync ang Google Drive ({_sb_m} {_sb_y} — {_sb_w})...", expanded=True) as _sb_st:
+                _sb_prog = st.progress(20, text="⏳ Step 1/3: Kinukuha ang latest Excel files mula sa Google Drive — please wait...")
                 folder_url = st.session_state.custom_secrets.get("WEEKLY_REPORT_FOLDER_URL", ACTIVE_WEEKLY_FOLDER_URL)
                 _, msg = sync_weekly_reports_from_google_drive_folder(folder_url, _sb_m, _sb_w)
+                _sb_prog.progress(65, text=f"⏳ Step 2/3 ({time.perf_counter() - _t0_sb:.1f}s): Sini-sync ang Consolidation...")
                 _, msg_c = pull_and_sync_pwr_2027_consolidation_from_drive_to_app(int(_sb_y))
                 st.session_state["pwr_form_rev"] = st.session_state.get("pwr_form_rev", 0) + 1
                 st.session_state["last_weekly_drive_sync_ph"] = get_philippine_datetime_str()
-                st.session_state["last_weekly_drive_sync_msg"] = f"{msg} | {msg_c}"
+                _el_sb = time.perf_counter() - _t0_sb
+                st.session_state["last_weekly_drive_sync_msg"] = f"{msg} | {msg_c} (⏱️ {_el_sb:.1f}s)"
                 st.cache_data.clear()
+                _sb_prog.progress(100, text=f"✅ Step 3/3 (⏱️ {_el_sb:.1f}s): Tapos na ang pag-sync!")
+                _sb_st.update(label=f"✅ Tapos na ang Google Drive Sync (⏱️ {_el_sb:.1f}s)", state="complete", expanded=False)
                 st.success(f"{msg} | {msg_c}")
                 time.sleep(0.1)
                 st.rerun()
@@ -30118,8 +30144,9 @@ elif app_mode in ("⛪ Baptismal Records & Certificates", "💍 Marriage Records
         sys._ctg_loaded_bap_bundle_hash = _cur_bap_hash
     if app_mode == "💍 Marriage Records & Certificates":
         render_breadcrumbs(["CTG Ministries Database", "3. Sacramental Certificates", "Marriage Records & Certificates"])
-        if st.session_state.get("user_role") != "Master Admin":
-            st.error("🚫 Access Denied: Ang CTG Marriage Records & Certification System ay para lamang sa Master Admin.")
+        _mar_p_chk = str(st.session_state.get("assigned_parish") or st.session_state.get("login_parish") or "").upper()
+        if st.session_state.get("user_role") != "Master Admin" and "HONG" in _mar_p_chk:
+            st.error("⛔ Access Restricted: Ang CTG Marriage Records & Certification System ay para lamang sa Master Admin at 9 Official Philippine Parishes (Maliban sa Hong Kong).")
             st.stop()
         _mar_app_mod = importlib.import_module("marriage_app")
         _mar_app_mod.render_marriage_portal(embedded_in_hub=True)

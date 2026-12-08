@@ -144,7 +144,7 @@ class TestUINavigationRedesign(unittest.TestCase):
         for role in ("Parish Leader", "Diocese Admin"):
             groups = get_role_navigation_groups(user_role=role, login_role=role)
             all_ids = {it["page_id"] for g in groups for it in g["items"]}
-            self.assertNotIn("marriage_portal", all_ids)
+            self.assertIn("marriage_portal", all_ids)  # Enabled for 9 PH Parish Leaders Admin (Hongkong excluded)
             self.assertNotIn("master_approval_queue", all_ids)
             self.assertNotIn("live_activity", all_ids)
             self.assertIn("notion_crm", all_ids)

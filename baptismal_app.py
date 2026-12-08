@@ -512,6 +512,12 @@ def _render_parish_leader_admin_dashboard(
             prev_rid_p = str(prev_rec_p.get("Record ID") or "NEW-BAPTISM-PREVIEW")
             today_str_p = datetime.now().strftime("%Y-%m-%d")
             with st.expander(f"📜 Live Baptismal Certificate Preview sa Napiling Template ({prev_rec_p.get('Name of the Child') or prev_rid_p})", expanded=True):
+                _psig_c1, _psig_c2 = st.columns(2)
+                with _psig_c1:
+                    _p_sig_up = st.file_uploader("✍️ Mag-upload ng Signature Image (PNG/JPG — Auto-ilagay sa A4 Certificate):", type=["png", "jpg", "jpeg"], key="p_bap_sig_img_up")
+                with _psig_c2:
+                    _p_sig_txt = st.text_input("✍️ O I-type ang Signature Name (Calligraphic):", value=str(prev_rec_p.get("Cura Parocco") or "T. T. Abaquita"), key="p_bap_sig_txt_in")
+                _p_sig_bytes = _p_sig_up.getvalue() if _p_sig_up is not None else b""
                 st.markdown(
                     render_baptismal_certificate_html_preview(
                         record=prev_rec_p,
@@ -519,6 +525,8 @@ def _render_parish_leader_admin_dashboard(
                         issuance_date=today_str_p,
                         template_key=sel_p_new_tpl,
                         orientation=sel_p_new_orient,
+                        signature_image_bytes=_p_sig_bytes,
+                        signature_text=_p_sig_txt,
                     ),
                     unsafe_allow_html=True,
                 )
@@ -530,6 +538,8 @@ def _render_parish_leader_admin_dashboard(
                         issuance_date=today_str_p,
                         orientation=sel_p_new_orient,
                         template_key=sel_p_new_tpl,
+                        signature_image_bytes=_p_sig_bytes,
+                        signature_text=_p_sig_txt,
                     )
                     st.download_button(
                         "⬇️ Download Populated Certificate Preview (PDF)",
@@ -1629,6 +1639,12 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
             m_cid = str(m_gen_c.get("certificate_id") or f"CERT-{m_prev_rid}")
             m_idate = str(m_gen_c.get("issuance_date") or datetime.now().strftime("%Y-%m-%d"))
             st.markdown(f"#### 📜 Live Baptismal Certificate Preview (`{m_prev_rec.get('Name of the Child') or m_prev_rid}`)")
+            _msig_c1, _msig_c2 = st.columns(2)
+            with _msig_c1:
+                _m_sig_up = st.file_uploader("✍️ Mag-upload ng Signature Image (PNG/JPG — Auto-ilagay sa A4 Certificate):", type=["png", "jpg", "jpeg"], key="m_bap_sig_img_up")
+            with _msig_c2:
+                _m_sig_txt = st.text_input("✍️ O I-type ang Signature Name (Calligraphic):", value=str(m_prev_rec.get("Cura Parocco") or "T. T. Abaquita"), key="m_bap_sig_txt_in")
+            _m_sig_bytes = _m_sig_up.getvalue() if _m_sig_up is not None else b""
             st.markdown(
                 render_baptismal_certificate_html_preview(
                     record=m_prev_rec,
@@ -1636,15 +1652,19 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
                     issuance_date=m_idate,
                     template_key=sel_m_new_tpl,
                     orientation=sel_m_new_orient,
+                    signature_image_bytes=_m_sig_bytes,
+                    signature_text=_m_sig_txt,
                 ),
                 unsafe_allow_html=True,
             )
-            m_pdf_b = m_gen_c.get("pdf_bytes") or render_baptismal_certificate_pdf(
+            m_pdf_b = render_baptismal_certificate_pdf(
                 record=m_prev_rec,
                 certificate_id=m_cid,
                 issuance_date=m_idate,
                 orientation=sel_m_new_orient,
                 template_key=sel_m_new_tpl,
+                signature_image_bytes=_m_sig_bytes,
+                signature_text=_m_sig_txt,
             )
             m_xlsx_b = m_gen_c.get("excel_bytes") or build_official_baptismal_certificate_excel_template_bytes(
                 record=m_prev_rec,

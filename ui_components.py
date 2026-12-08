@@ -1915,7 +1915,7 @@ def get_role_navigation_groups(user_role: str, login_role: str = "") -> List[Dic
             "dashboard_page_id": "baptismal_portal",
             "items": [
                 {"page_id": "baptismal_portal", "label": "Certificate of Baptism"},
-            ] + ([{"page_id": "marriage_portal", "label": "Certificate of Marriage (Master)"}] if is_master else []),
+            ] + ([{"page_id": "marriage_portal", "label": "Certificate of Marriage"}] if (is_master or "HONG" not in str(st.session_state.get("assigned_parish", "") if st is not None else "").upper()) else []),
         },
         {
             "group_id": "group_admin_control",
