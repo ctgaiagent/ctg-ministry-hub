@@ -520,8 +520,9 @@ def render_marriage_portal(embedded_in_hub: bool = False) -> None:
     is_hub_view_master = (not hub_is_authenticated) or (hub_active_view_role in ("Master Admin", "Super Admin"))
 
     if hub_is_authenticated and not is_hub_view_master:
-        hub_active_parish_m = str(st.session_state.get("assigned_parish") or st.session_state.get("login_parish") or "").strip()
-        _render_parish_leader_marriage_dashboard(hub_active_parish_m, db, drive_mgr)
+        st.info("🔒 Ang Marriage Records & Certificates ay para lamang sa Master Admin. Gamitin ang Certificate of Baptism module.")
+        st.session_state["current_nav_page"] = "🕊️ Baptismal Records & Certificates"
+        st.rerun()
         return
 
     # Master Admin Vault Gate (shares session with CTG BAPTISMAL RECORDS)

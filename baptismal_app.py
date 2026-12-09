@@ -35,7 +35,9 @@ from baptismal.authentication import AuthService, verify_password_pbkdf2
 from baptismal.authorization import AuthorizationService
 from baptismal.backup_manager import BackupManager
 from baptismal.certificates import CertificateService
+from baptismal.ai_encoder import build_new_baptized_excel_bytes, extract_baptism_fields_with_ai
 from templates.baptismal_certificate import (
+    OFFICIAL_2027_TEMPLATE_DRIVE_LINKS,
     OFFICIAL_BAPTISMAL_CERTIFICATE_TEMPLATES,
     build_official_baptismal_certificate_excel_template_bytes,
     render_baptismal_certificate_html_preview,
@@ -464,6 +466,7 @@ def _render_parish_leader_admin_dashboard(
                 key="dl_p_blank_bap_cert_tpl_xlsx",
             )
 
+        _render_ai_new_baptism_auto_encoder("p_reg", default_parish=assigned_parish)
         with st.form("parish_new_baptism_form"):
             payload: Dict[str, str] = {}
             cols = st.columns(3)
@@ -797,6 +800,68 @@ def _render_parish_leader_admin_dashboard(
                     if rec_data:
                         st.success(f"Released Record `{rec_id}` — **{rec_data.get('Name of the Child', '')}** (Expires: {g['expires_at']})")
                         st.json(rec_data)
+
+
+
+def _render_ai_new_baptism_auto_encoder(prefix_key: str, default_parish: str = "") -> None:
+    """Renders the AI / Smart Auto-Encoder box above New Baptism forms to auto-fill all fields from text or photo."""
+    with st.expander("🤖 AI / Smart Auto-Encoder para sa Bagong Na-Baptize (Paste Text o Mag-upload ng Photo/Form)", expanded=False):
+        st.caption(
+            "I-paste ang detalye mula sa messenger/notes O mag-upload ng picture ng sulat-kamay/printed form. "
+            "Awtomatikong ie-extract at ipapasok ng AI ang lahat ng fields sa form sa ibaba!"
+        )
+        ac1, ac2 = st.columns([1.4, 1.0])
+        with ac1:
+            raw_txt = st.text_area(
+                "📝 I-paste ang detalye ng bagong na-baptize:",
+                height=115,
+                placeholder="Name of Child: Juan Dela Cruz\nDate of Baptism: January 10, 2027\nDate of Birth: October 5, 2026\nPlace of Birth: Caba, La Union\nFiliation: Male\nName of Father: Pedro Dela Cruz\nName of Mother: Maria Santos\nResidence: Poblacion Norte, Caba, La Union\nSponsors: Jose Reyes, Ana Cruz\nOfficiating Priest: Msgr. Bella B. Benabice",
+                key=f"{prefix_key}_ai_raw_txt",
+            )
+        with ac2:
+            up_photo = st.file_uploader(
+                "📷 O mag-upload ng photo/scan ng Baptism Form:",
+                type=["jpg", "jpeg", "png", "webp"],
+                key=f"{prefix_key}_ai_photo",
+            )
+        if st.button("✨ Auto-Fill Form gamit ang AI", type="primary", use_container_width=True, key=f"{prefix_key}_ai_run_btn"):
+            img_b = up_photo.read() if up_photo is not None else None
+            img_m = (up_photo.type or "image/jpeg") if up_photo is not None else "image/jpeg"
+            api_k = str(st.session_state.get("gemini_api_key") or os.getenv("GEMINI_API_KEY") or "").strip()
+            with st.spinner("🤖 Binabasa at ine-encode ng AI ang detalye ng bagong na-baptize..."):
+                res_ai = extract_baptism_fields_with_ai(raw_text=raw_txt, image_bytes=img_b, image_mime=img_m, api_key=api_k)
+            fields = res_ai.get("fields") or {}
+            if not fields:
+                st.warning("Walang na-detect na fields. Siguraduhing may label tulad ng `Name of Child:` o mag-upload ng malinaw na larawan.")
+            else:
+                col_map = {
+                    "Name of Child": "Name of the Child",
+                    "Name of Father": "Name of the Father",
+                    "Name of Mother": "Name of the Mother",
+                    "Date of Baptism": "Date of Baptism",
+                    "Date of Birth": "Date of Birth",
+                    "Place of Birth": "Place of Birth",
+                    "Filiation": "Filiation",
+                    "Nationality": "Nationality",
+                    "Residence": "Residence",
+                    "Paternal Grandparents": "Paternal Grandparents",
+                    "Maternal Grandparents": "Maternal Grandparents",
+                    "Sponsors": "Sponsors",
+                    "Civil Status": "Civil Status",
+                    "Sponsors Residence": "Sponsors Residence",
+                    "Officiating Priest": "Officiating Priest",
+                    "Book Number": "Book Number",
+                    "Page Number": "Page Number",
+                }
+                filled_count = 0
+                for src_k, val in fields.items():
+                    if not str(val or "").strip():
+                        continue
+                    dst_col = col_map.get(src_k, src_k)
+                    st.session_state[f"{prefix_key}_{dst_col}"] = str(val).strip()
+                    filled_count += 1
+                st.success(f"✅ Na-auto-fill ang {filled_count} fields gamit ang **{res_ai.get('engine')}**! I-review sa ibaba at i-save.")
+                st.rerun()
 
 
 def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
@@ -1584,6 +1649,7 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
                 key="dl_m_new_blank_tpl_xlsx",
             )
 
+        _render_ai_new_baptism_auto_encoder("reg_f")
         with st.form("new_baptism_reg_form"):
             payload: Dict[str, str] = {}
             cols = st.columns(3)
@@ -1622,6 +1688,22 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
                             upload_to_drive=sync_drive,
                             template_key=sel_m_new_tpl,
                         )
+                    try:
+                        _nb_rows = db.fetch_all("SELECT * FROM baptismal_records WHERE record_source='NEW_BAPTISM' ORDER BY id DESC LIMIT 500")
+                        _nb_dicts = [dict(r) for r in (_nb_rows or [])]
+                        if _nb_dicts:
+                            _nb_xlsx = build_new_baptized_excel_bytes(_nb_dicts, year_label="2027")
+                            if sync_drive and drive_mgr is not None and drive_mgr.is_connected():
+                                _root_fid = str(drive_mgr.config.get("root_folder_id") or "").strip()
+                                if _root_fid:
+                                    drive_mgr.upload_or_replace_file(
+                                        _root_fid,
+                                        "NEW_BAPTIZED_RECORDS_2027.xlsx",
+                                        _nb_xlsx,
+                                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                    )
+                    except Exception:
+                        pass
                     st.session_state["_m_new_bap_preview_payload"] = {
                         **payload,
                         "Record ID": res["record_id"],
@@ -1698,6 +1780,11 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
 
     with tab_cert_gen:
         st.subheader("📜 Official CTG Certificate Generator, Template Selector, Google Drive Template Manager & Archive")
+        st.success(
+            "☁️ **Official 2027 Baptismal Templates (Auto-Linked sa Google Drive — Pinalitan na ang lahat ng lumang template):**\n"
+            f"- 📄 **Template 1 (A4 Portrait):** [Official Sacramental Baptismal Registry as of 2027]({OFFICIAL_2027_TEMPLATE_DRIVE_LINKS['TEMPLATE_2027_OFFICIAL_REGISTRY_PORTRAIT']})\n"
+            f"- 🏅 **Template 2 (A4 Landscape):** [Certification of Baptismal as of 2027]({OFFICIAL_2027_TEMPLATE_DRIVE_LINKS['TEMPLATE_2027_CERTIFICATION_LANDSCAPE']})"
+        )
 
         with st.expander("☁️ 1. Sacramental Certificate Template Manager (Download, I-save sa Google Drive, o Palitan ng Custom Template)", expanded=True):
             st.caption(

@@ -564,6 +564,19 @@ def inject_enterprise_theme_css() -> None:
         }}
 
         /* 2. Main application canvas layout (prevent horizontal page overflow on all devices) */
+
+        /* ZERO-GHOSTING PAGE TRANSITION: Hide previous stale page immediately while loading a new module/page */
+        section.main [data-stale="true"],
+        [data-testid="stMain"] [data-stale="true"],
+        [data-testid="stAppViewBlockContainer"] [data-stale="true"],
+        .main [data-stale="true"] {{
+            opacity: 0 !important;
+            visibility: hidden !important;
+            display: none !important;
+            pointer-events: none !important;
+            transition: none !important;
+        }}
+
         html, body, .stApp {{
             background-color: {t["background"]} !important;
             color: {t["text"]} !important;
@@ -1915,7 +1928,7 @@ def get_role_navigation_groups(user_role: str, login_role: str = "") -> List[Dic
             "dashboard_page_id": "baptismal_portal",
             "items": [
                 {"page_id": "baptismal_portal", "label": "Certificate of Baptism"},
-            ] + ([{"page_id": "marriage_portal", "label": "Certificate of Marriage"}] if (is_master or "HONG" not in str(st.session_state.get("assigned_parish", "") if st is not None else "").upper()) else []),
+            ] + ([{"page_id": "marriage_portal", "label": "Certificate of Marriage"}] if is_master else []),
         },
         {
             "group_id": "group_admin_control",

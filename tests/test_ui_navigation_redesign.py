@@ -144,7 +144,7 @@ class TestUINavigationRedesign(unittest.TestCase):
         for role in ("Parish Leader", "Diocese Admin"):
             groups = get_role_navigation_groups(user_role=role, login_role=role)
             all_ids = {it["page_id"] for g in groups for it in g["items"]}
-            self.assertIn("marriage_portal", all_ids)  # Enabled for 9 PH Parish Leaders Admin (Hongkong excluded)
+            self.assertNotIn("marriage_portal", all_ids)  # Master Admin ONLY (removed from all Parish Leaders Admin)
             self.assertNotIn("master_approval_queue", all_ids)
             self.assertNotIn("live_activity", all_ids)
             self.assertIn("notion_crm", all_ids)
@@ -1457,7 +1457,7 @@ class TestUINavigationRedesign(unittest.TestCase):
             render_baptismal_certificate_html_preview,
             render_baptismal_certificate_pdf,
         )
-        self.assertGreaterEqual(len(OFFICIAL_BAPTISMAL_CERTIFICATE_TEMPLATES), 5)
+        self.assertEqual(len(OFFICIAL_BAPTISMAL_CERTIFICATE_TEMPLATES), 2)
         sample_rec = {
             "Parish": "Lipay Norte Parish",
             "Name of the Child": "Juan Dela Cruz",

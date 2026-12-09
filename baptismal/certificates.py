@@ -96,7 +96,7 @@ class CertificateService:
         authorized_account_id: str = "",
         assigned_parish: str = "",
         release_to_requester: bool = False,
-        template_key: str = "TEMPLATE_1_CLASSIC_GOLD_NAVY",
+        template_key: str = "TEMPLATE_2027_OFFICIAL_REGISTRY_PORTRAIT",
     ) -> Dict[str, Any]:
         resolved_rec_id = resolve_quick_record_id(record_id)
         if self.authz.is_parish_leader_admin(actor_account_id):
@@ -128,7 +128,7 @@ class CertificateService:
 
         custom_bg_bytes = b""
         custom_xlsx_bytes = b""
-        eff_tpl_key = str(template_key or "TEMPLATE_1_CLASSIC_GOLD_NAVY").strip()
+        eff_tpl_key = str(template_key or "TEMPLATE_2027_OFFICIAL_REGISTRY_PORTRAIT").strip()
         if eff_tpl_key.startswith("DRIVE_TPL::") and self.drive is not None:
             parts = eff_tpl_key.split("::", 2)
             drv_tid = parts[1] if len(parts) > 1 else ""
@@ -142,7 +142,7 @@ class CertificateService:
                         custom_xlsx_bytes = populate_custom_drive_excel_baptismal_template(raw_tb, record, cert_id, issuance_date)
                 except Exception:
                     pass
-            eff_tpl_key = "TEMPLATE_1_CLASSIC_GOLD_NAVY"
+            eff_tpl_key = "TEMPLATE_2027_OFFICIAL_REGISTRY_PORTRAIT"
         else:
             eff_tpl_key = normalize_template_key(eff_tpl_key)
 
@@ -251,7 +251,7 @@ class CertificateService:
         duration_hours: float = 72.0,
         orientation: str = "portrait",
         upload_to_drive: bool = False,
-        template_key: str = "TEMPLATE_1_CLASSIC_GOLD_NAVY",
+        template_key: str = "TEMPLATE_2027_OFFICIAL_REGISTRY_PORTRAIT",
     ) -> Dict[str, Any]:
         """Allows Master Admin to directly share/release any record and its official printable
         certificate with another username (such as any Parish Leader Admin) so they can view & print it."""
@@ -323,7 +323,7 @@ class CertificateService:
         orientation: str = "portrait",
         review_notes: str = "",
         upload_to_drive: bool = False,
-        template_key: str = "TEMPLATE_1_CLASSIC_GOLD_NAVY",
+        template_key: str = "TEMPLATE_2027_OFFICIAL_REGISTRY_PORTRAIT",
     ) -> Dict[str, Any]:
         self.authz.require_master_admin(admin_account_id, action="approve_and_release_certificate")
         req = self.db.fetch_one("SELECT * FROM certificate_requests WHERE request_id = %s", (request_id,))
@@ -417,7 +417,7 @@ class CertificateService:
         if "::" in raw_lo:
             saved_orient, saved_tpl = raw_lo.split("::", 1)
         else:
-            saved_orient, saved_tpl = raw_lo, "TEMPLATE_1_CLASSIC_GOLD_NAVY"
+            saved_orient, saved_tpl = raw_lo, "TEMPLATE_2027_OFFICIAL_REGISTRY_PORTRAIT"
 
         eff_orient = orientation_override.strip() or saved_orient
         eff_tpl = normalize_template_key(template_key_override.strip() or saved_tpl)

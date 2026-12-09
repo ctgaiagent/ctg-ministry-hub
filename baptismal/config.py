@@ -47,8 +47,29 @@ KNOWN_BAPTISMAL_SUBFOLDER_IDS: Dict[str, str] = {
     "BOOK 8": "1Ub96sqG36FJh43XKbwzFnu2QgcXZupub",
     "BOOK 9": "1teyYxH4ZHC08u9WEYVzmXjcMw7EGzeSK",
     "NEW BAPTISM IMAGES": "1NF0xcDbN3AFXFqXHgMqMgyVV4WntfLkn",
-    "GENERATED CERTIFICATES": "1IsoSJ4ZCaKcFk_Ki3CNiFY5e6hHK24U3",
+    "BAPTISMAL CERTIFICATE TEMPLATE": "13OpZIUB40bMRmDOmCSsaosxLF_U1vibM",
+    "GENERATED CERTIFICATES": "1IsoSJ4ZCaKcFk_KI3CNfFY5e6hHK24U3",
     "CERTIFICATE REQUESTS": "1hIlmtf8SZEOkK25GcX8ukc-tWeu-oJ_5",
+}
+
+# Official 2027 Google Drive Baptismal Certificate Templates (Replaced all legacy templates)
+OFFICIAL_2027_BAPTISMAL_DRIVE_TEMPLATES: Dict[str, Dict[str, str]] = {
+    "TEMPLATE_2027_OFFICIAL_REGISTRY_PORTRAIT": {
+        "label": "1. Official Sacramental Baptismal Registry as of 2027 (A4 Portrait — Default)",
+        "drive_file_id": "1RWLqPzY5w3egKmTyC1W2YTr4oDrBQJTt",
+        "drive_url": "https://drive.google.com/file/d/1RWLqPzY5w3egKmTyC1W2YTr4oDrBQJTt/view?usp=drive_link",
+        "folder_id": "13OpZIUB40bMRmDOmCSsaosxLF_U1vibM",
+        "orientation": "PORTRAIT",
+        "local_bg": "templates/assets/baptismal_2027_registry_portrait_bg.png",
+    },
+    "TEMPLATE_2027_CERTIFICATION_LANDSCAPE": {
+        "label": "2. Certification of Baptismal as of 2027 (A4 Landscape — Bishop Certification)",
+        "drive_file_id": "1w2fLwqiFdAhemmaUBbATTfli_Bb6MIoV",
+        "drive_url": "https://drive.google.com/file/d/1w2fLwqiFdAhemmaUBbATTfli_Bb6MIoV/view?usp=drive_link",
+        "folder_id": "1IsoSJ4ZCaKcFk_KI3CNfFY5e6hHK24U3",
+        "orientation": "LANDSCAPE",
+        "local_bg": "templates/assets/baptismal_2027_certification_landscape_bg.png",
+    },
 }
 
 # Verified 1-to-1 Epson Scan Mapping in BOOK 9 (1teyYxH4ZHC08u9WEYVzmXjcMw7EGzeSK)

@@ -1095,6 +1095,19 @@ def apply_dynamic_app_styles():
             h3 {{ font-size: 1.04rem !important; line-height: 1.3 !important; }}
         }}
         [data-testid="stAppDeployButton"] {{ display: none !important; }}
+
+        /* ZERO-GHOSTING PAGE TRANSITION: Hide previous stale page immediately while loading a new module/page */
+        section.main [data-stale="true"],
+        [data-testid="stMain"] [data-stale="true"],
+        [data-testid="stAppViewBlockContainer"] [data-stale="true"],
+        .main [data-stale="true"] {{
+            opacity: 0 !important;
+            visibility: hidden !important;
+            display: none !important;
+            pointer-events: none !important;
+            transition: none !important;
+        }}
+
         #MainMenu {{ visibility: hidden !important; display: none !important; }}
         footer {{ visibility: hidden !important; display: none !important; }}
         .viewerBadge_container__1QSob, .styles_viewerBadge__1yB5_, .viewerBadge_link__1S137, .viewerBadge_text__1JaDK {{ display: none !important; }}
@@ -22665,15 +22678,13 @@ def render_outreach_visitation_missionary_page():
 # =====================================================================
 nav_options = list(PAGE_ID_TO_APP_MODE.values())
 if st.session_state.user_role != "Master Admin":
-    _is_hk_nav = "HONG" in str(st.session_state.get("assigned_parish") or st.session_state.get("login_parish") or "").upper()
     _blocked_nav_pages = [
         "📈 Live Activity & Update Dashboard",
         "🛡️ Master Admin Controller & Approval Queue",
         "🗄️ Data Management",
         "📢 Announcement Broadcaster",
+        "💍 Marriage Records & Certificates",
     ]
-    if _is_hk_nav:
-        _blocked_nav_pages.append("💍 Marriage Records & Certificates")
     nav_options = [m for m in nav_options if m not in _blocked_nav_pages]
 
 if "current_nav_page" not in st.session_state or st.session_state["current_nav_page"] not in nav_options:
