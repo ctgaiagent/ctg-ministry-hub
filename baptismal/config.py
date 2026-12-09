@@ -449,3 +449,6 @@ def get_google_drive_config() -> Dict[str, Any]:
             KNOWN_BAPTISMAL_SUBFOLDER_IDS.get("GENERATED CERTIFICATES", ""),
         ),
     }
+
+# Alias for backwards compatibility
+BAPTISMAL_COLUMNS = HISTORICAL_27_COLUMNS

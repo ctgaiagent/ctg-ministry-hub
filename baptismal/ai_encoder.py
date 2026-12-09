@@ -21,7 +21,7 @@ from typing import Any, Dict, List, Optional
 import openpyxl
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
-from baptismal.config import BAPTISMAL_COLUMNS
+from baptismal.config import HISTORICAL_27_COLUMNS as BAPTISMAL_COLUMNS
 
 EXTRACTION_KEYS: List[str] = [
     "Name of Child",
