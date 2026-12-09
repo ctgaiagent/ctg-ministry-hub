@@ -565,16 +565,31 @@ def inject_enterprise_theme_css() -> None:
 
         /* 2. Main application canvas layout (prevent horizontal page overflow on all devices) */
 
-        /* ZERO-GHOSTING PAGE TRANSITION: Hide previous stale page immediately while loading a new module/page */
+        /* SMOOTH NORMAL WEBSITE LOADING: Gentle transition without abrupt blank flash */
+        @keyframes ctgSmoothFadeIn {{
+            from {{ opacity: 0.78; }}
+            to {{ opacity: 1; }}
+        }}
         section.main [data-stale="true"],
         [data-testid="stMain"] [data-stale="true"],
         [data-testid="stAppViewBlockContainer"] [data-stale="true"],
         .main [data-stale="true"] {{
-            opacity: 0 !important;
-            visibility: hidden !important;
-            display: none !important;
+            opacity: 0.58 !important;
+            transition: opacity 0.22s ease-in-out !important;
             pointer-events: none !important;
-            transition: none !important;
+        }}
+        section.main > div.block-container,
+        [data-testid="stMainBlockContainer"] {{
+            animation: ctgSmoothFadeIn 0.20s ease-out !important;
+        }}
+        [data-testid="stStatusWidget"] {{
+            top: 0.45rem !important;
+            right: 0.75rem !important;
+            background: #0F172A !important;
+            border: 1px solid rgba(212, 175, 55, 0.45) !important;
+            border-radius: 999px !important;
+            padding: 3px 10px !important;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25) !important;
         }}
 
         html, body, .stApp {{
@@ -851,11 +866,98 @@ def inject_enterprise_theme_css() -> None:
                 border-radius: 8px !important;
                 min-height: auto !important;
             }}
-            .stButton > button, .stDownloadButton > button {{
-                min-height: 40px !important;
-                font-size: 13.5px !important;
+            .stButton > button, .stDownloadButton > button, [data-testid="stFormSubmitButton"] > button {{
+                min-height: 44px !important;
+                width: 100% !important;
+                font-size: 14.5px !important;
+                line-height: 1.3 !important;
+                white-space: normal !important;
+                word-break: break-word !important;
                 border-radius: 8px !important;
-                padding: 6px 10px !important;
+                padding: 8px 12px !important;
+            }}
+            /* PHONE-ONLY FORM & TEXT BOX FIT (Desktop >= 768px untouched) */
+            section.main > div.block-container,
+            div[data-testid="stAppViewBlockContainer"],
+            div[data-testid="stMainBlockContainer"],
+            .block-container {{
+                padding-left: 0.65rem !important;
+                padding-right: 0.65rem !important;
+                max-width: 100vw !important;
+                overflow-x: hidden !important;
+            }}
+            [data-testid="stForm"] {{
+                padding: 0.85rem 0.7rem !important;
+                border-radius: 10px !important;
+                width: 100% !important;
+                box-sizing: border-box !important;
+            }}
+            section.main [data-testid="stHorizontalBlock"],
+            [data-testid="stForm"] [data-testid="stHorizontalBlock"] {{
+                flex-direction: column !important;
+                flex-wrap: wrap !important;
+                gap: 0.55rem !important;
+                width: 100% !important;
+            }}
+            section.main [data-testid="column"],
+            [data-testid="stForm"] [data-testid="column"] {{
+                width: 100% !important;
+                min-width: 100% !important;
+                max-width: 100% !important;
+                flex: 1 1 100% !important;
+            }}
+            div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) [data-testid="stHorizontalBlock"] {{
+                flex-direction: row !important;
+                flex-wrap: wrap !important;
+            }}
+            div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) [data-testid="column"] {{
+                min-width: 30% !important;
+                width: auto !important;
+                flex: 1 1 30% !important;
+            }}
+            [data-testid="stWidgetLabel"] p,
+            .stTextInput label, .stTextArea label, .stSelectbox label, .stNumberInput label, .stDateInput label {{
+                font-size: 14px !important;
+                font-weight: 600 !important;
+                line-height: 1.35 !important;
+                white-space: normal !important;
+                word-break: break-word !important;
+                margin-bottom: 4px !important;
+            }}
+            .stTextInput input,
+            .stNumberInput input,
+            .stDateInput input,
+            .stTextArea textarea,
+            [data-baseweb="input"] input,
+            [data-baseweb="textarea"] textarea {{
+                font-size: 16px !important;
+                line-height: 1.4 !important;
+                min-height: 44px !important;
+                padding: 9px 12px !important;
+                width: 100% !important;
+                max-width: 100% !important;
+                box-sizing: border-box !important;
+            }}
+            .stTextArea textarea,
+            [data-baseweb="textarea"] textarea {{
+                min-height: 88px !important;
+            }}
+            [data-baseweb="select"] > div {{
+                min-height: 44px !important;
+                font-size: 16px !important;
+                width: 100% !important;
+                box-sizing: border-box !important;
+            }}
+            [data-baseweb="tab-list"] {{
+                overflow-x: auto !important;
+                flex-wrap: nowrap !important;
+                -webkit-overflow-scrolling: touch !important;
+                gap: 4px !important;
+            }}
+            [data-baseweb="tab"] {{
+                flex-shrink: 0 !important;
+                font-size: 13.5px !important;
+                padding: 8px 12px !important;
             }}
         }}
         @media (min-width: 768px) and (max-width: 1023px) {{

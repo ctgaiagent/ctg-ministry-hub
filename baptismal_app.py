@@ -468,17 +468,7 @@ def _render_parish_leader_admin_dashboard(
 
         _render_ai_new_baptism_auto_encoder("p_reg", default_parish=assigned_parish)
         with st.form("parish_new_baptism_form"):
-            payload: Dict[str, str] = {}
-            cols = st.columns(3)
-            for idx, col_name in enumerate(HISTORICAL_27_COLUMNS):
-                with cols[idx % 3]:
-                    if col_name == "Parish":
-                        st.text_input("Parish (Locked Server-Side):", value=assigned_parish, disabled=True)
-                        payload["Parish"] = assigned_parish
-                    elif col_name == "Year of Baptism":
-                        payload[col_name] = st.selectbox(col_name, SUPPORTED_NEW_YEARS)
-                    else:
-                        payload[col_name] = st.text_input(col_name, key=f"p_reg_{col_name}")
+            payload = _render_pdf_order_baptism_encoding_fields("p_reg", locked_parish=assigned_parish)
             up_imgs = st.file_uploader(
                 "📸 I-upload ang Baptismal Image(s) o File(s) (JPG, PNG, WEBP, PDF):",
                 type=["jpg", "jpeg", "png", "webp", "pdf"],
@@ -803,6 +793,204 @@ def _render_parish_leader_admin_dashboard(
 
 
 
+
+def _render_pdf_order_baptism_encoding_fields(prefix_key: str, locked_parish: Optional[str] = None) -> Dict[str, str]:
+    """Renders Baptismal Encoding fields in the EXACT clean top-to-bottom order of the
+    Official Sacramental Baptismal Registry as of 2027 PDF Template Example, while
+    keeping all 27 HISTORICAL_27_COLUMNS synced for Google Drive Excel & PDF rendering."""
+    st.markdown(
+        "<div style='background:rgba(212,175,55,0.10);border-left:3px solid #D4AF37;padding:8px 12px;"
+        "border-radius:6px;margin-bottom:10px;font-size:0.9rem;'>"
+        "<b>📜 Official 2027 Baptismal Certificate Encoding Order</b> — "
+        "Nakaayos katulad ng PDF Template Example para malinis, mabilis i-encode, at eksaktong fit sa certificate.</div>",
+        unsafe_allow_html=True,
+    )
+    payload: Dict[str, str] = {c: "" for c in HISTORICAL_27_COLUMNS}
+
+    # Row 1: Parish + Date of Baptism
+    r1_c1, r1_c2 = st.columns(2)
+    with r1_c1:
+        if locked_parish:
+            st.text_input("Parish (Locked Server-Side):", value=locked_parish, disabled=True)
+            parish_val = locked_parish
+        else:
+            parish_val = st.selectbox("Parish (9 Official Parishes):", OFFICIAL_NINE_PARISHES, key=f"{prefix_key}_Parish")
+        payload["Parish"] = parish_val
+    with r1_c2:
+        date_bap = st.text_input(
+            "Date of Baptism",
+            placeholder="Hal. August 14, 2027",
+            key=f"{prefix_key}_Date of Baptism",
+        )
+        payload["Date of Baptism"] = date_bap
+
+    # Row 2: Name of Child (Full-width, prominent just like PDF)
+    name_child = st.text_input(
+        "Name of Child",
+        placeholder="Hal. Chloe Benabice Fernandez",
+        key=f"{prefix_key}_Name of the Child",
+    )
+    payload["Name of the Child"] = name_child
+
+    # Row 3: Date of Birth + Place of Birth
+    r3_c1, r3_c2 = st.columns(2)
+    with r3_c1:
+        payload["Date of Birth"] = st.text_input(
+            "Date of Birth",
+            placeholder="Hal. April 6, 2022",
+            key=f"{prefix_key}_Date of Birth",
+        )
+    with r3_c2:
+        payload["Place of Birth"] = st.text_input(
+            "Place of Birth",
+            placeholder="Hal. Bacnotan District Hospital — Bacnotan, La Union",
+            key=f"{prefix_key}_Place of Birth",
+        )
+
+    # Row 4: Filiation + Nationality (exact PDF side-by-side pair)
+    r4_c1, r4_c2 = st.columns(2)
+    with r4_c1:
+        _fil_key = f"{prefix_key}_Filiation/Sex"
+        _cur_fil = str(st.session_state.get(_fil_key) or "").strip()
+        _fil_opts = ["", "Male", "Female"]
+        if _cur_fil and _cur_fil not in _fil_opts:
+            _fil_opts.append(_cur_fil)
+        fil_val = st.selectbox(
+            "Filiation (Sex)",
+            _fil_opts,
+            index=_fil_opts.index(_cur_fil) if _cur_fil in _fil_opts else 0,
+            key=_fil_key,
+        )
+        payload["Filiation/Sex"] = fil_val
+    with r4_c2:
+        _nat_key = f"{prefix_key}_Nationality"
+        if _nat_key not in st.session_state:
+            st.session_state[_nat_key] = "Filipino"
+        payload["Nationality"] = st.text_input(
+            "Nationality",
+            placeholder="Filipino",
+            key=_nat_key,
+        )
+
+    # Row 5: Name of Father + Name of Mother
+    r5_c1, r5_c2 = st.columns(2)
+    with r5_c1:
+        payload["Name of the Father"] = st.text_input(
+            "Name of Father",
+            placeholder="Hal. Carmelo P. Fernandez",
+            key=f"{prefix_key}_Name of the Father",
+        )
+    with r5_c2:
+        payload["Name of the Mother"] = st.text_input(
+            "Name of Mother",
+            placeholder="Hal. Annajoy P. Benabice",
+            key=f"{prefix_key}_Name of the Mother",
+        )
+
+    # Row 6: Residence (Parents' Residence — full-width)
+    res_parents = st.text_input(
+        "Residence (Parents' Address)",
+        placeholder="Hal. Poblacion, San Gabriel, La Union",
+        key=f"{prefix_key}_Residence",
+    )
+    payload["Address"] = res_parents
+    payload["Father's Residence"] = res_parents
+    payload["Mother's Residence"] = res_parents
+    payload["Residence"] = res_parents
+
+    # Row 7: Paternal Grandparents + Maternal Grandparents
+    r7_c1, r7_c2 = st.columns(2)
+    with r7_c1:
+        payload["Paternal Grandparents"] = st.text_input(
+            "Paternal Grandparents",
+            placeholder="Pangalan ng Lolo at Lola sa Tatay",
+            key=f"{prefix_key}_Paternal Grandparents",
+        )
+    with r7_c2:
+        payload["Maternal Grandparents"] = st.text_input(
+            "Maternal Grandparents",
+            placeholder="Hal. Josephine P. Benabice & Rolando Benabice",
+            key=f"{prefix_key}_Maternal Grandparents",
+        )
+
+    # Row 8: Sponsors (Multi-line text area matching the 3-line PDF Sponsors section)
+    payload["Sponsors"] = st.text_area(
+        "Sponsors (Ninong / Ninang)",
+        height=88,
+        placeholder="Hal. Alejandre Benabice, Salvester Visaya, Aser Soriano, Fernando Sacdalan...",
+        key=f"{prefix_key}_Sponsors",
+    )
+
+    # Row 9: Civil Status + Residence (Sponsors)
+    r9_c1, r9_c2 = st.columns(2)
+    with r9_c1:
+        payload["Civil Status"] = st.text_input(
+            "Civil Status (Sponsors)",
+            placeholder="Hal. Single & Married",
+            key=f"{prefix_key}_Civil Status",
+        )
+    with r9_c2:
+        sp_res_val = st.text_input(
+            "Residence (Sponsors)",
+            placeholder="Hal. Lipay Norte, San Gabriel; Poblacion, San Gabriel, La Union",
+            key=f"{prefix_key}_Residences",
+        )
+        payload["Residences"] = sp_res_val
+        payload["Sponsors Residence"] = sp_res_val
+
+    # Row 10: Officiating Priest + Book No. + Page No.
+    r10_c1, r10_c2, r10_c3 = st.columns([2.0, 1.0, 1.0])
+    with r10_c1:
+        priest_val = st.text_input(
+            "Officiating Priest",
+            placeholder="Hal. Msgr. Bella B. Benabice",
+            key=f"{prefix_key}_Officiating Priest",
+        )
+        payload["Officiating Priest"] = priest_val
+    with r10_c2:
+        payload["Book Number"] = st.text_input(
+            "Book No.",
+            placeholder="Hal. 9",
+            key=f"{prefix_key}_Book Number",
+        )
+    with r10_c3:
+        payload["Page Number"] = st.text_input(
+            "Page No.",
+            placeholder="Hal. 101",
+            key=f"{prefix_key}_Page Number",
+        )
+
+    # Optional Archival / Excel extra fields (kept neat inside expander)
+    with st.expander("📂 Optional Extra Archive Fields (Province, Place of Baptism, Year, Cura Parocco)", expanded=False):
+        ex1, ex2, ex3 = st.columns(3)
+        with ex1:
+            payload["Province"] = st.text_input("Province", key=f"{prefix_key}_Province")
+            payload["Vecindad"] = st.text_input("Vecindad", key=f"{prefix_key}_Vecindad")
+        with ex2:
+            payload["Place of Baptism"] = st.text_input("Place of Baptism", value=parish_val, key=f"{prefix_key}_Place of Baptism")
+            payload["Cura Parocco"] = st.text_input("Cura Parocco", placeholder="Auto-copy mula sa Officiating Priest kung blank", key=f"{prefix_key}_Cura Parocco")
+        with ex3:
+            _yr_default_idx = SUPPORTED_NEW_YEARS.index("2027") if "2027" in SUPPORTED_NEW_YEARS else 0
+            payload["Year of Baptism"] = st.selectbox("Year of Baptism", SUPPORTED_NEW_YEARS, index=_yr_default_idx, key=f"{prefix_key}_Year of Baptism")
+            payload["Day of Baptism"] = st.text_input("Day of Baptism (Optional)", key=f"{prefix_key}_Day of Baptism")
+            payload["Month of Baptism"] = st.text_input("Month of Baptism (Optional)", key=f"{prefix_key}_Month of Baptism")
+
+    # Auto-derive Day/Month/Year from Date of Baptism & Cura Parocco from Officiating Priest if blank
+    if not str(payload.get("Cura Parocco") or "").strip() and priest_val:
+        payload["Cura Parocco"] = priest_val
+    if date_bap and (not payload.get("Day of Baptism") or not payload.get("Month of Baptism")):
+        _dm = re.search(r"([A-Za-z]+)\s+(\d{1,2}),?\s*(\d{4})", str(date_bap))
+        if _dm:
+            if not payload.get("Month of Baptism"):
+                payload["Month of Baptism"] = _dm.group(1)
+            if not payload.get("Day of Baptism"):
+                payload["Day of Baptism"] = _dm.group(2)
+            if _dm.group(3) in SUPPORTED_NEW_YEARS:
+                payload["Year of Baptism"] = _dm.group(3)
+
+    return payload
+
+
 def _render_ai_new_baptism_auto_encoder(prefix_key: str, default_parish: str = "") -> None:
     """Renders the AI / Smart Auto-Encoder box above New Baptism forms to auto-fill all fields from text or photo."""
     with st.expander("🤖 AI / Smart Auto-Encoder para sa Bagong Na-Baptize (Paste Text o Mag-upload ng Photo/Form)", expanded=False):
@@ -841,14 +1029,14 @@ def _render_ai_new_baptism_auto_encoder(prefix_key: str, default_parish: str = "
                     "Date of Baptism": "Date of Baptism",
                     "Date of Birth": "Date of Birth",
                     "Place of Birth": "Place of Birth",
-                    "Filiation": "Filiation",
+                    "Filiation": "Filiation/Sex",
                     "Nationality": "Nationality",
                     "Residence": "Residence",
                     "Paternal Grandparents": "Paternal Grandparents",
                     "Maternal Grandparents": "Maternal Grandparents",
                     "Sponsors": "Sponsors",
                     "Civil Status": "Civil Status",
-                    "Sponsors Residence": "Sponsors Residence",
+                    "Sponsors Residence": "Residences",
                     "Officiating Priest": "Officiating Priest",
                     "Book Number": "Book Number",
                     "Page Number": "Page Number",
@@ -1651,16 +1839,7 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
 
         _render_ai_new_baptism_auto_encoder("reg_f")
         with st.form("new_baptism_reg_form"):
-            payload: Dict[str, str] = {}
-            cols = st.columns(3)
-            for idx, col_name in enumerate(HISTORICAL_27_COLUMNS):
-                with cols[idx % 3]:
-                    if col_name == "Parish":
-                        payload["Parish"] = st.selectbox("Parish (9 Official Parishes):", OFFICIAL_NINE_PARISHES)
-                    elif col_name == "Year of Baptism":
-                        payload[col_name] = st.selectbox(col_name, SUPPORTED_NEW_YEARS)
-                    else:
-                        payload[col_name] = st.text_input(col_name, key=f"reg_f_{col_name}")
+            payload = _render_pdf_order_baptism_encoding_fields("reg_f", locked_parish=None)
             up_imgs = st.file_uploader("Upload Baptismal Images (Private Drive Year Folder):", type=["jpg", "jpeg", "png", "webp"], accept_multiple_files=True)
             ck_c1, ck_c2 = st.columns(2)
             with ck_c1:

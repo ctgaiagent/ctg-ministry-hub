@@ -1096,16 +1096,31 @@ def apply_dynamic_app_styles():
         }}
         [data-testid="stAppDeployButton"] {{ display: none !important; }}
 
-        /* ZERO-GHOSTING PAGE TRANSITION: Hide previous stale page immediately while loading a new module/page */
+        /* SMOOTH NORMAL WEBSITE LOADING: Gentle transition without abrupt blank flash */
+        @keyframes ctgSmoothFadeIn {{
+            from {{ opacity: 0.78; }}
+            to {{ opacity: 1; }}
+        }}
         section.main [data-stale="true"],
         [data-testid="stMain"] [data-stale="true"],
         [data-testid="stAppViewBlockContainer"] [data-stale="true"],
         .main [data-stale="true"] {{
-            opacity: 0 !important;
-            visibility: hidden !important;
-            display: none !important;
+            opacity: 0.58 !important;
+            transition: opacity 0.22s ease-in-out !important;
             pointer-events: none !important;
-            transition: none !important;
+        }}
+        section.main > div.block-container,
+        [data-testid="stMainBlockContainer"] {{
+            animation: ctgSmoothFadeIn 0.20s ease-out !important;
+        }}
+        [data-testid="stStatusWidget"] {{
+            top: 0.45rem !important;
+            right: 0.75rem !important;
+            background: #0F172A !important;
+            border: 1px solid rgba(212, 175, 55, 0.45) !important;
+            border-radius: 999px !important;
+            padding: 3px 10px !important;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25) !important;
         }}
 
         #MainMenu {{ visibility: hidden !important; display: none !important; }}

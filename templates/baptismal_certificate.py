@@ -210,16 +210,16 @@ def _render_2027_certificate_pil_image(
     date_bap = _first_non_empty(rec, "Date of Baptism", "Baptism Date")
     date_birth = _first_non_empty(rec, "Date of Birth", "Birth Date", "Birthday")
     place_birth = _first_non_empty(rec, "Place of Birth", "Birth Place")
-    filiation = _first_non_empty(rec, "Filiation", "Gender", "Sex")
+    filiation = _first_non_empty(rec, "Filiation", "Filiation/Sex", "Gender", "Sex")
     nationality = _first_non_empty(rec, "Nationality", "Citizenship") or "Filipino"
     father = _first_non_empty(rec, "Name of the Father", "Name of Father", "Father")
     mother = _first_non_empty(rec, "Name of the Mother", "Name of Mother", "Mother")
-    residence = _first_non_empty(rec, "Residence", "Address", "Parents Residence")
+    residence = _first_non_empty(rec, "Residence", "Address", "Father's Residence", "Mother's Residence", "Parents Residence")
     pat_gp = _first_non_empty(rec, "Paternal Grandparents")
     mat_gp = _first_non_empty(rec, "Maternal Grandparents")
     sponsors = _first_non_empty(rec, "Sponsors", "Godparents", "Ninong/Ninang")
     civil_status = _first_non_empty(rec, "Civil Status", "Sponsors Civil Status")
-    sp_res = _first_non_empty(rec, "Sponsors Residence", "Residence of Sponsors", "Sponsors Address")
+    sp_res = _first_non_empty(rec, "Sponsors Residence", "Residences", "Residence of Sponsors", "Sponsors Address")
     priest = str(parish_priest_override or "").strip() or _first_non_empty(rec, "Officiating Priest", "Minister", "Priest")
     parish = _first_non_empty(rec, "Parish", "Place of Baptism")
     book_no = _first_non_empty(rec, "Book Number", "Book No.", "Book")
@@ -349,7 +349,8 @@ def _render_2027_certificate_pil_image(
     if priest:
         dr.text((rcx, 2046), priest, fill=dark, font=_load_serif(28, bold=False), anchor="mm")
     if parish:
-        dr.text((1205, 2124), parish, fill=navy, font=_load_serif(26, bold=False), anchor="mm")
+        parish_clean = re.sub(r"\s+parish\s*$", "", str(parish).strip(), flags=re.IGNORECASE).strip().upper()
+        dr.text((1205, 2124), parish_clean or str(parish).strip().upper(), fill=navy, font=_load_serif(25, bold=False), anchor="mm")
 
     return im.convert("RGB")
 
