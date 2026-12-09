@@ -90,7 +90,7 @@ PAGE_ID_TO_APP_MODE: Dict[str, str] = {
     "census_manager": "📊 Parish Census & Member Manager",
     "add_member": "➕ Magdagdag ng Miyembro & Litrato",
     "additional_census_tools": "⚙️ Additional Census Tools & Data Management",
-    "notion_crm": "🤝 Notion CRM (Visitors & Members)",
+    "notion_crm": "🤝 Church CRM: Visitors & Members",
     "baptismal_portal": "⛪ Baptismal Records & Certificates",
     "marriage_portal": "💍 Marriage Records & Certificates",
     "live_activity": "📈 Live Activity & Update Dashboard",
@@ -2017,7 +2017,6 @@ def get_role_navigation_groups(user_role: str, login_role: str = "") -> List[Dic
                     [
                         {"page_id": "add_member", "label": "PARISH CENSUS — FAMILY STATUS & REGISTRATION CENTER"},
                         {"page_id": "additional_census_tools", "label": "ADDITIONAL CENSUS TOOLS & DATA MANAGEMENT"},
-                        {"page_id": "notion_crm", "label": "Visitors & Members CRM"},
                     ]
                     if is_authorized_admin
                     else []
@@ -2038,6 +2037,8 @@ def get_role_navigation_groups(user_role: str, login_role: str = "") -> List[Dic
             "dashboard_page_id": "master_approval_queue" if is_master else "parish_inbox",
             "items": (
                 [
+                    {"page_id": "notion_crm", "label": "Church CRM: Visitors & Members"},
+                    {"page_id": "parish_inbox", "label": "Parish Inbox & Action Hub"},
                     {"page_id": "security_access", "label": "SECURITY ACCESS"},
                     {"page_id": "data_management", "label": "DATA MANAGEMENT"},
                     {"page_id": "live_activity", "label": "Live Activity & Update Monitor"},
@@ -2046,6 +2047,7 @@ def get_role_navigation_groups(user_role: str, login_role: str = "") -> List[Dic
                 ]
                 if is_master
                 else [
+                    {"page_id": "notion_crm", "label": "Church CRM: Visitors & Members"},
                     {"page_id": "parish_inbox", "label": "Parish Inbox & Action Hub"},
                 ]
             ),
@@ -2055,7 +2057,6 @@ def get_role_navigation_groups(user_role: str, login_role: str = "") -> List[Dic
             "title": "📁 5. COMMUNITY & SYSTEM",
             "dashboard_page_id": "ministry_messenger",
             "items": [
-                {"page_id": "prayer_wall", "label": "Prayer Wall & Categorizer"},
                 {"page_id": "ministry_messenger", "label": "Ministry Messenger"},
                 {"page_id": "ai_assistant", "label": "CTG Gabay AI"},
                 {"page_id": "app_settings", "label": "App Settings & Security"},
@@ -2452,7 +2453,7 @@ def render_leaders_admin_dashboard(
         ("Devotional Dashboard (9 PH Parishes)", "Submit 7-slot Devotional & Prayer Meeting Log via Standard Template or Image/Excel Upload.", "Open Devotional Dashboard", "devotional_dashboard", "Devotional"),
         ("Parish Census & Family Search", "View and manage families, member statuses, and age categories in your parish.", "Open Parish Census", "census_manager", "Census"),
         ("Family Status & Registration Center", "Encode new parish families/members via form OCR, grouped family insert, or manual entry.", "Open Registration Center", "add_member", "Registration"),
-        ("Visitors & Members CRM", "Manage parish visitors, inquiries, and member follow-ups in Notion CRM.", "Open Notion CRM", "notion_crm", "CRM"),
+        ("Church CRM: Visitors & Members", "Manage parish visitors, inquiries, and member follow-ups via Google Drive / Google Forms.", "Open Church CRM", "notion_crm", "CRM"),
         ("Certificate of Baptism", "Submit new parish baptisms and request or print certified baptismal copies.", "Open Baptismal Portal", "baptismal_portal", "Sacraments"),
         ("Parish Inbox & Action Hub", "Respond to prayer requests, church inquiries, and counselling assigned to your parish.", "Open Parish Inbox", "parish_inbox", "Tasks"),
     ]

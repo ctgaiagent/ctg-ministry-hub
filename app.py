@@ -274,11 +274,13 @@ def get_secret(key, default=""):
 
 GEMINI_API_KEY = get_secret("GEMINI_API_KEY")
 GEMINI_API_KEY_2 = get_secret("GEMINI_API_KEY_2")
-NOTION_TOKEN = get_secret("NOTION_TOKEN")
-NOTION_CRM_DB_ID = get_secret("NOTION_CRM_DB_ID")
-NOTION_PRAYER_DB_ID = get_secret("NOTION_PRAYER_DB_ID")
-NOTION_QUESTIONS_DB_ID = get_secret("NOTION_QUESTIONS_DB_ID")
-NOTION_COUNSELLING_DB_ID = get_secret("NOTION_COUNSELLING_DB_ID")
+# Google Drive / Google Forms Linked Sheet URLs (Replaces Notion completely)
+GDRIVE_CRM_FORM_SHEET_URL = get_secret("GDRIVE_CRM_FORM_SHEET_URL", "")
+GDRIVE_INBOX_FORM_SHEET_URL = get_secret("GDRIVE_INBOX_FORM_SHEET_URL", "")
+GDRIVE_PRAYER_FORM_SHEET_URL = get_secret("GDRIVE_PRAYER_FORM_SHEET_URL", "")
+GDRIVE_QUESTIONS_FORM_SHEET_URL = get_secret("GDRIVE_QUESTIONS_FORM_SHEET_URL", "")
+GDRIVE_COUNSELLING_FORM_SHEET_URL = get_secret("GDRIVE_COUNSELLING_FORM_SHEET_URL", "")
+LOCAL_GDRIVE_WORKFLOW_STATUS_FILE = "local_gdrive_workflow_status.json"
 GMAIL_CLIENT_ID = get_secret("GMAIL_CLIENT_ID")
 GMAIL_CLIENT_SECRET = get_secret("GMAIL_CLIENT_SECRET")
 GMAIL_REFRESH_TOKEN = get_secret("GMAIL_REFRESH_TOKEN")
@@ -9317,108 +9319,194 @@ def extract_notion_property(prop_data: dict) -> str:
         return str(prop_data.get("last_edited_time") or "")
     return ""
 
-@st.cache_data(ttl=3600, max_entries=2, show_spinner=False)
-def load_notion_crm_data(token: str, db_id: str) -> pd.DataFrame:
-    if not token or not db_id:
+def _load_gdrive_workflow_status_overrides() -> dict:
+    try:
+        if os.path.exists(LOCAL_GDRIVE_WORKFLOW_STATUS_FILE):
+            with open(LOCAL_GDRIVE_WORKFLOW_STATUS_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if isinstance(data, dict):
+                    return data
+    except Exception:
+        pass
+    return {}
+
+def _save_gdrive_workflow_status_overrides(overrides: dict) -> None:
+    try:
+        with open(LOCAL_GDRIVE_WORKFLOW_STATUS_FILE, "w", encoding="utf-8") as f:
+            json.dump(overrides, f, indent=2, ensure_ascii=False)
+    except Exception:
+        pass
+
+def _get_saved_gdrive_form_url(cfg_key: str, default_val: str = "") -> str:
+    try:
+        val = str(st.session_state.get("custom_secrets", {}).get(cfg_key, "")).strip()
+        if val:
+            return val
+    except Exception:
+        pass
+    try:
+        saved = load_saved_config()
+        val = str(saved.get(cfg_key, "")).strip()
+        if val:
+            return val
+    except Exception:
+        pass
+    return str(default_val or "").strip()
+
+def _save_gdrive_form_url(cfg_key: str, url_val: str) -> None:
+    clean_val = str(url_val or "").strip()
+    try:
+        if "custom_secrets" in st.session_state:
+            st.session_state.custom_secrets[cfg_key] = clean_val
+    except Exception:
+        pass
+    try:
+        existing_cfg = load_saved_config()
+        existing_cfg[cfg_key] = clean_val
+        with open(LOCAL_CONFIG_FILE, "w", encoding="utf-8") as f:
+            json.dump(existing_cfg, f, indent=2)
+    except Exception:
+        pass
+
+def _parse_google_form_bytes_to_df(raw_bytes: bytes, source_tag: str = "gdrive") -> pd.DataFrame:
+    if not raw_bytes:
         return pd.DataFrame()
-    clean_id = clean_notion_id(db_id)
-    if not clean_id:
+    df = pd.DataFrame()
+    try:
+        if raw_bytes[:2] == b"PK":
+            df = pd.read_excel(io.BytesIO(raw_bytes), dtype=str)
+        else:
+            df = pd.read_csv(io.BytesIO(raw_bytes), dtype=str)
+    except Exception:
+        try:
+            df = pd.read_excel(io.BytesIO(raw_bytes), dtype=str)
+        except Exception:
+            try:
+                df = pd.read_csv(io.BytesIO(raw_bytes), dtype=str, encoding_errors="replace")
+            except Exception:
+                return pd.DataFrame()
+    if df is None or df.empty:
         return pd.DataFrame()
-    url = f"https://api.notion.com/v1/databases/{clean_id}/query"
-    headers = {
-        "Authorization": f"Bearer {token.strip()}",
-        "Notion-Version": "2022-06-28",
-        "Content-Type": "application/json"
-    }
-    rows: Any = []
-    has_more: Any = True
-    next_cursor: Any = None
-    while has_more:
-        payload = {"page_size": 100}
-        if next_cursor:
-            payload["start_cursor"] = next_cursor
-        res = requests.post(url, headers=headers, json=payload, timeout=20)
-        if res.status_code != 200:
-            raise Exception(f"Notion API Error ({res.status_code}): {res.text}")
-        data = res.json()
-        for page in data.get("results", []):
-            props = page.get("properties", {})
-            row_data = {
-                "_page_id": page.get("id", ""),
-                "_last_edited": page.get("last_edited_time", ""),
-                "_created_time": page.get("created_time", "")
-            }
-            for col_name, col_val in props.items():
-                row_data[col_name] = extract_notion_property(col_val)
-            rows.append(row_data)
-        has_more = data.get("has_more", False)
-        next_cursor = data.get("next_cursor", None)
-    df = pd.DataFrame(rows)
-    if not df.empty:
-        df = df.fillna("")
-        for main_col in ["Full Name", "Name", "Pangalan", "Visitor Name"]:
-            if main_col in df.columns:
-                meta_cols = ["_page_id", "_last_edited", "_created_time"]
-                other_cols = [c for c in df.columns if c not in [main_col] + meta_cols]
-                df = df[[main_col] + other_cols + [c for c in meta_cols if c in df.columns]]
-                break
+    df = df.dropna(how="all").fillna("")
+    df.columns = [str(c).strip() for c in df.columns]
+    non_empty_mask = df.apply(lambda r: any(str(v).strip() != "" for v in r), axis=1)
+    df = df[non_empty_mask].reset_index(drop=True)
+    if df.empty:
+        return pd.DataFrame()
+    overrides = _load_gdrive_workflow_status_overrides()
+    page_ids, created_times, last_editeds = [], [], []
+    for idx, row in df.iterrows():
+        ts_val = get_first_non_empty(row, ["Timestamp", "Submission Date", "Date", "Submitted At"], "")
+        nm_val = get_first_non_empty(row, ["Full Name", "Name", "Pangalan", "Visitor Name", "Email Address", "Email"], f"row_{idx}")
+        sig = f"{source_tag}|{idx}|{ts_val}|{nm_val}"
+        pid = "gf_" + hashlib.sha1(sig.encode("utf-8", errors="ignore")).hexdigest()[:16]
+        page_ids.append(pid)
+        created_times.append(ts_val)
+        ov = overrides.get(pid, {})
+        last_editeds.append(str(ov.get("_last_edited", ts_val)))
+    df["_page_id"] = page_ids
+    df["_created_time"] = created_times
+    df["_last_edited"] = last_editeds
+    for col_needed in ["Admin Status", "AI Draft Reply", "Approved By"]:
+        if col_needed not in df.columns:
+            df[col_needed] = ""
+    for idx, pid in enumerate(page_ids):
+        ov = overrides.get(pid)
+        if isinstance(ov, dict):
+            if ov.get("Admin Status") is not None:
+                df.at[idx, "Admin Status"] = str(ov["Admin Status"])
+            if ov.get("AI Draft Reply") is not None:
+                df.at[idx, "AI Draft Reply"] = str(ov["AI Draft Reply"])
+            if ov.get("Approved By") is not None:
+                df.at[idx, "Approved By"] = str(ov["Approved By"])
+            if ov.get("Parish"):
+                for p_col in ["Parish", "Assigned Parish", "Parokya"]:
+                    if p_col in df.columns:
+                        df.at[idx, p_col] = str(ov["Parish"])
+                        break
+                else:
+                    df.at[idx, "Parish"] = str(ov["Parish"])
+    for main_col in ["Full Name", "Name", "Pangalan", "Visitor Name"]:
+        if main_col in df.columns:
+            meta_cols = ["_page_id", "_last_edited", "_created_time"]
+            other_cols = [c for c in df.columns if c not in [main_col] + meta_cols]
+            df = df[[main_col] + other_cols + [c for c in meta_cols if c in df.columns]]
+            break
     return df
+
+@st.cache_data(ttl=60, max_entries=6, show_spinner=False)
+def load_google_form_sheet_data(sheet_url_or_id: str) -> pd.DataFrame:
+    """Loads Google Form responses from a linked Google Sheet or Excel/CSV file stored in Google Drive."""
+    raw_ref = str(sheet_url_or_id or "").strip()
+    if not raw_ref:
+        return pd.DataFrame()
+    fid = extract_id_from_url(raw_ref)
+    if not fid:
+        return pd.DataFrame()
+    raw_bytes = None
+    service = get_google_drive_service()
+    if service is not None:
+        try:
+            meta = service.files().get(fileId=fid, fields="mimeType", supportsAllDrives=True).execute()
+            m_type = str(meta.get("mimeType", ""))
+            if "spreadsheet" in m_type and "officedocument" not in m_type:
+                raw_bytes = service.files().export_media(
+                    fileId=fid,
+                    mimeType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                ).execute()
+            else:
+                raw_bytes = service.files().get_media(fileId=fid, supportsAllDrives=True).execute()
+        except Exception:
+            raw_bytes = None
+    if not raw_bytes or len(raw_bytes) < 20:
+        for dl_url in [
+            f"https://docs.google.com/spreadsheets/d/{fid}/export?format=xlsx",
+            f"https://docs.google.com/spreadsheets/d/{fid}/export?format=csv",
+            f"https://drive.google.com/uc?export=download&id={fid}",
+        ]:
+            try:
+                r = requests.get(dl_url, timeout=15)
+                if r.status_code == 200 and r.content and len(r.content) >= 20 and not r.content.lstrip().startswith(b"<!DOCTYPE html"):
+                    raw_bytes = r.content
+                    break
+            except Exception:
+                continue
+    if not raw_bytes:
+        return pd.DataFrame()
+    return _parse_google_form_bytes_to_df(raw_bytes, source_tag=fid[:10])
+
+def load_notion_crm_data(token: str, db_id: str) -> pd.DataFrame:
+    """Compatibility wrapper — Notion is disconnected; loads strictly from Google Drive / Google Forms Sheet URL."""
+    _ = token
+    return load_google_form_sheet_data(db_id)
 
 def update_notion_page_record(
     token: str, page_id: str, ai_draft: str = None, admin_status: str = None,
     approved_by: str = None, assigned_parish: str = None
 ) -> tuple[bool, str]:
-    if not token or not page_id:
-        return False, "Walang Notion Token o Page ID."
-    headers = {
-        "Authorization": f"Bearer {token.strip()}",
-        "Notion-Version": "2022-06-28",
-        "Content-Type": "application/json"
-    }
+    """Saves workflow reply/status updates locally for Google Forms / Google Drive inbox records (no Notion API)."""
+    _ = token
+    if not page_id:
+        return False, "Walang Record ID."
     try:
-        get_res = requests.get(f"https://api.notion.com/v1/pages/{page_id}", headers=headers, timeout=15)
-        if get_res.status_code != 200:
-            return False, f"Hindi mabasa ang Notion page ({get_res.status_code})."
-        existing_props = get_res.json().get("properties", {})
-        update_props: Any = {}
-
-        def set_prop_value(candidates, val_str):
-            if val_str is None:
-                return
-            for col in candidates:
-                if col in existing_props:
-                    p_type = existing_props[col].get("type", "")
-                    if p_type == "rich_text":
-                        update_props[col] = {"rich_text": [{"text": {"content": str(val_str)[:1990]}}]}
-                    elif p_type == "select":
-                        update_props[col] = {"select": {"name": str(val_str)[:95]}}
-                    elif p_type == "status":
-                        update_props[col] = {"status": {"name": str(val_str)[:95]}}
-                    elif p_type == "title":
-                        update_props[col] = {"title": [{"text": {"content": str(val_str)[:1990]}}]}
-                    break
-
+        overrides = _load_gdrive_workflow_status_overrides()
+        entry = overrides.get(str(page_id), {})
+        if not isinstance(entry, dict):
+            entry = {}
         if ai_draft is not None:
-            set_prop_value(["AI Draft Reply", "AI Reply", "Draft Reply", "Reply", "Tugon"], ai_draft)
+            entry["AI Draft Reply"] = str(ai_draft)
         if admin_status is not None:
-            set_prop_value(["Admin Status", "Status", "Request Status", "Approval Status"], admin_status)
+            entry["Admin Status"] = str(admin_status)
         if approved_by is not None:
-            set_prop_value(["Approved By", "Reviewed By", "Approver", "Handled By", "Submitted By"], approved_by)
+            entry["Approved By"] = str(approved_by)
         if assigned_parish is not None:
-            set_prop_value(["Parish", "Assigned Parish", "Parokya"], assigned_parish)
-
-        if not update_props:
-            return True, "Na-proseso (walang katugmang column name sa Notion na na-update)."
-
-        patch_res = requests.patch(
-            f"https://api.notion.com/v1/pages/{page_id}", headers=headers,
-            json={"properties": update_props}, timeout=20
-        )
-        if patch_res.status_code == 200:
-            return True, "Matagumpay na na-update ang rekord sa Notion!"
-        return False, f"Notion Update Warning ({patch_res.status_code}): {patch_res.text}"
+            entry["Parish"] = str(assigned_parish)
+        entry["_last_edited"] = (datetime.utcnow() + timedelta(hours=8)).strftime("%Y-%m-%d %H:%M PHT")
+        overrides[str(page_id)] = entry
+        _save_gdrive_workflow_status_overrides(overrides)
+        return True, "Matagumpay na na-save ang workflow status update (Google Drive Hub)!"
     except Exception as e:
-        return False, f"Notion Sync Error: {str(e)}"
+        return False, f"Workflow Save Error: {str(e)}"
 
 def get_first_non_empty(row, candidates, default=""):
     for c in candidates:
@@ -10153,9 +10241,11 @@ _persisted_cfg_now = load_saved_config()
 if "custom_secrets" not in st.session_state:
     st.session_state.custom_secrets = {
         "GEMINI_API_KEY": GEMINI_API_KEY, "GEMINI_API_KEY_2": GEMINI_API_KEY_2,
-        "NOTION_TOKEN": NOTION_TOKEN, "NOTION_CRM_DB_ID": NOTION_CRM_DB_ID,
-        "NOTION_PRAYER_DB_ID": NOTION_PRAYER_DB_ID, "NOTION_QUESTIONS_DB_ID": NOTION_QUESTIONS_DB_ID,
-        "NOTION_COUNSELLING_DB_ID": NOTION_COUNSELLING_DB_ID,
+        "GDRIVE_CRM_FORM_SHEET_URL": GDRIVE_CRM_FORM_SHEET_URL,
+        "GDRIVE_INBOX_FORM_SHEET_URL": GDRIVE_INBOX_FORM_SHEET_URL,
+        "GDRIVE_PRAYER_FORM_SHEET_URL": GDRIVE_PRAYER_FORM_SHEET_URL,
+        "GDRIVE_QUESTIONS_FORM_SHEET_URL": GDRIVE_QUESTIONS_FORM_SHEET_URL,
+        "GDRIVE_COUNSELLING_FORM_SHEET_URL": GDRIVE_COUNSELLING_FORM_SHEET_URL,
         "GMAIL_CLIENT_ID": GMAIL_CLIENT_ID, "GMAIL_CLIENT_SECRET": GMAIL_CLIENT_SECRET,
         "GMAIL_REFRESH_TOKEN": _persisted_cfg_now.get("GMAIL_REFRESH_TOKEN") or GMAIL_REFRESH_TOKEN,
         "GOOGLE_SERVICE_ACCOUNT_JSON": GOOGLE_SERVICE_ACCOUNT_JSON,
@@ -10207,18 +10297,47 @@ def build_combined_records_df(df_p: pd.DataFrame, df_q: pd.DataFrame, df_co: pd.
         df_out = df_out.sort_values(by="Huling Na-update", ascending=False, ignore_index=True)
     return df_out
 
-@st.cache_data(ttl=3600, max_entries=2, show_spinner=False)
+def _split_unified_parish_inbox_df(df_inbox: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Splits a unified Parish Inbox Google Form responses DataFrame into Prayer Requests, Church Questions, and Counselling."""
+    if df_inbox is None or df_inbox.empty:
+        return pd.DataFrame(), pd.DataFrame(), pd.DataFrame()
+    type_col = None
+    for cand in ["Request Type", "Category", "Uri ng Kahilingan", "Type of Request", "Inquiry Type", "Inbox Category"]:
+        if cand in df_inbox.columns:
+            type_col = cand
+            break
+    if not type_col:
+        return df_inbox.copy(), df_inbox.copy(), df_inbox.copy()
+    t_series = df_inbox[type_col].astype(str).str.lower()
+    df_p = df_inbox[t_series.str.contains("prayer|dasal|panalangin", na=False)].reset_index(drop=True)
+    df_q = df_inbox[t_series.str.contains("question|tanong|inquiry|doctrine|church", na=False)].reset_index(drop=True)
+    df_co = df_inbox[t_series.str.contains("counsel|payo|pastoral|family|visit", na=False)].reset_index(drop=True)
+    return df_p, df_q, df_co
+
 def load_all_ministry_DataFrames():
-    n_tok = st.session_state.custom_secrets.get("NOTION_TOKEN", NOTION_TOKEN)
-    crm_db = st.session_state.custom_secrets.get("NOTION_CRM_DB_ID", NOTION_CRM_DB_ID)
-    p_db = st.session_state.custom_secrets.get("NOTION_PRAYER_DB_ID", NOTION_PRAYER_DB_ID) or crm_db
-    q_db = st.session_state.custom_secrets.get("NOTION_QUESTIONS_DB_ID", NOTION_QUESTIONS_DB_ID) or crm_db
-    c_db = st.session_state.custom_secrets.get("NOTION_COUNSELLING_DB_ID", NOTION_COUNSELLING_DB_ID) or crm_db
+    """Loads Church CRM & Parish Inbox strictly from Google Drive / Google Forms Linked Sheets (no Notion)."""
+    crm_url = _get_saved_gdrive_form_url("GDRIVE_CRM_FORM_SHEET_URL", GDRIVE_CRM_FORM_SHEET_URL)
+    inbox_url = _get_saved_gdrive_form_url("GDRIVE_INBOX_FORM_SHEET_URL", GDRIVE_INBOX_FORM_SHEET_URL)
+    p_url = _get_saved_gdrive_form_url("GDRIVE_PRAYER_FORM_SHEET_URL", GDRIVE_PRAYER_FORM_SHEET_URL)
+    q_url = _get_saved_gdrive_form_url("GDRIVE_QUESTIONS_FORM_SHEET_URL", GDRIVE_QUESTIONS_FORM_SHEET_URL)
+    c_url = _get_saved_gdrive_form_url("GDRIVE_COUNSELLING_FORM_SHEET_URL", GDRIVE_COUNSELLING_FORM_SHEET_URL)
     try:
-        df_crm = load_notion_crm_data(n_tok, crm_db)
-        df_p = load_notion_crm_data(n_tok, p_db) if clean_notion_id(p_db) != clean_notion_id(crm_db) else df_crm.copy()
-        df_q = load_notion_crm_data(n_tok, q_db) if clean_notion_id(q_db) != clean_notion_id(crm_db) else df_crm.copy()
-        df_co = load_notion_crm_data(n_tok, c_db) if clean_notion_id(c_db) != clean_notion_id(crm_db) else df_crm.copy()
+        df_crm = st.session_state.get("_uploaded_crm_df")
+        if df_crm is None or not isinstance(df_crm, pd.DataFrame) or df_crm.empty:
+            df_crm = load_google_form_sheet_data(crm_url) if crm_url else pd.DataFrame()
+
+        df_inbox_up = st.session_state.get("_uploaded_inbox_df")
+        if isinstance(df_inbox_up, pd.DataFrame) and not df_inbox_up.empty:
+            df_p, df_q, df_co = _split_unified_parish_inbox_df(df_inbox_up)
+        elif inbox_url and not (p_url or q_url or c_url):
+            df_unified = load_google_form_sheet_data(inbox_url)
+            df_p, df_q, df_co = _split_unified_parish_inbox_df(df_unified)
+        else:
+            df_unified = load_google_form_sheet_data(inbox_url) if inbox_url else pd.DataFrame()
+            u_p, u_q, u_co = _split_unified_parish_inbox_df(df_unified)
+            df_p = load_google_form_sheet_data(p_url) if p_url else u_p
+            df_q = load_google_form_sheet_data(q_url) if q_url else u_q
+            df_co = load_google_form_sheet_data(c_url) if c_url else u_co
         return df_crm, df_p, df_q, df_co
     except Exception:
         return pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), pd.DataFrame()
@@ -10226,9 +10345,9 @@ def load_all_ministry_DataFrames():
 df_crm_global, df_p_global, df_q_global, df_co_global = pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), pd.DataFrame()
 global_records_df = pd.DataFrame()
 
-def _ensure_notion_records_loaded():
+def _ensure_notion_records_loaded(force_reload: bool = False):
     global df_crm_global, df_p_global, df_q_global, df_co_global, global_records_df
-    if global_records_df.empty and df_crm_global.empty:
+    if force_reload or (global_records_df.empty and df_crm_global.empty):
         df_crm_global, df_p_global, df_q_global, df_co_global = load_all_ministry_DataFrames()
         global_records_df = build_combined_records_df(df_p_global, df_q_global, df_co_global)
     return df_crm_global, df_p_global, df_q_global, df_co_global, global_records_df
@@ -24037,7 +24156,7 @@ def render_workflow_queue_section(df_source: pd.DataFrame, category_label: str, 
     if df_source.empty:
         st.info(f"Walang nakitang rekord para sa **{category_label}**.")
         return
-    n_tok = st.session_state.custom_secrets.get("NOTION_TOKEN", NOTION_TOKEN)
+    n_tok = "gdrive_workflow_mode"
     is_master = (st.session_state.user_role == "Master Admin")
 
     if is_master:
@@ -26553,9 +26672,61 @@ elif app_mode == "🗣️ Ministry Messenger (Admin & Users Chat)":
 elif app_mode == "📥 Parish Inbox & Action Hub":
     render_breadcrumbs(["CTG Ministries Database", "4. Admin Control & Queue", "Parish Inbox & Action Hub"])
     _ensure_notion_records_loaded()
-    render_title_with_logo(f"📍 Parish Workspace: {st.session_state.assigned_parish}", "Task-focused inbox para sa pagtugon sa mga nag-aabang ng tulong o dasal.")
+    render_title_with_logo(
+        f"📥 Parish Inbox & Action Hub — {st.session_state.assigned_parish}",
+        "Google Drive / Google Forms inbox para sa pagtugon sa Prayer Requests, Church Questions, at Counselling."
+    )
+    cur_inbox_url = _get_saved_gdrive_form_url("GDRIVE_INBOX_FORM_SHEET_URL", GDRIVE_INBOX_FORM_SHEET_URL)
+    is_master_inbox = (st.session_state.user_role == "Master Admin")
+    with st.expander("🔗 Google Drive / Google Form Sheet Connection (Parish Inbox)", expanded=(not cur_inbox_url and df_p_global.empty and df_q_global.empty and df_co_global.empty)):
+        if is_master_inbox:
+            c_in1, c_in2 = st.columns([3.2, 1.0])
+            with c_in1:
+                new_inbox_url = st.text_input(
+                    "Google Form Linked Google Sheet URL (Parish Inbox — Prayer / Questions / Counselling):",
+                    value=cur_inbox_url,
+                    placeholder="https://docs.google.com/spreadsheets/d/...",
+                    key="parish_inbox_gdrive_url_input",
+                )
+            with c_in2:
+                st.write("")
+                st.write("")
+                if st.button("💾 Save & Sync", type="primary", use_container_width=True, key="btn_save_inbox_gdrive"):
+                    _save_gdrive_form_url("GDRIVE_INBOX_FORM_SHEET_URL", new_inbox_url)
+                    load_google_form_sheet_data.clear()
+                    _ensure_notion_records_loaded(force_reload=True)
+                    st.success("✅ Na-save at na-sync ang Parish Inbox Google Sheet!")
+                    st.rerun()
+        else:
+            if cur_inbox_url:
+                st.success("✅ Naka-connect ang Parish Inbox sa opisyal na CTG Google Drive / Google Form Sheet.")
+            else:
+                st.info("ℹ️ Wala pang naka-link na Parish Inbox Google Form Sheet. Maaaring i-paste ng Master Admin ang Google Sheet link dito o sa App Settings.")
+        c_sync_in, c_up_in = st.columns([1.2, 2.5])
+        with c_sync_in:
+            if st.button("🔄 Refresh from Google Drive", use_container_width=True, key="btn_refresh_inbox_gdrive"):
+                load_google_form_sheet_data.clear()
+                _ensure_notion_records_loaded(force_reload=True)
+                st.rerun()
+        with c_up_in:
+            up_inbox_file = st.file_uploader(
+                "O mag-upload ng Google Form CSV / Excel export (optional):",
+                type=["xlsx", "csv"],
+                key="upload_inbox_csv_xlsx",
+            )
+            if up_inbox_file is not None:
+                parsed_in = _parse_google_form_bytes_to_df(up_inbox_file.getvalue(), source_tag="upload_inbox")
+                if not parsed_in.empty:
+                    st.session_state["_uploaded_inbox_df"] = parsed_in
+                    _ensure_notion_records_loaded(force_reload=True)
+                    st.success(f"✅ Na-load ang {len(parsed_in)} Parish Inbox records mula sa uploaded file.")
+
     df_crm, df_p, df_q, df_co = df_crm_global, df_p_global, df_q_global, df_co_global
-    tp, tq, tc = st.tabs(["🙏 Prayer Requests", "📖 Church Questions", "🤝 Counselling"])
+    tp, tq, tc = st.tabs([
+        f"🙏 Prayer Requests ({len(df_p)})",
+        f"📖 Church Questions ({len(df_q)})",
+        f"🤝 Counselling ({len(df_co)})"
+    ])
     with tp:
         render_workflow_queue_section(df_p, "Prayer Request", "p_inbox", st.session_state.ui_default_lang)
     with tq:
@@ -26849,24 +27020,89 @@ elif app_mode == "🛡️ Master Admin Controller & Approval Queue":
     st.stop()
 
 # =====================================================================
-# 3. NOTION CRM (VISITORS & MEMBERS)
+# 3. CHURCH CRM: VISITORS & MEMBERS (GOOGLE DRIVE / GOOGLE FORMS)
 # =====================================================================
-elif app_mode == "🤝 Notion CRM (Visitors & Members)":
-    render_breadcrumbs(["CTG Ministries Database", "2. Census & Member Directory", "Visitors & Members CRM"])
+elif app_mode in ["🤝 Church CRM: Visitors & Members", "🤝 Notion CRM (Visitors & Members)"]:
+    render_breadcrumbs(["CTG Ministries Database", "4. Admin Control & Queue", "Church CRM: Visitors & Members"])
     _ensure_notion_records_loaded()
-    render_title_with_logo("Church CRM: Visitors & Members (Notion)")
+    render_title_with_logo(
+        "🤝 Church CRM: Visitors & Members (Google Drive / Google Forms)",
+        "Direktang kumukuha ng Visitor & Member records mula sa Google Form Linked Google Sheet sa Google Drive."
+    )
 
-    n_tok = st.session_state.custom_secrets.get("NOTION_TOKEN", NOTION_TOKEN)
-    n_db = st.session_state.custom_secrets.get("NOTION_CRM_DB_ID", NOTION_CRM_DB_ID)
-    df_n = load_notion_crm_data(n_tok, n_db)
-    if not df_n.empty:
+    cur_crm_url = _get_saved_gdrive_form_url("GDRIVE_CRM_FORM_SHEET_URL", GDRIVE_CRM_FORM_SHEET_URL)
+    is_master_crm = (st.session_state.user_role == "Master Admin")
+    with st.expander("🔗 Google Drive / Google Form Sheet Connection (Church CRM)", expanded=(not cur_crm_url and df_crm_global.empty)):
+        if is_master_crm:
+            c_crm1, c_crm2 = st.columns([3.2, 1.0])
+            with c_crm1:
+                new_crm_url = st.text_input(
+                    "Google Form Linked Google Sheet URL (Church CRM — Visitors & Members):",
+                    value=cur_crm_url,
+                    placeholder="https://docs.google.com/spreadsheets/d/...",
+                    key="crm_gdrive_url_input",
+                )
+            with c_crm2:
+                st.write("")
+                st.write("")
+                if st.button("💾 Save & Sync", type="primary", use_container_width=True, key="btn_save_crm_gdrive"):
+                    _save_gdrive_form_url("GDRIVE_CRM_FORM_SHEET_URL", new_crm_url)
+                    load_google_form_sheet_data.clear()
+                    _ensure_notion_records_loaded(force_reload=True)
+                    st.success("✅ Na-save at na-sync ang Church CRM Google Sheet!")
+                    st.rerun()
+        else:
+            if cur_crm_url:
+                st.success("✅ Naka-connect ang Church CRM sa opisyal na CTG Google Drive / Google Form Sheet.")
+            else:
+                st.info("ℹ️ Wala pang naka-link na Church CRM Google Form Sheet. Maaaring i-paste ng Master Admin ang Google Sheet link dito o sa App Settings.")
+        c_sync_crm, c_up_crm = st.columns([1.2, 2.5])
+        with c_sync_crm:
+            if st.button("🔄 Refresh from Google Drive", use_container_width=True, key="btn_refresh_crm_gdrive"):
+                load_google_form_sheet_data.clear()
+                _ensure_notion_records_loaded(force_reload=True)
+                st.rerun()
+        with c_up_crm:
+            up_crm_file = st.file_uploader(
+                "O mag-upload ng Google Form CSV / Excel export (optional):",
+                type=["xlsx", "csv"],
+                key="upload_crm_csv_xlsx",
+            )
+            if up_crm_file is not None:
+                parsed_crm = _parse_google_form_bytes_to_df(up_crm_file.getvalue(), source_tag="upload_crm")
+                if not parsed_crm.empty:
+                    st.session_state["_uploaded_crm_df"] = parsed_crm
+                    _ensure_notion_records_loaded(force_reload=True)
+                    st.success(f"✅ Na-load ang {len(parsed_crm)} Church CRM records mula sa uploaded file.")
+
+    df_n = df_crm_global.copy() if isinstance(df_crm_global, pd.DataFrame) else pd.DataFrame()
+    if df_n.empty:
+        st.info("📋 Wala pang rekord sa Church CRM Google Sheet. I-paste ang Google Form Linked Sheet link sa itaas upang awtomatikong ma-load ang mga Visitors & Members.")
+    else:
         disp = df_n.drop(columns=["_page_id", "_last_edited", "_created_time"], errors="ignore")
-        q = st.text_input("🔍 Search CRM:").strip()
+        parish_col_crm = next((c for c in ["Parish", "Assigned Parish", "Parokya"] if c in disp.columns), None)
+        q = ""
+        if not is_master_crm and parish_col_crm:
+            assigned_p = st.session_state.assigned_parish
+            disp = disp[disp[parish_col_crm].apply(lambda x: normalize_parish_match(str(x), assigned_p))].reset_index(drop=True)
+            q = st.text_input("🔍 Search Church CRM:", key="crm_search_q").strip()
+        elif is_master_crm and parish_col_crm:
+            c_cf1, c_cf2 = st.columns([1.4, 2.2])
+            with c_cf1:
+                crm_p_flt = st.selectbox("Salain ayon sa Parokya:", ["Lahat ng Parokya"] + PARISH_ORDER, key="crm_parish_filter")
+            with c_cf2:
+                q = st.text_input("🔍 Search Church CRM:", key="crm_search_q").strip()
+            if crm_p_flt != "Lahat ng Parokya":
+                disp = disp[disp[parish_col_crm].apply(lambda x: normalize_parish_match(str(x), crm_p_flt))].reset_index(drop=True)
+        else:
+            q = st.text_input("🔍 Search Church CRM:", key="crm_search_q").strip()
+
         if q:
             disp = disp[disp.astype(str).apply(lambda x: x.str.contains(q, case=False, na=False)).any(axis=1)]
+        st.caption(f"📊 Kabuuang Nakitang Rekord: **{len(disp)}**")
         st.dataframe(disp, use_container_width=True, hide_index=True)
         st.divider()
-        st.subheader("📖 Buong Detalye ng Bawat Rekord sa Notion CRM (Full View)")
+        st.subheader("📖 Buong Detalye ng Bawat Rekord sa Church CRM (Full View)")
         for idx, row in disp.iterrows():
             first_col = disp.columns[0]
             title_val = str(row[first_col]).strip() or f"Record #{idx + 1}"
@@ -28784,23 +29020,9 @@ if app_mode == "➕ Magdagdag ng Miyembro & Litrato":
     st.stop()
 
 elif app_mode == "🙏 Prayer Wall & Categorizer":
-    render_breadcrumbs(["CTG Ministries Database", "5. Community & System", "Prayer Wall & Categorizer"])
-    render_title_with_logo("AI Prayer Request Categorizer")
-    plang = st.selectbox("Wika:", ["Tagalog", "Ilokano", "English"])
-    rp = st.text_area("Nilalaman ng Panalangin:")
-    if st.button("Suriin sa AI", type="primary"):
-        if rp:
-            client = genai.Client(api_key=get_valid_gemini_keys()[0])
-            res = safe_generate_content(
-                client,
-                selected_model,
-                f"Bilang bahagi ng Church of the Temple of God (CTG), suriin ang prayer request na ito sa wikang {plang}: {rp}"
-            )
-            st.success("Tapos na!")
-            st.markdown(res.text)
-        else:
-            st.warning("Maglagay muna ng mensahe.")
-    st.stop()
+    st.session_state["active_page_id"] = "home_overview"
+    st.session_state["nav_radio"] = "🏠 Home Overview"
+    st.rerun()
 
 # =====================================================================
 # 6. ANNOUNCEMENT BROADCASTER
@@ -30082,12 +30304,26 @@ elif app_mode == "🛠️ App Settings":
                 with st.form("set_form"):
                     ng = st.text_input("GEMINI_API_KEY", value=st.session_state.custom_secrets.get("GEMINI_API_KEY", ""), type="password")
                     ng2 = st.text_input("GEMINI_API_KEY_2", value=st.session_state.custom_secrets.get("GEMINI_API_KEY_2", ""), type="password")
-                    nt = st.text_input("NOTION_TOKEN", value=st.session_state.custom_secrets.get("NOTION_TOKEN", ""), type="password")
-                    ndb = st.text_input("NOTION_CRM_DB_ID", value=st.session_state.custom_secrets.get("NOTION_CRM_DB_ID", ""))
-                    npdb = st.text_input("NOTION_PRAYER_DB_ID", value=st.session_state.custom_secrets.get("NOTION_PRAYER_DB_ID", ""))
-                    nqdb = st.text_input("NOTION_QUESTIONS_DB_ID", value=st.session_state.custom_secrets.get("NOTION_QUESTIONS_DB_ID", ""))
-                    ncdb = st.text_input("NOTION_COUNSELLING_DB_ID", value=st.session_state.custom_secrets.get("NOTION_COUNSELLING_DB_ID", ""))
-                    nodb = st.text_input("NOTION_OUTREACH_DB_ID (House Visitation, Missionary Work & Indoctrination Tasks)", value=st.session_state.custom_secrets.get("NOTION_OUTREACH_DB_ID", ""))
+                    g_crm = st.text_input(
+                        "GDRIVE_CRM_FORM_SHEET_URL (Church CRM: Visitors & Members — Google Form Linked Sheet)",
+                        value=_get_saved_gdrive_form_url("GDRIVE_CRM_FORM_SHEET_URL", GDRIVE_CRM_FORM_SHEET_URL),
+                    )
+                    g_inbox = st.text_input(
+                        "GDRIVE_INBOX_FORM_SHEET_URL (Parish Inbox & Action Hub — Google Form Linked Sheet)",
+                        value=_get_saved_gdrive_form_url("GDRIVE_INBOX_FORM_SHEET_URL", GDRIVE_INBOX_FORM_SHEET_URL),
+                    )
+                    g_prayer = st.text_input(
+                        "GDRIVE_PRAYER_FORM_SHEET_URL (Optional: Hiwalay na Prayer Requests Sheet URL)",
+                        value=_get_saved_gdrive_form_url("GDRIVE_PRAYER_FORM_SHEET_URL", GDRIVE_PRAYER_FORM_SHEET_URL),
+                    )
+                    g_quest = st.text_input(
+                        "GDRIVE_QUESTIONS_FORM_SHEET_URL (Optional: Hiwalay na Church Questions Sheet URL)",
+                        value=_get_saved_gdrive_form_url("GDRIVE_QUESTIONS_FORM_SHEET_URL", GDRIVE_QUESTIONS_FORM_SHEET_URL),
+                    )
+                    g_couns = st.text_input(
+                        "GDRIVE_COUNSELLING_FORM_SHEET_URL (Optional: Hiwalay na Counselling Sheet URL)",
+                        value=_get_saved_gdrive_form_url("GDRIVE_COUNSELLING_FORM_SHEET_URL", GDRIVE_COUNSELLING_FORM_SHEET_URL),
+                    )
                     gci = st.text_input("GMAIL_CLIENT_ID", value=st.session_state.custom_secrets.get("GMAIL_CLIENT_ID", ""))
                     gcs = st.text_input("GMAIL_CLIENT_SECRET", value=st.session_state.custom_secrets.get("GMAIL_CLIENT_SECRET", ""), type="password")
                     cur_best_rt = (
@@ -30097,11 +30333,14 @@ elif app_mode == "🛠️ App Settings":
                         or st.session_state.custom_secrets.get("GMAIL_REFRESH_TOKEN", "")
                     )
                     grt = st.text_input("GMAIL_REFRESH_TOKEN / GOOGLE_DRIVE_REFRESH_TOKEN", value=cur_best_rt, type="password")
-                    if st.form_submit_button("💾 I-save ang API & Cloud Credentials", type="primary"):
+                    if st.form_submit_button("💾 I-save ang API & Google Drive Form Links", type="primary"):
                         new_creds = {
-                            "GEMINI_API_KEY": ng, "GEMINI_API_KEY_2": ng2, "NOTION_TOKEN": nt,
-                            "NOTION_CRM_DB_ID": ndb, "NOTION_PRAYER_DB_ID": npdb,
-                            "NOTION_QUESTIONS_DB_ID": nqdb, "NOTION_COUNSELLING_DB_ID": ncdb, "NOTION_OUTREACH_DB_ID": nodb,
+                            "GEMINI_API_KEY": ng, "GEMINI_API_KEY_2": ng2,
+                            "GDRIVE_CRM_FORM_SHEET_URL": g_crm,
+                            "GDRIVE_INBOX_FORM_SHEET_URL": g_inbox,
+                            "GDRIVE_PRAYER_FORM_SHEET_URL": g_prayer,
+                            "GDRIVE_QUESTIONS_FORM_SHEET_URL": g_quest,
+                            "GDRIVE_COUNSELLING_FORM_SHEET_URL": g_couns,
                             "GMAIL_CLIENT_ID": gci, "GMAIL_CLIENT_SECRET": gcs,
                             "GMAIL_REFRESH_TOKEN": grt, "GOOGLE_DRIVE_REFRESH_TOKEN": grt
                         }
