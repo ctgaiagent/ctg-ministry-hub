@@ -574,8 +574,9 @@ def inject_enterprise_theme_css() -> None:
         [data-testid="stMain"] [data-stale="true"],
         [data-testid="stAppViewBlockContainer"] [data-stale="true"],
         .main [data-stale="true"] {{
-            opacity: 0.58 !important;
-            transition: opacity 0.22s ease-in-out !important;
+            opacity: 0 !important;
+            visibility: hidden !important;
+            transition: opacity 0.12s ease-out !important;
             pointer-events: none !important;
         }}
         section.main > div.block-container,

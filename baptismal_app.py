@@ -438,7 +438,25 @@ def _render_parish_leader_admin_dashboard(
         tpl_keys_p = list(avail_tpl_map_p.keys())
         sel_p_new_tpl = "TEMPLATE_2027_OFFICIAL_REGISTRY_PORTRAIT"
         sel_p_new_orient = "portrait"
-        st.caption("📜 **Official Baptismal Certificate Template:** Official Sacramental Baptismal Registry as of 2027 (A4 Portrait — Auto-Linked to Google Drive)")
+        pt_c1, pt_c2 = st.columns([2.2, 1.2])
+        with pt_c1:
+            st.caption("📜 **Official Baptismal Certificate Template:** Official Sacramental Baptismal Registry as of 2027 (A4 Portrait — Auto-Linked to Google Drive)")
+        with pt_c2:
+            blank_new_pdf_p = render_baptismal_certificate_pdf(
+                record={"Parish": assigned_parish},
+                certificate_id="OFFICIAL-2027-TEMPLATE",
+                issuance_date="",
+                orientation="portrait",
+                template_key="TEMPLATE_2027_OFFICIAL_REGISTRY_PORTRAIT",
+            )
+            st.download_button(
+                "📥 Download Official New Template (PDF)",
+                data=blank_new_pdf_p,
+                file_name="CTG_Official_Baptismal_Template_2027.pdf",
+                mime="application/pdf",
+                use_container_width=True,
+                key="dl_p_blank_new_bap_tpl_pdf",
+            )
 
         _render_ai_new_baptism_auto_encoder("p_reg", default_parish=assigned_parish)
         with st.form("parish_new_baptism_form"):

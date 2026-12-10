@@ -64,14 +64,7 @@ OFFICIAL_2027_BAPTISMAL_DRIVE_TEMPLATES: Dict[str, Dict[str, str]] = {
         "orientation": "PORTRAIT",
         "local_bg": "templates/assets/baptismal_2027_registry_portrait_bg.png",
     },
-    "TEMPLATE_2027_CERTIFICATION_LANDSCAPE": {
-        "label": "2. Certification of Baptismal as of 2027 (A4 Landscape — Bishop Certification)",
-        "drive_file_id": "1w2fLwqiFdAhemmaUBbATTfli_Bb6MIoV",
-        "drive_url": "https://drive.google.com/file/d/1w2fLwqiFdAhemmaUBbATTfli_Bb6MIoV/view?usp=drive_link",
-        "folder_id": "1IsoSJ4ZCaKcFk_KI3CNfFY5e6hHK24U3",
-        "orientation": "LANDSCAPE",
-        "local_bg": "templates/assets/baptismal_2027_certification_landscape_bg.png",
-    },
+
 }
 
 # Verified 1-to-1 Epson Scan Mapping in BOOK 9 (1teyYxH4ZHC08u9WEYVzmXjcMw7EGzeSK)

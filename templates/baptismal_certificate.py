@@ -37,12 +37,10 @@ OFFICIAL_BAPTISMAL_CERTIFICATE_TEMPLATES: Dict[str, str] = {
 
 OFFICIAL_2027_TEMPLATE_DRIVE_LINKS: Dict[str, str] = {
     "TEMPLATE_2027_OFFICIAL_REGISTRY_PORTRAIT": "https://drive.google.com/file/d/1RWLqPzY5w3egKmTyC1W2YTr4oDrBQJTt/view?usp=drive_link",
-    "TEMPLATE_2027_CERTIFICATION_LANDSCAPE": "https://drive.google.com/file/d/1w2fLwqiFdAhemmaUBbATTfli_Bb6MIoV/view?usp=drive_link",
 }
 
 OFFICIAL_2027_TEMPLATE_DRIVE_IDS: Dict[str, str] = {
     "TEMPLATE_2027_OFFICIAL_REGISTRY_PORTRAIT": "1RWLqPzY5w3egKmTyC1W2YTr4oDrBQJTt",
-    "TEMPLATE_2027_CERTIFICATION_LANDSCAPE": "1w2fLwqiFdAhemmaUBbATTfli_Bb6MIoV",
 }
 
 _BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -135,8 +133,6 @@ def normalize_template_key(raw_key: str) -> str:
     if k in OFFICIAL_BAPTISMAL_CERTIFICATE_TEMPLATES:
         return k
     ku = k.upper()
-    if "CERTIFICATION" in ku or "LANDSCAPE" in ku or "1W2FLWQIFDAHEMMAUBBATTFLI" in ku or ku.startswith("2."):
-        return "TEMPLATE_2027_CERTIFICATION_LANDSCAPE"
     return "TEMPLATE_2027_OFFICIAL_REGISTRY_PORTRAIT"
 
 

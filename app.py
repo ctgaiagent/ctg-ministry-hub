@@ -17540,6 +17540,18 @@ def fetch_outreach_drive_spreadsheet_df(sheet_url: str = "", force_live_drive: b
         ]).strip()
         if (row_sig and row_sig in deleted_sigs) or (nr.get("Timestamp", "") and nr.get("Timestamp", "") in deleted_sigs):
             continue
+        # Temporary clean slate for Visitation, Mission & Indoctrination: hide pre-reset records (<= 2026-12-10 15:45)
+        _ts_raw_o = str(nr.get("Timestamp", "") or "").strip()
+        if _ts_raw_o:
+            _ts_parsed_o = None
+            for _tfmt in ("%Y-%m-%d %H:%M:%S", "%m/%d/%Y %H:%M:%S", "%d/%m/%Y %H:%M:%S", "%Y-%m-%d", "%m/%d/%Y"):
+                try:
+                    _ts_parsed_o = datetime.strptime(_ts_raw_o[:19], _tfmt)
+                    break
+                except Exception:
+                    continue
+            if _ts_parsed_o is not None and _ts_parsed_o <= datetime(2026, 12, 10, 15, 45, 0):
+                continue
         nr["_row_sig"] = row_sig
         norm_rows.append(nr)
     if not norm_rows:
