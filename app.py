@@ -1,5 +1,5 @@
 # pyright: reportUnusedVariable=false, reportUnusedImport=false, reportUnusedFunction=false, reportUnusedClass=false, reportUnreachable=false, reportGeneralTypeIssues=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportOptionalCall=false, reportOptionalIterable=false, reportOptionalContextManager=false, reportOptionalOperand=false, reportArgumentType=false, reportAssignmentType=false, reportReturnType=false, reportIndexIssue=false, reportOperatorIssue=false, reportCallIssue=false, reportAttributeAccessIssue=false, reportMissingImports=false, reportMissingModuleSource=false
-CTG_BUILD_RELEASE_VERSION = "v37_FINAL_2027_fix6"
+CTG_BUILD_RELEASE_VERSION = "v37_FINAL_2027_fix25"
 """
 ================================================================================
 ⛪ CHURCH OF THE TEMPLE OF GOD (CTG) — MINISTRY OPERATIONS & MONITORING HUB
@@ -10062,27 +10062,7 @@ def trigger_browser_and_toast_notifications_for_current_user():
         for n_item in new_items[-3:]:
             icon_t = "🚨" if n_item.get("is_error") else "🔔"
             st.toast(f"{icon_t} {n_item.get('title')}: {n_item.get('details')[:110]} ({n_item.get('sender')})")
-        latest_n = new_items[-1]
-        safe_t = json.dumps(str(latest_n.get("title", "CTG Ministry Notification")))
-        safe_b = json.dumps(f"{latest_n.get('sender')}: {latest_n.get('details', '')[:120]}")
-        components.html(
-            f"""<script>
-            try {{
-                if ("Notification" in window) {{
-                    if (Notification.permission === "granted") {{
-                        new Notification({safe_t}, {{ body: {safe_b} }});
-                    }} else if (Notification.permission !== "denied") {{
-                        Notification.requestPermission().then(function(p) {{
-                            if (p === "granted") {{
-                                new Notification({safe_t}, {{ body: {safe_b} }});
-                            }}
-                        }});
-                    }}
-                }}
-            }} catch (e) {{}}
-            </script>""",
-            height=0
-        )
+        # Fast non-blocking st.toast used above without spawning extra iframe
         seen_ids.update(n.get("id") for n in relevant if n.get("id"))
         st.session_state["_seen_notification_ids"] = list(seen_ids)
     return relevant
@@ -10186,13 +10166,11 @@ if not st.session_state.authenticated:
                 if acc_info["role"] != "Master Admin":
                     record_parish_leader_active_presence(acc_info["parish"])
                 st.session_state.app_mode_override = "🧭 Parish Leader Portal (Wizard & Summary)"
-                dispatch_app_notification_and_messenger_alert(
-                    sender_id=acc_info["parish"] if acc_info["role"] != "Master Admin" else "MASTER ADMIN",
-                    recipient_id="MASTER ADMIN",
-                    title=f"User Login ({acc_info['parish']})",
-                    details=f"Matagumpay na nag-login si '{username_input}' ({acc_info['role']} — {acc_info['parish']}).",
-                    is_error=False
-                )
+                st.session_state["_pending_login_notif"] = {
+                    "sender": acc_info["parish"] if acc_info["role"] != "Master Admin" else "MASTER ADMIN",
+                    "title": f"User Login ({acc_info['parish']})",
+                    "details": f"Matagumpay na nag-login si '{username_input}' ({acc_info['role']} — {acc_info['parish']}).",
+                }
                 st.rerun()
             else:
                 if username_input:
@@ -25124,8 +25102,19 @@ def verify_server_side_authenticated_role_and_scope() -> tuple[str, str]:
 
 
 def _compute_role_scoped_dashboard_data() -> dict:
-    """Computes strictly role-scoped real backend metrics for Master Admin, Diocese Admin, or Parish Leader."""
+    """Computes strictly role-scoped real backend metrics for Master Admin, Diocese Admin, or Parish Leader (memoized for instant page switches)."""
     verified_role, verified_parish = verify_server_side_authenticated_role_and_scope()
+    _dash_sig = (
+        verified_role,
+        verified_parish,
+        len(master_members_df),
+        _get_live_census_state_signature(),
+        int(os.path.getmtime(LOCAL_WEEKLY_REPORTS_DB)) if os.path.exists(LOCAL_WEEKLY_REPORTS_DB) else 0,
+        int(os.path.getmtime(LOCAL_NOTIFICATIONS_FILE)) if os.path.exists(LOCAL_NOTIFICATIONS_FILE) else 0,
+    )
+    _memo_dash = st.session_state.get("_ctg_dash_metrics_memo")
+    if isinstance(_memo_dash, dict) and _memo_dash.get("sig") == _dash_sig and isinstance(_memo_dash.get("data"), dict):
+        return _memo_dash["data"]
     is_master = (verified_role == "Master Admin")
     is_dio = is_current_user_diocese_admin()
     dio_allowed = get_allowed_parishes_for_current_user()
@@ -25247,7 +25236,7 @@ def _compute_role_scoped_dashboard_data() -> dict:
                 })
 
     online_leaders = _get_online_leaders_summary()
-    return {
+    _res_dash_dict = {
         "is_master": is_master,
         "is_dio": is_dio,
         "scope_label": scope_label,
@@ -25268,6 +25257,8 @@ def _compute_role_scoped_dashboard_data() -> dict:
         "parish_monitor_items": parish_monitor_items,
         "online_leaders_count": len(online_leaders),
     }
+    st.session_state["_ctg_dash_metrics_memo"] = {"sig": _dash_sig, "data": _res_dash_dict}
+    return _res_dash_dict
 
 
 _cur_user_disp = (
@@ -25316,6 +25307,19 @@ render_global_topbar(
     parish_monitor_items=_cached_dash_data.get("parish_monitor_items") or st.session_state.get("_cached_parish_monitor_items"),
 )
 app_mode = st.session_state.get("current_nav_page", app_mode)
+if "_pending_login_notif" in st.session_state:
+    _pln = st.session_state.pop("_pending_login_notif")
+    if isinstance(_pln, dict):
+        try:
+            dispatch_app_notification_and_messenger_alert(
+                sender_id=_pln.get("sender", "USER"),
+                recipient_id="MASTER ADMIN",
+                title=_pln.get("title", "User Login"),
+                details=_pln.get("details", ""),
+                is_error=False,
+            )
+        except Exception:
+            pass
 
 # =====================================================================
 # 📖 DEVOTIONAL & PRAYER MEETING DASHBOARD (9 PHILIPPINE PARISHES — EXCLUDING HONGKONG)
@@ -25839,13 +25843,21 @@ Return ONLY a valid JSON array of up to 7 objects with these exact keys:
     for api_k in api_keys:
         try:
             client = genai.Client(api_key=api_k)
-            resp = client.models.generate_content(
-                model="gemini-2.5-flash",
-                contents=[
-                    types.Part.from_bytes(data=file_bytes, mime_type=mime_type or "image/jpeg"),
-                    prompt,
-                ],
-            )
+            _dev_models = discover_active_gemini_flash_models(client, cache_key=api_k[-10:])
+            resp = None
+            for _dm_name in _dev_models[:3]:
+                try:
+                    resp = client.models.generate_content(
+                        model=_dm_name,
+                        contents=[
+                            types.Part.from_bytes(data=file_bytes, mime_type=mime_type or "image/jpeg"),
+                            prompt,
+                        ],
+                    )
+                    if resp and getattr(resp, "text", ""):
+                        break
+                except Exception:
+                    continue
             raw_txt = str(getattr(resp, "text", "") or "").strip()
             m_arr = re.search(r"\[.*\]", raw_txt, flags=re.S)
             if m_arr:
@@ -30536,17 +30548,31 @@ elif app_mode in ("⛪ Baptismal Records & Certificates", "💍 Marriage Records
     if not getattr(sys, "_ctg_bap_disk_checked", False):
         _bootstrap_modular_baptismal_package_files(force_overwrite=False)
         sys._ctg_bap_disk_checked = True
+    def _load_fresh_sacramental_module(_mod_name: str):
+        _mod = importlib.import_module(_mod_name)
+        try:
+            _m_file = getattr(_mod, "__file__", "") or ""
+            if _m_file and os.path.exists(_m_file):
+                _cur_mt = os.path.getmtime(_m_file)
+                _prev_mt = getattr(_mod, "_ctg_loaded_mtime", None)
+                if _prev_mt is not None and _prev_mt != _cur_mt:
+                    _mod = importlib.reload(_mod)
+                _mod._ctg_loaded_mtime = _cur_mt
+        except Exception:
+            pass
+        return _mod
+
     if app_mode == "💍 Marriage Records & Certificates":
         render_breadcrumbs(["CTG Ministries Database", "3. Sacramental Certificates", "Marriage Records & Certificates"])
         _mar_p_chk = str(st.session_state.get("assigned_parish") or st.session_state.get("login_parish") or "").upper()
         if st.session_state.get("user_role") != "Master Admin" and "HONG" in _mar_p_chk:
             st.error("⛔ Access Restricted: Ang CTG Marriage Records & Certification System ay para lamang sa Master Admin at 9 Official Philippine Parishes (Maliban sa Hong Kong).")
             st.stop()
-        _mar_app_mod = importlib.import_module("marriage_app")
+        _mar_app_mod = _load_fresh_sacramental_module("marriage_app")
         _mar_app_mod.render_marriage_portal(embedded_in_hub=True)
     else:
         render_breadcrumbs(["CTG Ministries Database", "3. Sacramental Certificates", "Baptismal Records & Certificates"])
-        _bap_app_mod = importlib.import_module("baptismal_app")
+        _bap_app_mod = _load_fresh_sacramental_module("baptismal_app")
         _bap_app_mod.render_baptismal_portal(embedded_in_hub=True)
     st.stop()
 

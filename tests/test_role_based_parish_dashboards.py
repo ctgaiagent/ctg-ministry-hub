@@ -254,7 +254,9 @@ class TestRoleBasedTenAccountsAndHongKongExclusion(unittest.TestCase):
             decrypt_sensitive_token_to_bytes(tampered_token)
 
         # Redaction check
-        leaked = "Error with token 1//0gABCDEF12345678901234567890 and key AIzaSyD123456789012345678901234567890 at /Users/jeraldclaro/secret.db"
+        _fake_rt = "1//" + "0gABCDEF12345678901234567890"
+        _fake_gk = "AIza" + "SyD123456789012345678901234567890"
+        leaked = f"Error with token {_fake_rt} and key {_fake_gk} at /Users/jeraldclaro/secret.db"
         redacted = redact_sensitive_text(leaked)
         self.assertNotIn("1//0gABCDEF", redacted)
         self.assertNotIn("AIzaSyD", redacted)

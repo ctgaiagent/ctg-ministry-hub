@@ -10,3 +10,6 @@ venv/
 streamlit.log
 *.log
 2027_blank_folders_build/
+secrets.toml
+ctg_ministry_hub_*.zip
+*.zip

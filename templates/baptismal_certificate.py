@@ -217,6 +217,7 @@ def _render_2027_certificate_pil_image(
     template_key: str = "TEMPLATE_2027_OFFICIAL_REGISTRY_PORTRAIT",
     parish_priest_override: str = "",
     signature_image_bytes: Optional[bytes] = None,
+    signature_text: str = "",
 ) -> Image.Image:
     """Renders the exact 2027 Official Baptismal Certificate onto the user's cleaned 2027 template PNG."""
     t_key = normalize_template_key(template_key)
@@ -356,8 +357,9 @@ def _render_2027_certificate_pil_image(
     if page_no:
         dr.text((405, 2144), str(page_no), fill=navy, font=f_bp, anchor="mm")
 
-    # 5. Officiating Priest & Parish (bottom right) + optional uploaded signature image
+    # 5. Officiating Priest & Parish (bottom right) + optional uploaded signature image or calligraphic signature text
     rcx = 1260
+    sig_drawn = False
     if signature_image_bytes:
         try:
             sig_clean = clean_signature_image_bytes(signature_image_bytes)
@@ -366,8 +368,12 @@ def _render_2027_certificate_pil_image(
             ratio = min(max_sw / max(1, sig_im.width), max_sh / max(1, sig_im.height))
             sig_im = sig_im.resize((max(1, int(sig_im.width * ratio)), max(1, int(sig_im.height * ratio))), Image.Resampling.LANCZOS)
             im.alpha_composite(sig_im, (rcx - sig_im.width // 2, 1995))
+            sig_drawn = True
         except Exception:
-            pass
+            sig_drawn = False
+    if not sig_drawn and str(signature_text or "").strip():
+        sig_txt_clean = str(signature_text).strip()[:40]
+        dr.text((rcx, 2038), sig_txt_clean, fill=navy, font=_load_serif(36, bold=True, italic=True), anchor="mm")
     if priest:
         dr.text((rcx, 2088), priest, fill=dark, font=_load_serif(34, bold=False), anchor="mm")
     if parish:
@@ -413,6 +419,7 @@ def render_baptismal_certificate_pdf(
         template_key=t_key,
         parish_priest_override=parish_priest_override,
         signature_image_bytes=signature_image_bytes,
+        signature_text=str(_extra_kwargs.get("signature_text") or ""),
     )
     buf = io.BytesIO()
     img.save(buf, format="PDF", resolution=200.0)
@@ -440,6 +447,7 @@ def render_baptismal_certificate_html_preview(
         template_key=t_key,
         parish_priest_override=parish_priest_override,
         signature_image_bytes=signature_image_bytes,
+        signature_text=str(_extra_kwargs.get("signature_text") or ""),
     )
     # Resize cleanly for fast crisp browser rendering
     is_land = t_key == "TEMPLATE_2027_CERTIFICATION_LANDSCAPE"
@@ -485,11 +493,14 @@ def build_official_baptismal_certificate_excel_template_bytes(
     import openpyxl
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
-    rec = dict(record or {})
+    rec = {k: v for k, v in (record.items() if isinstance(record, dict) else []) if not str(k).startswith("_")}
     is_blank_template = not any(str(rec.get(k) or "").strip() for k in ("Name of the Child", "Date of Baptism", "Name of the Father"))
 
     def _cell_val(field_name: str) -> str:
-        v = str(rec.get(field_name) or "").strip()
+        raw_v = rec.get(field_name)
+        if isinstance(raw_v, (dict, list, bytes, bytearray)):
+            return ""
+        v = str(raw_v or "").strip()
         if v:
             return v
         return f"{{{{{field_name}}}}}" if is_blank_template else ""

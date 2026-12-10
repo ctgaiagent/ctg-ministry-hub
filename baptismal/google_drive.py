@@ -414,3 +414,55 @@ class GoogleDriveManager:
 
         updated = self._run_across_candidate_services(_do_update)
         return dict(updated)
+
+    def is_connected(self) -> bool:
+        """Returns True if at least one Google Drive service credential is configured and available."""
+        try:
+            svcs = self.get_candidate_services()
+            return bool(svcs)
+        except Exception:
+            return False
+
+    def upload_or_replace_file(
+        self,
+        folder_id: str,
+        filename: str,
+        file_bytes: bytes,
+        mime_type: str = "application/octet-stream",
+    ) -> Dict[str, Any]:
+        """Uploads a file to `folder_id`, or replaces an existing file with the exact same name in-place."""
+        from googleapiclient.http import MediaIoBaseUpload  # type: ignore
+
+        safe_q_name = str(filename or "").replace("'", "\'")
+        q = f"'{folder_id}' in parents and name = '{safe_q_name}' and trashed = false"
+
+        def _do_upsert(svc: Any) -> Dict[str, Any]:
+            res = (
+                svc.files()
+                .list(
+                    q=q,
+                    pageSize=1,
+                    fields="files(id, name)",
+                    supportsAllDrives=True,
+                    includeItemsFromAllDrives=True,
+                )
+                .execute()
+            )
+            existing = list(res.get("files") or [])
+            media = MediaIoBaseUpload(io.BytesIO(file_bytes), mimetype=mime_type, resumable=False)
+            if existing:
+                fid = str(existing[0]["id"])
+                return (
+                    svc.files()
+                    .update(fileId=fid, media_body=media, fields="id, name, headRevisionId", supportsAllDrives=True)
+                    .execute()
+                )
+            body = {"name": filename, "parents": [folder_id]}
+            return (
+                svc.files()
+                .create(body=body, media_body=media, fields="id, name, headRevisionId", supportsAllDrives=True)
+                .execute()
+            )
+
+        res_obj = self._run_across_candidate_services(_do_upsert)
+        return dict(res_obj)

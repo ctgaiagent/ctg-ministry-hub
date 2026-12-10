@@ -367,9 +367,18 @@ class HistoricalRecordsService:
         existing = self.get_record_by_id(resolved_id)
         if not existing:
             return False, f"Hindi nakita ang record '{resolved_id}'."
-        for tbl in ("temporary_access_grants", "generated_certificates", "certificate_requests", "baptismal_records"):
+        for tbl, col in (
+            ("temporary_access_grants", "record_id"),
+            ("generated_certificates", "record_id"),
+            ("certificate_requests", "target_record_id"),
+            ("staged_registration_files", "record_id"),
+            ("drive_file_mappings", "record_id"),
+            ("historical_image_associations", "record_id"),
+            ("new_baptism_registrations", "record_id"),
+            ("historical_records", "record_id"),
+        ):
             try:
-                self.db.execute(f"DELETE FROM {tbl} WHERE record_id = %s", (resolved_id,))
+                self.db.execute(f"DELETE FROM {tbl} WHERE {col} = %s", (resolved_id,))
             except Exception:
                 pass
         try:

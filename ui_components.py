@@ -565,23 +565,18 @@ def inject_enterprise_theme_css() -> None:
 
         /* 2. Main application canvas layout (prevent horizontal page overflow on all devices) */
 
-        /* SMOOTH NORMAL WEBSITE LOADING: Gentle transition without abrupt blank flash */
-        @keyframes ctgSmoothFadeIn {{
-            from {{ opacity: 0.78; }}
-            to {{ opacity: 1; }}
-        }}
+        /* SMOOTH INSTANT PAGE TRANSITIONS: Keep content crisp and visible during page switches (zero blank flash) */
         section.main [data-stale="true"],
         [data-testid="stMain"] [data-stale="true"],
         [data-testid="stAppViewBlockContainer"] [data-stale="true"],
         .main [data-stale="true"] {{
-            opacity: 0 !important;
-            visibility: hidden !important;
-            transition: opacity 0.12s ease-out !important;
-            pointer-events: none !important;
+            opacity: 1 !important;
+            visibility: visible !important;
+            transition: none !important;
         }}
-        section.main > div.block-container,
-        [data-testid="stMainBlockContainer"] {{
-            animation: ctgSmoothFadeIn 0.20s ease-out !important;
+        [data-testid="stSkeleton"],
+        .stSkeleton {{
+            display: none !important;
         }}
         [data-testid="stStatusWidget"] {{
             top: 0.45rem !important;
@@ -1929,7 +1924,10 @@ def render_global_topbar(
                         username, display_name, role, assigned_scope, online_leaders, parish_monitor_items, on_open_profile, on_logout
                     )
 
-    if components is not None:
+    _prev_sb_js = _get_state_dict().get("_ctg_last_rendered_sb_open")
+    _need_topbar_js = (_prev_sb_js is None) or (_prev_sb_js != sb_open)
+    if components is not None and _need_topbar_js:
+        _get_state_dict()["_ctg_last_rendered_sb_open"] = sb_open
         sb_flag_js = "true" if sb_open else "false"
         components.html(
             f"""
