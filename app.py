@@ -1100,28 +1100,14 @@ def apply_dynamic_app_styles():
         }}
         [data-testid="stAppDeployButton"] {{ display: none !important; }}
 
-        /* ZERO GHOST SCREEN & NORMAL WEBSITE LOADING: Hide stale containers immediately (no 58% ghost overlay) */
+        /* FAST ORIGINAL-STYLE PAGE LOADING: Instant clean swaps, zero ghost dim, zero skeleton box */
         section.main [data-stale="true"],
         [data-testid="stMain"] [data-stale="true"],
         [data-testid="stAppViewBlockContainer"] [data-stale="true"],
-        .main [data-stale="true"],
-        .element-container:has([data-stale="true"]) {{
-            display: none !important;
-            opacity: 0 !important;
-            visibility: hidden !important;
-            height: 0 !important;
-            margin: 0 !important;
-            padding: 0 !important;
-            overflow: hidden !important;
-            pointer-events: none !important;
-        }}
-        section.main > div.block-container,
-        [data-testid="stMainBlockContainer"] {{
+        .main [data-stale="true"] {{
             opacity: 1 !important;
             transition: none !important;
-            animation: none !important;
         }}
-        /* Clean normal-website loading: hide clunky Streamlit running-man status box & gray skeleton boxes */
         [data-testid="stStatusWidget"],
         [data-testid="stSkeleton"],
         .stSkeleton {{
@@ -25302,9 +25288,11 @@ if app_mode in _LEGACY_GROUP_REDIRECTS:
     app_mode = _LEGACY_GROUP_REDIRECTS[app_mode]
     st.session_state["current_nav_page"] = app_mode
 
-# Compute dashboard metrics at most ONCE per rerun (only when on the dashboard or when Master Admin topbar needs parish monitor items)
-_need_dash_metrics = (app_mode == "🧭 Parish Leader Portal (Wizard & Summary)") or (st.session_state.user_role == "Master Admin")
+# Compute heavy dashboard metrics ONLY when actually viewing the Home Dashboard (instant page switches everywhere else)
+_need_dash_metrics = (app_mode == "🧭 Parish Leader Portal (Wizard & Summary)")
 _cached_dash_data = _compute_role_scoped_dashboard_data() if _need_dash_metrics else {}
+if _cached_dash_data.get("parish_monitor_items"):
+    st.session_state["_cached_parish_monitor_items"] = _cached_dash_data["parish_monitor_items"]
 
 render_global_topbar(
     username=_cur_uname,
@@ -25325,7 +25313,7 @@ render_global_topbar(
         PAGE_ID_TO_APP_MODE["live_activity" if st.session_state.user_role == "Master Admin" else "parish_inbox"],
     ),
     logo_b64=LOGO_B64,
-    parish_monitor_items=_cached_dash_data.get("parish_monitor_items"),
+    parish_monitor_items=_cached_dash_data.get("parish_monitor_items") or st.session_state.get("_cached_parish_monitor_items"),
 )
 app_mode = st.session_state.get("current_nav_page", app_mode)
 
@@ -30544,42 +30532,10 @@ elif app_mode in ("⛪ Baptismal Records & Certificates", "💍 Marriage Records
     import sys
     import hashlib
     import importlib
-    _cur_bap_hash = hashlib.sha256(_BAPTISMAL_BUNDLE_B64.encode("ascii")).hexdigest()[:16]
-    if getattr(sys, "_ctg_loaded_bap_bundle_hash", "") != _cur_bap_hash:
-        _bootstrap_modular_baptismal_package_files(force_overwrite=True)
-        for _m_name in (
-            "ui_components",
-            "baptismal.config",
-            "baptismal.security_crypto",
-            "baptismal.validation",
-            "baptismal.database",
-            "baptismal.migrations",
-            "baptismal.audit_logs",
-            "baptismal.authentication",
-            "baptismal.authorization",
-            "baptismal.google_drive",
-            "baptismal.excel_manager",
-            "baptismal.historical_records",
-            "baptismal.backup_manager",
-            "baptismal.image_archive",
-            "baptismal.image_matching",
-            "baptismal.registration",
-            "baptismal.certificates",
-            "baptismal.temporary_access",
-            "templates.baptismal_certificate",
-            "baptismal_app",
-            "marriage.config",
-            "marriage.records",
-            "templates.marriage_certificate",
-            "marriage.certificates",
-            "marriage_app",
-        ):
-            if _m_name in sys.modules:
-                try:
-                    importlib.reload(sys.modules[_m_name])
-                except Exception:
-                    pass
-        sys._ctg_loaded_bap_bundle_hash = _cur_bap_hash
+    # Use live repository files on disk directly (never overwrite with legacy _BAPTISMAL_BUNDLE_B64)
+    if not getattr(sys, "_ctg_bap_disk_checked", False):
+        _bootstrap_modular_baptismal_package_files(force_overwrite=False)
+        sys._ctg_bap_disk_checked = True
     if app_mode == "💍 Marriage Records & Certificates":
         render_breadcrumbs(["CTG Ministries Database", "3. Sacramental Certificates", "Marriage Records & Certificates"])
         _mar_p_chk = str(st.session_state.get("assigned_parish") or st.session_state.get("login_parish") or "").upper()
