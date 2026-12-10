@@ -542,7 +542,6 @@ def inject_enterprise_theme_css() -> None:
         header[data-testid="stHeader"],
         div[data-testid="stToolbar"],
         div[data-testid="stDecoration"],
-        div[data-testid="stStatusWidget"],
         div[data-testid="collapsedControl"],
         div[data-testid="stSidebarCollapsedControl"],
         button[data-testid="stSidebarCollapseButton"],
@@ -578,14 +577,97 @@ def inject_enterprise_theme_css() -> None:
         .stSkeleton {{
             display: none !important;
         }}
+        /* CENTERED 12-SPOKE RADIAL LOADING SPINNER OVERLAY (Shown cleanly in the exact center during Refresh / Reruns) */
+        @keyframes ctgRadialSpin {{
+            from {{ transform: translate(-50%, -50%) rotate(0deg); }}
+            to {{ transform: translate(-50%, -50%) rotate(360deg); }}
+        }}
+        @keyframes ctgInlineRadialSpin {{
+            from {{ transform: rotate(0deg); }}
+            to {{ transform: rotate(360deg); }}
+        }}
         [data-testid="stStatusWidget"] {{
-            top: 0.45rem !important;
-            right: 0.75rem !important;
-            background: #0F172A !important;
-            border: 1px solid rgba(212, 175, 55, 0.45) !important;
-            border-radius: 999px !important;
-            padding: 3px 10px !important;
-            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25) !important;
+            position: fixed !important;
+            inset: 0 !important;
+            width: 100vw !important;
+            height: 100vh !important;
+            top: 0 !important;
+            left: 0 !important;
+            right: 0 !important;
+            bottom: 0 !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            background: rgba(11, 16, 27, 0.36) !important;
+            z-index: 999999 !important;
+            display: flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            pointer-events: none !important;
+            border: none !important;
+            border-radius: 0 !important;
+            box-shadow: none !important;
+            visibility: visible !important;
+            opacity: 1 !important;
+        }}
+        [data-testid="stStatusWidget"] > * {{
+            opacity: 0 !important;
+            width: 0 !important;
+            height: 0 !important;
+            overflow: hidden !important;
+            position: absolute !important;
+            pointer-events: none !important;
+        }}
+        [data-testid="stStatusWidget"]::before {{
+            content: "" !important;
+            position: fixed !important;
+            top: 50% !important;
+            left: 50% !important;
+            transform: translate(-50%, -50%) !important;
+            width: 96px !important;
+            height: 96px !important;
+            background: rgba(16, 33, 61, 0.92) !important;
+            border: 1.5px solid rgba(212, 166, 64, 0.65) !important;
+            border-radius: 20px !important;
+            box-shadow: 0 12px 32px rgba(0, 0, 0, 0.50) !important;
+            z-index: 999999 !important;
+        }}
+        [data-testid="stStatusWidget"]::after {{
+            content: "" !important;
+            position: fixed !important;
+            top: 50% !important;
+            left: 50% !important;
+            width: 58px !important;
+            height: 58px !important;
+            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cg fill='%23CBD5E1'%3E%3Crect x='46' y='6' width='8' height='24' rx='4' opacity='1.00' transform='rotate(0 50 50)'/%3E%3Crect x='46' y='6' width='8' height='24' rx='4' opacity='0.91' transform='rotate(30 50 50)'/%3E%3Crect x='46' y='6' width='8' height='24' rx='4' opacity='0.83' transform='rotate(60 50 50)'/%3E%3Crect x='46' y='6' width='8' height='24' rx='4' opacity='0.75' transform='rotate(90 50 50)'/%3E%3Crect x='46' y='6' width='8' height='24' rx='4' opacity='0.66' transform='rotate(120 50 50)'/%3E%3Crect x='46' y='6' width='8' height='24' rx='4' opacity='0.58' transform='rotate(150 50 50)'/%3E%3Crect x='46' y='6' width='8' height='24' rx='4' opacity='0.50' transform='rotate(180 50 50)'/%3E%3Crect x='46' y='6' width='8' height='24' rx='4' opacity='0.41' transform='rotate(210 50 50)'/%3E%3Crect x='46' y='6' width='8' height='24' rx='4' opacity='0.33' transform='rotate(240 50 50)'/%3E%3Crect x='46' y='6' width='8' height='24' rx='4' opacity='0.25' transform='rotate(270 50 50)'/%3E%3Crect x='46' y='6' width='8' height='24' rx='4' opacity='0.16' transform='rotate(300 50 50)'/%3E%3Crect x='46' y='6' width='8' height='24' rx='4' opacity='0.08' transform='rotate(330 50 50)'/%3E%3C/g%3E%3C/svg%3E") !important;
+            background-size: contain !important;
+            background-repeat: no-repeat !important;
+            background-position: center !important;
+            animation: ctgRadialSpin 0.95s steps(12, end) infinite !important;
+            z-index: 1000000 !important;
+        }}
+        /* Centered Radial Spinner styling for explicit st.spinner(...) blocks */
+        div[data-testid="stSpinner"] {{
+            display: flex !important;
+            justify-content: center !important;
+            align-items: center !important;
+            padding: 14px 18px !important;
+            margin: 10px auto !important;
+            background: rgba(16, 33, 61, 0.90) !important;
+            border: 1px solid rgba(212, 166, 64, 0.55) !important;
+            border-radius: 14px !important;
+            max-width: 440px !important;
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35) !important;
+        }}
+        div[data-testid="stSpinner"] > div > i,
+        div[data-testid="stSpinner"] svg {{
+            width: 30px !important;
+            height: 30px !important;
+            border: none !important;
+            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cg fill='%23CBD5E1'%3E%3Crect x='46' y='6' width='8' height='24' rx='4' opacity='1.00' transform='rotate(0 50 50)'/%3E%3Crect x='46' y='6' width='8' height='24' rx='4' opacity='0.91' transform='rotate(30 50 50)'/%3E%3Crect x='46' y='6' width='8' height='24' rx='4' opacity='0.83' transform='rotate(60 50 50)'/%3E%3Crect x='46' y='6' width='8' height='24' rx='4' opacity='0.75' transform='rotate(90 50 50)'/%3E%3Crect x='46' y='6' width='8' height='24' rx='4' opacity='0.66' transform='rotate(120 50 50)'/%3E%3Crect x='46' y='6' width='8' height='24' rx='4' opacity='0.58' transform='rotate(150 50 50)'/%3E%3Crect x='46' y='6' width='8' height='24' rx='4' opacity='0.50' transform='rotate(180 50 50)'/%3E%3Crect x='46' y='6' width='8' height='24' rx='4' opacity='0.41' transform='rotate(210 50 50)'/%3E%3Crect x='46' y='6' width='8' height='24' rx='4' opacity='0.33' transform='rotate(240 50 50)'/%3E%3Crect x='46' y='6' width='8' height='24' rx='4' opacity='0.25' transform='rotate(270 50 50)'/%3E%3Crect x='46' y='6' width='8' height='24' rx='4' opacity='0.16' transform='rotate(300 50 50)'/%3E%3Crect x='46' y='6' width='8' height='24' rx='4' opacity='0.08' transform='rotate(330 50 50)'/%3E%3C/g%3E%3C/svg%3E") !important;
+            background-size: contain !important;
+            background-repeat: no-repeat !important;
+            background-position: center !important;
+            animation: ctgInlineRadialSpin 0.95s steps(12, end) infinite !important;
         }}
 
         html, body, .stApp {{

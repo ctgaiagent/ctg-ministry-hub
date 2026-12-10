@@ -466,3 +466,15 @@ class GoogleDriveManager:
 
         res_obj = self._run_across_candidate_services(_do_upsert)
         return dict(res_obj)
+
+    def trash_file(self, file_id: str) -> bool:
+        """Safely moves a file to Google Drive Trash (reversible) without hard deletion."""
+        fid = str(file_id or "").strip()
+        if not fid:
+            return False
+        self._run_across_candidate_services(
+            lambda svc: svc.files()
+            .update(fileId=fid, body={"trashed": True}, fields="id, trashed", supportsAllDrives=True)
+            .execute()
+        )
+        return True

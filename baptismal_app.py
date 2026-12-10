@@ -82,7 +82,7 @@ from baptismal.security_crypto import (
 from baptismal.temporary_access import TemporaryAccessService
 from baptismal.validation import escape_html_text, validate_uploaded_file
 
-_BAP_SERVICES_VERSION = "2026-12-08-v9-sacramental-login-fix"
+_BAP_SERVICES_VERSION = "2026-12-10-v12-fix30-clean"
 
 
 @st.cache_resource
@@ -102,17 +102,31 @@ def _get_baptismal_services(_version: str = _BAP_SERVICES_VERSION) -> Dict[str, 
     certs = CertificateService(db, authz=authz, audit=audit, drive=drive)
     temp_acc = TemporaryAccessService(db, authz=authz, audit=audit)
     enforce_data_leak_protection_on_workspace(".")
-    # One-time clean reset of pre-fix20 test New Baptism records so user can test fresh (keeps Historical BOOK 1-9 intact)
+    # One-time clean reset of test New Baptism uploads & staged files for fix28 (keeps Historical BOOK 1-9 & accounts 100% intact)
     try:
-        _reset_flag = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".ctg_bap_fix20_test_cleared")
+        _reset_flag = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".ctg_bap_fix30_test_cleared")
         if not os.path.exists(_reset_flag):
-            for _tbl_clr in ("new_baptism_registrations", "staged_registration_files", "certificate_requests", "generated_certificates"):
+            for _tbl_clr in (
+                "new_baptism_registrations",
+                "staged_registration_files",
+                "certificate_requests",
+                "generated_certificates",
+                "drive_file_mappings",
+                "workbook_update_logs",
+                "temporary_access_grants",
+                "generated_marriage_certificates",
+                "baptismal_audit_logs",
+            ):
                 try:
                     db.execute(f"DELETE FROM {_tbl_clr}")
                 except Exception:
                     pass
+            try:
+                db.execute("DELETE FROM marriage_records WHERE source_type = 'NEW_REGISTRATION'")
+            except Exception:
+                pass
             with open(_reset_flag, "w", encoding="utf-8") as _rf:
-                _rf.write("cleared_fix20")
+                _rf.write("cleared_fix30")
     except Exception:
         pass
     return {
@@ -483,9 +497,28 @@ def _render_parish_leader_admin_dashboard(
             )
             if up_imgs:
                 st.caption("✨ *Auto-Image Fixer Aktibo: Awtomatikong inaayos ang rotation, linaw, at sukat bago i-upload sa Google Drive.*")
+            _pfs1, _pfs2 = st.columns(2)
+            with _pfs1:
+                _p_form_sig_up = st.file_uploader(
+                    "✍️ Signature Image para sa Template (Optional — PNG/JPG):",
+                    type=["png", "jpg", "jpeg"],
+                    key="p_form_sig_img_up",
+                )
+            with _pfs2:
+                _p_form_sig_txt = st.text_input(
+                    "✍️ O I-type ang Signature Name (Calligraphic):",
+                    value="",
+                    placeholder="Hal. Msgr. Bella B. Benabice",
+                    key="p_form_sig_txt_in",
+                )
+            _p_auto_attach_tpl = st.checkbox(
+                "📜 Auto-Generate at Isama ang Populated Official 2027 Baptismal Certificate Template (.pdf) sa Submission (Minsanan)",
+                value=True,
+                key="p_auto_attach_tpl_chk",
+            )
             f_btn_c1, f_btn_c2 = st.columns([1.6, 1.2])
             with f_btn_c1:
-                sub_new_bap_btn = st.form_submit_button("📤 Ipasa ang Bagong Nabinyagan sa Master Admin para I-confirm at I-encode sa Google Drive", type="primary", use_container_width=True)
+                sub_new_bap_btn = st.form_submit_button("📤 Ipasa ang Bagong Nabinyagan + Template sa Master Admin (Minsanan)", type="primary", use_container_width=True)
             with f_btn_c2:
                 prev_new_bap_btn = st.form_submit_button("👁️ I-preview Muna sa Napiling Baptismal Certificate Template", use_container_width=True)
 
@@ -493,25 +526,52 @@ def _render_parish_leader_admin_dashboard(
                 payload = _autofill_baptism_payload_from_uploaded_files(payload, up_imgs, locked_parish=assigned_parish)
                 st.session_state["_p_new_bap_live_preview_payload"] = dict(payload)
             if sub_new_bap_btn:
-                payload = _autofill_baptism_payload_from_uploaded_files(payload, up_imgs, locked_parish=assigned_parish)
-                img_list = []
-                for uf in (up_imgs or []):
-                    _eb, _en, _em, _ = enhance_uploaded_image_for_drive(
-                        uf.getvalue(), uf.name, uf.type or "image/jpeg", document_mode=True
-                    )
-                    img_list.append({"bytes": _eb, "filename": _en, "mime_type": _em})
-                try:
-                    res = reg_svc.register_new_baptism(
-                        account_id, payload, uploaded_images=img_list, sync_to_drive_excel=False
-                    )
-                    st.session_state["_p_new_bap_live_preview_payload"] = {**payload, "Record ID": res["record_id"]}
-                    st.success(
-                        f"✅ Naipasa na sa Master Admin! Record ID: `{res['record_id']}` • Parish: `{res['parish']}` • "
-                        f"Status: `{res['verification_status']}` (`{res['workbook_update_status']}`)"
-                    )
-                    st.rerun()
-                except Exception as ex:
-                    st.error(redact_sensitive_text(ex))
+                with st.spinner("Inihahanda ang Baptismal Certificate Template at ipinapasa sa Master Admin..."):
+                    payload = _autofill_baptism_payload_from_uploaded_files(payload, up_imgs, locked_parish=assigned_parish)
+                    img_list = []
+                    for uf in (up_imgs or []):
+                        _eb, _en, _em, _ = enhance_uploaded_image_for_drive(
+                            uf.getvalue(), uf.name, uf.type or "image/jpeg", document_mode=True
+                        )
+                        img_list.append({"bytes": _eb, "filename": _en, "mime_type": _em})
+                    if _p_auto_attach_tpl and str(payload.get("Name of the Child") or "").strip():
+                        try:
+                            _p_sig_b_sub = _p_form_sig_up.getvalue() if _p_form_sig_up is not None else b""
+                            _p_sig_t_sub = str(_p_form_sig_txt or payload.get("Officiating Priest") or payload.get("Cura Parocco") or "").strip()
+                            _child_slug_p = _safe_bap_slug(payload.get("Name of the Child"), "New_Baptism")
+                            _auto_tpl_pdf_p = render_baptismal_certificate_pdf(
+                                record=payload,
+                                certificate_id=f"SUBMITTED-{_child_slug_p}",
+                                issuance_date=datetime.now().strftime("%Y-%m-%d"),
+                                orientation=sel_p_new_orient,
+                                template_key=sel_p_new_tpl,
+                                signature_image_bytes=_p_sig_b_sub,
+                                signature_text=_p_sig_t_sub,
+                            )
+                            if isinstance(_auto_tpl_pdf_p, (bytes, bytearray)) and len(_auto_tpl_pdf_p) > 0:
+                                img_list.append({
+                                    "bytes": bytes(_auto_tpl_pdf_p),
+                                    "filename": f"Official_2027_Baptismal_Template_{_child_slug_p}.pdf",
+                                    "mime_type": "application/pdf",
+                                })
+                        except Exception:
+                            pass
+                    try:
+                        res = reg_svc.register_new_baptism(
+                            account_id, payload, uploaded_images=img_list, sync_to_drive_excel=False
+                        )
+                        st.session_state["_p_new_bap_live_preview_payload"] = {**payload, "Record ID": res["record_id"]}
+                        st.session_state["_p_last_submit_notice"] = (
+                            f"✅ Naipasa na nang minsanan sa Master Admin ang record at populated Official 2027 Template! "
+                            f"Record ID: `{res['record_id']}` • Parish: `{res['parish']}` • "
+                            f"Status: **Pending Master Admin Approval & Google Drive Encoding** "
+                            f"*(Hindi pa ito kabilang sa opisyal na Master Records hangga't hindi pa naa-approve at nae-encode sa Google Drive).* "
+                        )
+                        st.rerun()
+                    except Exception as ex:
+                        st.error(redact_sensitive_text(ex))
+        if st.session_state.get("_p_last_submit_notice"):
+            st.success(st.session_state.pop("_p_last_submit_notice"))
 
         if isinstance(st.session_state.get("_p_new_bap_live_preview_payload"), dict) and st.session_state.get("_p_new_bap_live_preview_payload"):
             try:
@@ -561,6 +621,7 @@ def _render_parish_leader_admin_dashboard(
 
         st.divider()
         st.markdown(f"#### 📂 Mga Naipasa Kong Bagong Nabinyagan sa Master Admin ({assigned_parish})")
+        st.caption("ℹ️ Ang mga rekord na **Pending Verification / Awaiting Confirmation** ay hindi pa kasama sa opisyal na Master Baptismal Records hangga't hindi pa naa-approve at nae-encode sa Google Drive ng Master Admin.")
         subs = reg_svc.list_submissions_for_actor(account_id)
         if not subs:
             st.info("Wala pang naipapasang new baptism submission mula sa iyong parokya.")
@@ -1108,6 +1169,11 @@ def _render_ai_new_baptism_auto_encoder(prefix_key: str, default_parish: str = "
 
 def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
     """Renders the complete Baptismal Records & Certification System."""
+    if not st.session_state.get("_bap_fix30_preview_cleared"):
+        st.session_state.pop("_m_new_bap_preview_payload", None)
+        st.session_state.pop("_p_new_bap_live_preview_payload", None)
+        st.session_state.pop("_active_printable_cert", None)
+        st.session_state["_bap_fix30_preview_cleared"] = True
     st.markdown(
         f"""
         <style>
@@ -1346,11 +1412,12 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
                 "o i-upload ang `OVERALL BAPTISMAL CERTIFICATE LIST.xlsx`."
             )
 
-        c1, c2, c3, c4 = st.columns(4)
-        c1.metric("Historical Records (9 Parishes Scope)", stats["total_historical"])
-        c2.metric("New Submissions (9 Parishes)", stats["new_registrations"])
-        c3.metric("Generated Certificates", stats["generated_certificates"])
-        c4.metric("Pending Requests", stats["pending_requests"])
+        c1, c2, c3, c4, c5 = st.columns(5)
+        c1.metric("Historical Records (9 Parishes)", stats["total_historical"])
+        c2.metric("Approved & Encoded (Drive)", stats["new_registrations"])
+        c3.metric("Pending Approval / Queue", stats.get("pending_submissions", 0))
+        c4.metric("Generated Certificates", stats["generated_certificates"])
+        c5.metric("Pending Copy Requests", stats["pending_requests"])
 
         c5, c6 = st.columns(2)
         c5.metric("Matched Images", stats["matched_images"])
@@ -1797,14 +1864,61 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
             ver_notes = st.text_input("Master Admin Confirmation / Review Notes:", key="adm_conf_notes")
             bc1, bc2, bc3 = st.columns(3)
             with bc1:
-                if st.button("✅ Confirm & I-encode sa Google Drive Master Excel + I-save ang Image/File sa Drive", type="primary", use_container_width=True):
+                if st.button("✅ Approve & I-encode sa Google Drive Master Excel + I-save ang Template & Files", type="primary", use_container_width=True):
                     try:
-                        c_res = reg_svc.confirm_and_sync_submission_to_drive(account_id, sel_sub_id, notes=ver_notes, sync_to_drive=True)
-                        st.success(
-                            f"✅ Na-confirm ang `{sel_sub_id}`! Workbook Status: `{c_res['workbook_update_status']}` • "
-                            f"Uploaded Files to Google Drive: `{len(c_res['uploaded_drive_file_ids'])}`"
-                        )
-                        st.rerun()
+                        with st.spinner("Ine-encode sa Google Drive Master Excel at ina-approve ang submission..."):
+                            c_res = reg_svc.confirm_and_sync_submission_to_drive(account_id, sel_sub_id, notes=ver_notes, sync_to_drive=True)
+                            if c_res.get("verification_status") == "Approved" and c_res.get("workbook_update_status") == "SYNCED":
+                                try:
+                                    cert_svc.generate_certificate(
+                                        actor_account_id=account_id,
+                                        record_id=sel_sub_id,
+                                        orientation="portrait",
+                                        upload_to_drive=True,
+                                        template_key="TEMPLATE_2027_OFFICIAL_REGISTRY_PORTRAIT",
+                                    )
+                                except Exception:
+                                    pass
+                                try:
+                                    _nb_rows_c = svc["db"].fetch_all(
+                                        """
+                                        SELECT record_id, payload_json, created_at
+                                        FROM new_baptism_registrations
+                                        WHERE UPPER(COALESCE(verification_status, '')) = 'APPROVED'
+                                          AND UPPER(COALESCE(workbook_update_status, '')) = 'SYNCED'
+                                        ORDER BY created_at DESC LIMIT 500
+                                        """
+                                    )
+                                    _nb_dicts_c = []
+                                    for _nrc in (_nb_rows_c or []):
+                                        _p_nbc = json.loads(str(_nrc.get("payload_json") or "{}"))
+                                        if isinstance(_p_nbc, dict):
+                                            _p_nbc["Record ID"] = str(_nrc.get("record_id") or "")
+                                            _p_nbc["created_at"] = str(_nrc.get("created_at") or "")
+                                            _nb_dicts_c.append(_p_nbc)
+                                    if _nb_dicts_c and drive_mgr is not None and drive_mgr.is_connected():
+                                        _rfid_c = str(drive_mgr.config.get("root_folder_id") or "").strip()
+                                        if _rfid_c:
+                                            drive_mgr.upload_or_replace_file(
+                                                _rfid_c,
+                                                "NEW_BAPTIZED_RECORDS_2027.xlsx",
+                                                build_new_baptized_excel_bytes(_nb_dicts_c, year_label="2027"),
+                                                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                            )
+                                except Exception:
+                                    pass
+                                st.success(
+                                    f"✅ Approved at Na-encode na sa Google Drive ang `{sel_sub_id}`! "
+                                    f"Kabilang na ito ngayon sa Official Master Records. "
+                                    f"(Uploaded Files: `{len(c_res.get('uploaded_drive_file_ids', []))}`)"
+                                )
+                                st.rerun()
+                            else:
+                                st.error(
+                                    f"⚠️ Hindi pa na-approve at hindi pa naisama sa Official Records ang `{sel_sub_id}` dahil hindi pa ito matagumpay na na-encode sa Google Drive "
+                                    f"(Status: `{c_res.get('workbook_update_status')}`). "
+                                    f"Pumunta sa **🛠️ App Settings → 🔑 API & Google Drive Credentials → One-Click Google Drive + Gmail Token Generator** upang i-refresh ang Google Drive access at subukan ulit."
+                                )
                     except Exception as ex:
                         st.error(redact_sensitive_text(ex))
             with bc2:
@@ -1918,14 +2032,28 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
             up_imgs = st.file_uploader("Upload Baptismal Images (Private Drive Year Folder):", type=["jpg", "jpeg", "png", "webp"], accept_multiple_files=True)
             if up_imgs:
                 st.caption("✨ *Auto-Image Fixer Aktibo: Awtomatikong inaayos ang rotation, linaw, at sukat bago i-upload sa Google Drive.*")
+            _mfs1, _mfs2 = st.columns(2)
+            with _mfs1:
+                _m_form_sig_up = st.file_uploader(
+                    "✍️ Signature Image para sa Template (Optional — PNG/JPG):",
+                    type=["png", "jpg", "jpeg"],
+                    key="m_form_sig_img_up",
+                )
+            with _mfs2:
+                _m_form_sig_txt = st.text_input(
+                    "✍️ O I-type ang Signature Name (Calligraphic):",
+                    value="",
+                    placeholder="Hal. Msgr. Bella B. Benabice",
+                    key="m_form_sig_txt_in",
+                )
             ck_c1, ck_c2 = st.columns(2)
             with ck_c1:
                 sync_drive = st.checkbox("Direktang I-encode sa Google Drive Workbook (`NEW BAPTISMS - YYYY`)", value=True)
             with ck_c2:
-                auto_gen_cert_drive = st.checkbox("📜 Auto-Generate & I-save ang Baptismal Certificate sa Google Drive", value=True)
+                auto_gen_cert_drive = st.checkbox("📜 Auto-Generate at Isama ang Populated Official 2027 Template sa Google Drive (Minsanan)", value=True)
             mb_c1, mb_c2 = st.columns([1.6, 1.2])
             with mb_c1:
-                m_reg_submit = st.form_submit_button("Register & Encode Baptism to Google Drive", type="primary", use_container_width=True)
+                m_reg_submit = st.form_submit_button("📤 Register, Auto-Submit Template & Encode to Google Drive (Minsanan)", type="primary", use_container_width=True)
             with mb_c2:
                 m_reg_preview = st.form_submit_button("👁️ Preview Certificate sa Napiling Template Bago I-save", use_container_width=True)
 
@@ -1940,6 +2068,28 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
                         uf.getvalue(), uf.name, uf.type or "image/jpeg", document_mode=True
                     )
                     img_list.append({"bytes": _eb, "filename": _en, "mime_type": _em})
+                _m_sig_b_sub = _m_form_sig_up.getvalue() if _m_form_sig_up is not None else b""
+                _m_sig_t_sub = str(_m_form_sig_txt or payload.get("Officiating Priest") or payload.get("Cura Parocco") or "").strip()
+                if auto_gen_cert_drive and str(payload.get("Name of the Child") or "").strip():
+                    try:
+                        _m_child_slug = _safe_bap_slug(payload.get("Name of the Child"), "New_Baptism")
+                        _m_auto_tpl_pdf = render_baptismal_certificate_pdf(
+                            record=payload,
+                            certificate_id=f"CERT-{_m_child_slug}",
+                            issuance_date=datetime.now().strftime("%Y-%m-%d"),
+                            orientation=sel_m_new_orient,
+                            template_key=sel_m_new_tpl,
+                            signature_image_bytes=_m_sig_b_sub,
+                            signature_text=_m_sig_t_sub,
+                        )
+                        if isinstance(_m_auto_tpl_pdf, (bytes, bytearray)) and len(_m_auto_tpl_pdf) > 0:
+                            img_list.append({
+                                "bytes": bytes(_m_auto_tpl_pdf),
+                                "filename": f"Official_2027_Baptismal_Template_{_m_child_slug}.pdf",
+                                "mime_type": "application/pdf",
+                            })
+                    except Exception:
+                        pass
                 try:
                     res = reg_svc.register_new_baptism(account_id, payload, uploaded_images=img_list, sync_to_drive_excel=sync_drive)
                     _res_rid = str((res or {}).get("record_id") or "")
@@ -1956,7 +2106,13 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
                         )
                     try:
                         _nb_rows = svc["db"].fetch_all(
-                            "SELECT record_id, payload_json, created_at FROM new_baptism_registrations ORDER BY created_at DESC LIMIT 500"
+                            """
+                            SELECT record_id, payload_json, created_at
+                            FROM new_baptism_registrations
+                            WHERE UPPER(COALESCE(verification_status, '')) = 'APPROVED'
+                              AND UPPER(COALESCE(workbook_update_status, '')) = 'SYNCED'
+                            ORDER BY created_at DESC LIMIT 500
+                            """
                         )
                         _nb_dicts = []
                         for _nr in (_nb_rows or []):
@@ -1996,10 +2152,18 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
                         "_generated_cert": _safe_cert_meta,
                     }
                     _cert_id_msg = _safe_cert_meta.get("certificate_id", "")
-                    st.success(
-                        f"✅ Registered! Record ID: `{_res_rid}` • Parish: `{_res_parish}` • Worksheet: `{_res_ws}`"
-                        + (f" • Certificate ID: `{_cert_id_msg}`" if _cert_id_msg else "")
-                    )
+                    _res_wb_st = str((res or {}).get("workbook_update_status") or "")
+                    _res_ver_st = str((res or {}).get("verification_status") or "")
+                    if _res_ver_st == "Approved" and (_res_wb_st == "SYNCED" or not sync_drive):
+                        st.success(
+                            f"✅ Registered & Encoded! Record ID: `{_res_rid}` • Parish: `{_res_parish}` • Worksheet: `{_res_ws}`"
+                            + (f" • Certificate ID: `{_cert_id_msg}`" if _cert_id_msg else "")
+                        )
+                    else:
+                        st.warning(
+                            f"⚠️ Na-stage ang `{_res_rid}` ngunit hindi pa ito kasama sa Official Records dahil hindi pa na-encode sa Google Drive (`{_res_wb_st}`). "
+                            f"I-verify ang Google Drive Token sa App Settings at i-confirm sa Tab 4 (Parish Submissions)."
+                        )
                 except Exception as ex:
                     st.error(redact_sensitive_text(ex))
 
@@ -2363,6 +2527,79 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
                 if st.button("🧹 Linisin ang Local App Storage (Clear Pushed File Blobs & Local Backups)", use_container_width=True, key="bap_clean_local_storage_btn"):
                     clean_res = svc["backup"].cleanup_local_sacramental_storage()
                     st.success(f"✅ Nalinis na ang local storage ({clean_res['pruned_backups']} backups pruned, {clean_res['removed_local_files']} temp files removed)!")
+                _chk_clr_bap_test = st.checkbox(
+                    "⚠️ Kumpirmahin: Burahin lahat ng New Baptism Test Uploads, Pending Submissions & Requests (Hindi gagalawin ang Historical BOOK 1–9)",
+                    value=False,
+                    key="chk_confirm_clear_bap_test_uploads",
+                )
+                _chk_clr_drv_test = st.checkbox(
+                    "☁️ Isama rin sa paglilinis ang mga na-upload na test files sa Google Drive (`NEW BAPTISM IMAGES/2027`, `GENERATED CERTIFICATES/2027`, at `NEW_BAPTIZED_RECORDS_2027.xlsx` — Hindi gagalawin ang BOOK 1–9)",
+                    value=False,
+                    key="chk_confirm_clear_bap_drive_test_uploads",
+                )
+                if st.button(
+                    "🗑️ Burahin Lahat ng Test Baptismal Uploads & Pending Queue (Reset to Clean)",
+                    use_container_width=True,
+                    disabled=(not _chk_clr_bap_test),
+                    key="btn_clear_all_bap_test_uploads",
+                ):
+                    _trashed_drv_cnt = 0
+                    if _chk_clr_drv_test and drive_mgr is not None and drive_mgr.is_connected():
+                        try:
+                            _drv_rows = svc["db"].fetch_all(
+                                "SELECT drive_file_id FROM drive_file_mappings WHERE COALESCE(drive_file_id, '') != ''"
+                            )
+                            _cert_rows = svc["db"].fetch_all(
+                                "SELECT drive_file_id FROM generated_certificates WHERE COALESCE(drive_file_id, '') != ''"
+                            )
+                            _fids_to_trash = {
+                                str(r.get("drive_file_id") or "").strip()
+                                for r in ((_drv_rows or []) + (_cert_rows or []))
+                                if str(r.get("drive_file_id") or "").strip()
+                            }
+                            for _tfid in _fids_to_trash:
+                                try:
+                                    if drive_mgr.trash_file(_tfid):
+                                        _trashed_drv_cnt += 1
+                                except Exception:
+                                    pass
+                            _root_f = str(drive_mgr.config.get("root_folder_id") or "").strip()
+                            if _root_f:
+                                for _rf_item in (drive_mgr.search_files_in_folder(_root_f, ["NEW_BAPTIZED_RECORDS_2027.xlsx"], page_size=5) or []):
+                                    if str(_rf_item.get("name") or "") == "NEW_BAPTIZED_RECORDS_2027.xlsx":
+                                        try:
+                                            if drive_mgr.trash_file(str(_rf_item.get("id") or "")):
+                                                _trashed_drv_cnt += 1
+                                        except Exception:
+                                            pass
+                        except Exception:
+                            pass
+                    for _t_rm in (
+                        "new_baptism_registrations",
+                        "staged_registration_files",
+                        "certificate_requests",
+                        "generated_certificates",
+                        "drive_file_mappings",
+                        "workbook_update_logs",
+                        "temporary_access_grants",
+                        "generated_marriage_certificates",
+                    ):
+                        try:
+                            svc["db"].execute(f"DELETE FROM {_t_rm}")
+                        except Exception:
+                            pass
+                    try:
+                        svc["db"].execute("DELETE FROM marriage_records WHERE source_type = 'NEW_REGISTRATION'")
+                    except Exception:
+                        pass
+                    st.session_state.pop("_m_new_bap_preview_payload", None)
+                    st.session_state.pop("_p_new_bap_live_preview_payload", None)
+                    st.session_state.pop("_active_printable_cert", None)
+                    st.success(
+                        "✅ Malinis na! Nabura na lahat ng test Baptismal uploads, pending queue, at generated test certificates"
+                        + (f" (+ {_trashed_drv_cnt} test file(s) moved to Google Drive Trash)." if _trashed_drv_cnt else ".")
+                    )
+                    st.rerun()
             st.divider()
             st.markdown("##### D. Record Synchronization")
             st.markdown(

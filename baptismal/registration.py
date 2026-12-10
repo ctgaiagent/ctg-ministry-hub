@@ -374,13 +374,16 @@ class RegistrationService:
             uploaded_drive_ids, workbook_status = self._push_images_and_encode_to_drive(
                 actor_account_id, record_id, bap_year, ws_name, clean_payload, validated_imgs
             )
+            if workbook_status != "SYNCED":
+                ver_status = "Pending Verification"
             self.db.execute(
                 """
                 UPDATE new_baptism_registrations
-                SET upload_status = %s, workbook_update_status = %s, updated_at = %s
+                SET verification_status = %s, upload_status = %s, workbook_update_status = %s, updated_at = %s
                 WHERE record_id = %s
                 """,
                 (
+                    ver_status,
                     "UPLOADED" if uploaded_drive_ids else ("NONE" if not validated_imgs else "PENDING"),
                     workbook_status,
                     datetime.now(timezone.utc).isoformat(),
@@ -450,18 +453,31 @@ class RegistrationService:
 
         now_iso = datetime.now(timezone.utc).isoformat()
         up_st = "UPLOADED" if uploaded_ids else ("NONE" if not staged_files else row.get("upload_status", "STAGED"))
+        # Strict rule: When live Google Drive encoding is required (sync_to_drive=True),
+        # NEVER mark as Approved until the record is actually encoded ('SYNCED') in Google Drive!
+        drive_encoding_required_and_failed = bool(sync_to_drive and wb_status != "SYNCED")
+        final_ver_status = "Pending Verification" if drive_encoding_required_and_failed else "Approved"
+        final_notes = (
+            notes.strip()
+            or (
+                "Google Drive encoding failed — nananatiling Pending Verification hangga't hindi pa nae-encode sa Google Drive."
+                if drive_encoding_required_and_failed
+                else "Confirmed and encoded to Google Drive by Master Admin."
+            )
+        )
         self.db.execute(
             """
             UPDATE new_baptism_registrations
-            SET verification_status = 'Approved', verified_by = %s, verified_at = %s,
+            SET verification_status = %s, verified_by = %s, verified_at = %s,
                 verification_notes = %s, upload_status = %s, workbook_update_status = %s,
                 updated_at = %s
             WHERE record_id = %s
             """,
             (
-                admin_account_id,
-                now_iso,
-                notes.strip() or "Confirmed and encoded to Google Drive by Master Admin.",
+                final_ver_status,
+                admin_account_id if final_ver_status == "Approved" else None,
+                now_iso if final_ver_status == "Approved" else None,
+                final_notes,
                 up_st,
                 wb_status,
                 now_iso,
@@ -470,15 +486,15 @@ class RegistrationService:
         )
         self.audit.log_event(
             admin_account_id,
-            "SUBMISSION_CONFIRMED_AND_ENCODED_TO_DRIVE",
-            "SUCCESS",
+            "SUBMISSION_CONFIRMED_AND_ENCODED_TO_DRIVE" if final_ver_status == "Approved" else "SUBMISSION_DRIVE_ENCODE_FAILED",
+            "SUCCESS" if final_ver_status == "Approved" else "FAILURE",
             related_record_id=record_id,
             metadata={"parish": row["parish"], "workbook_status": wb_status, "uploaded_files": len(uploaded_ids)},
         )
         return {
             "record_id": record_id,
             "parish": row["parish"],
-            "verification_status": "Approved",
+            "verification_status": final_ver_status,
             "uploaded_drive_file_ids": uploaded_ids,
             "workbook_update_status": wb_status,
         }

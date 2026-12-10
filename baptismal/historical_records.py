@@ -267,7 +267,13 @@ class HistoricalRecordsService:
         if int(page) == 1:
             try:
                 new_rows = self.db.fetch_all(
-                    "SELECT record_id, parish, payload_json FROM new_baptism_registrations ORDER BY created_at DESC LIMIT 200"
+                    """
+                    SELECT record_id, parish, payload_json
+                    FROM new_baptism_registrations
+                    WHERE UPPER(COALESCE(verification_status, '')) = 'APPROVED'
+                      AND UPPER(COALESCE(workbook_update_status, '')) = 'SYNCED'
+                    ORDER BY created_at DESC LIMIT 200
+                    """
                 )
                 for nr in new_rows or []:
                     np_str = str(nr.get("parish") or "").lower()
@@ -341,7 +347,16 @@ class HistoricalRecordsService:
         )
         matched_imgs = int((self.db.fetch_one("SELECT COUNT(*) AS c FROM historical_image_associations WHERE match_status = 'CONFIRMED'") or {}).get("c", 0))
         unmatched_imgs = int((self.db.fetch_one("SELECT COUNT(*) AS c FROM historical_image_associations WHERE match_status != 'CONFIRMED'") or {}).get("c", 0))
-        new_regs = int((self.db.fetch_one(f"SELECT COUNT(*) AS c FROM new_baptism_registrations WHERE {hk_excl}") or {}).get("c", 0))
+        new_regs = int((self.db.fetch_one(
+            f"SELECT COUNT(*) AS c FROM new_baptism_registrations WHERE {hk_excl} "
+            "AND UPPER(COALESCE(verification_status, '')) = 'APPROVED' "
+            "AND UPPER(COALESCE(workbook_update_status, '')) = 'SYNCED'"
+        ) or {}).get("c", 0))
+        pending_subs = int((self.db.fetch_one(
+            f"SELECT COUNT(*) AS c FROM new_baptism_registrations WHERE {hk_excl} "
+            "AND (UPPER(COALESCE(verification_status, '')) != 'APPROVED' "
+            "OR UPPER(COALESCE(workbook_update_status, '')) != 'SYNCED')"
+        ) or {}).get("c", 0))
         gen_certs = int((self.db.fetch_one("SELECT COUNT(*) AS c FROM generated_certificates") or {}).get("c", 0))
         pending_reqs = int((self.db.fetch_one("SELECT COUNT(*) AS c FROM certificate_requests WHERE UPPER(status) IN ('PENDING', 'UNDER REVIEW', 'ADDITIONAL INFORMATION REQUIRED')") or {}).get("c", 0))
 
@@ -353,6 +368,7 @@ class HistoricalRecordsService:
             "matched_images": matched_imgs,
             "unmatched_images": unmatched_imgs,
             "new_registrations": new_regs,
+            "pending_submissions": pending_subs,
             "generated_certificates": gen_certs,
             "pending_requests": pending_reqs,
         }

@@ -1,5 +1,5 @@
 # pyright: reportUnusedVariable=false, reportUnusedImport=false, reportUnusedFunction=false, reportUnusedClass=false, reportUnreachable=false, reportGeneralTypeIssues=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportOptionalCall=false, reportOptionalIterable=false, reportOptionalContextManager=false, reportOptionalOperand=false, reportArgumentType=false, reportAssignmentType=false, reportReturnType=false, reportIndexIssue=false, reportOperatorIssue=false, reportCallIssue=false, reportAttributeAccessIssue=false, reportMissingImports=false, reportMissingModuleSource=false
-CTG_BUILD_RELEASE_VERSION = "v37_FINAL_2027_fix26"
+CTG_BUILD_RELEASE_VERSION = "v37_FINAL_2027_fix30"
 """
 ================================================================================
 ⛪ CHURCH OF THE TEMPLE OF GOD (CTG) — MINISTRY OPERATIONS & MONITORING HUB
@@ -1120,7 +1120,6 @@ def apply_dynamic_app_styles():
             opacity: 1 !important;
             transition: none !important;
         }}
-        [data-testid="stStatusWidget"],
         [data-testid="stSkeleton"],
         .stSkeleton {{
             display: none !important;
@@ -10136,7 +10135,6 @@ if not st.session_state.authenticated:
         <style>
         section[data-testid="stSidebar"],
         [data-testid="collapsedControl"],
-        [data-testid="stStatusWidget"],
         [data-testid="stSkeleton"] {
             display: none !important;
         }
@@ -17025,9 +17023,44 @@ def _ensure_v37_rev39_outreach_sigs_restored_once() -> None:
     except Exception:
         pass
 
+def _ensure_v37_fix28_clean_test_uploads_once() -> None:
+    """One-time fix29 clean reset of all test uploads, test notifications, chat & temp queues (keeps Census, BOOK 1-9 & Drive Links intact)."""
+    if os.path.basename(str(LOCAL_WEEKLY_REPORTS_DB)) != "ctg_weekly_monitoring_records.json":
+        return
+    try:
+        _flag_f29 = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".ctg_ops_fix30_test_cleared")
+        if not os.path.exists(_flag_f29):
+            reset_all_parish_operations_and_reports_records(mark_config_flag=True)
+            for _tmp_dir in ("pending_drive_uploads", "uploaded_pwr_files", "baptismal_backups"):
+                if os.path.exists(_tmp_dir):
+                    import glob as _g_f29
+                    for _pf in _g_f29.glob(os.path.join(_tmp_dir, "*")):
+                        if os.path.isfile(_pf):
+                            try:
+                                os.remove(_pf)
+                            except Exception:
+                                pass
+            if os.path.exists(LOCAL_CHAT_FILE):
+                try:
+                    with open(LOCAL_CHAT_FILE, "w", encoding="utf-8") as _cf:
+                        _cf.write("[]")
+                except Exception:
+                    pass
+            if os.path.exists(LOCAL_SECURITY_AUDIT_LOG_FILE):
+                try:
+                    with open(LOCAL_SECURITY_AUDIT_LOG_FILE, "w", encoding="utf-8") as _af:
+                        _af.write("[]")
+                except Exception:
+                    pass
+            with open(_flag_f29, "w", encoding="utf-8") as _ff:
+                _ff.write("cleared_fix30")
+    except Exception:
+        pass
+
 if not getattr(sys, "_ctg_startup_ops_reset_checked", False):
     _ensure_v37_rev38_parish_operations_clean_reset_once()
     _ensure_v37_rev39_outreach_sigs_restored_once()
+    _ensure_v37_fix28_clean_test_uploads_once()
     sys._ctg_startup_ops_reset_checked = True
 
 def resolve_display_week_date(rec: dict, month_name: str, week_label: str, year_val: int = 2027) -> str:
@@ -22926,23 +22959,34 @@ def _perform_clean_user_logout() -> None:
 
 
 def _refresh_live_app_data_preserving_state() -> None:
-    """Refreshes live Excel/Notion/Chat data without clearing auth or resetting the user's current page/form state."""
-    try:
-        load_internal_chat_messages(sync_cloud=True)
-    except Exception:
-        pass
-    try:
-        fetch_live_excel_bytes(ACTIVE_SPREADSHEET_URL, force_cloud=True)
-    except Exception:
-        pass
-    try:
-        load_complete_parish_members.clear()
-    except Exception:
-        pass
-    try:
-        load_weekly_monitoring_records.clear()
-    except Exception:
-        pass
+    """Refreshes live Excel/Drive/Chat/Dashboard caches smoothly without clearing login or active form state."""
+    with st.spinner("Nire-refresh ang CTG Ministry Hub..."):
+        try:
+            _GLOBAL_PARISH_MEMBERS_MEMO.clear()
+            _GLOBAL_WEEKLY_REPORTS_MEMO["sig"] = ""
+            _GLOBAL_WEEKLY_REPORTS_MEMO["db"] = None
+            _SAVED_CONFIG_DISK_MEMO["sig"] = None
+            _LIVE_NOTIFS_DISK_MEMO["sig"] = None
+            _PWR_CONSOLIDATION_MEMO.clear()
+            st.session_state.pop("_ctg_dash_metrics_memo", None)
+            st.session_state.pop("_vis_inact_last_sync_sig", None)
+        except Exception:
+            pass
+        try:
+            load_internal_chat_messages(sync_cloud=True)
+        except Exception:
+            pass
+        try:
+            if is_census_drive_configured(ACTIVE_SPREADSHEET_URL):
+                fetch_live_excel_bytes(ACTIVE_SPREADSHEET_URL, force_cloud=True)
+        except Exception:
+            pass
+        try:
+            st.cache_data.clear()
+        except Exception:
+            pass
+        st.session_state["_ctg_last_manual_refresh_ts"] = get_philippine_datetime_str()
+        st.toast("✅ Na-refresh na ang live data ng CTG Ministry Hub!")
 
 
 inject_enterprise_theme_css()
@@ -30468,47 +30512,150 @@ elif app_mode == "🛠️ App Settings":
                 g_csec = st.session_state.custom_secrets.get("GMAIL_CLIENT_SECRET", GMAIL_CLIENT_SECRET)
                 if g_cid and g_csec:
                     with st.expander("🔓 One-Click Google Drive + Gmail Token Generator (Fix 403 Error)", expanded=True):
-                        st.caption("Kung nagkakaroon ng '403 Insufficient Authentication Scopes' sa Google Drive upload, gamitin ito upang makagawa ng Refresh Token na may buong Google Drive + Gmail permission:")
+                        st.caption("Kung nagkakaroon ng '403 Insufficient Authentication Scopes' sa Google Drive upload, gamitin ito upang makagawa ng Refresh Token na may buong Google Drive + Google Sheets + Gmail permission:")
                         try:
-                            oauth_scopes = "https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/gmail.send"
+                            oauth_scopes = (
+                                "https://www.googleapis.com/auth/drive "
+                                "https://www.googleapis.com/auth/spreadsheets "
+                                "https://www.googleapis.com/auth/gmail.send"
+                            )
+                            _redir_presets = [
+                                "http://localhost",
+                                "http://localhost:8501",
+                                "https://developers.google.com/oauthplayground",
+                                "Custom Redirect URI...",
+                            ]
+                            _rc1, _rc2 = st.columns([1.2, 1.3])
+                            with _rc1:
+                                _sel_redir = st.selectbox(
+                                    "🔗 Redirect URI (Dapat tugma sa Authorized Redirect URI ng Google Cloud OAuth Client mo):",
+                                    _redir_presets,
+                                    index=0,
+                                    key="oauth_tok_redir_preset",
+                                )
+                            with _rc2:
+                                if _sel_redir == "Custom Redirect URI...":
+                                    _active_redir_uri = st.text_input(
+                                        "Custom Redirect URI:",
+                                        value="http://localhost:8080",
+                                        key="oauth_tok_custom_redir",
+                                    ).strip()
+                                else:
+                                    _active_redir_uri = _sel_redir
+                                    st.text_input("Active Redirect URI:", value=_active_redir_uri, disabled=True, key="oauth_tok_active_redir_ro")
+
                             auth_params = {
                                 "client_id": g_cid.strip(),
-                                "redirect_uri": "http://localhost",
+                                "redirect_uri": _active_redir_uri,
                                 "response_type": "code",
                                 "scope": oauth_scopes,
                                 "access_type": "offline",
-                                "prompt": "consent"
+                                "include_granted_scopes": "true",
+                                "prompt": "consent",
                             }
                             auth_url = "https://accounts.google.com/o/oauth2/v2/auth?" + urllib.parse.urlencode(auth_params)
-                            st.markdown(f"**Step 1:** [👉 Pindutin Ito upang Pahintulutan ang Google Drive at Gmail]({auth_url})")
-                            auth_code_in = st.text_input("Step 2: Pagkatapos mag-Allow, kopyahin ang buong `http://localhost/?code=...` URL mula sa address bar at i-paste dito:").strip()
-                            if st.button("🔑 Kunin at I-save ang Bagong Google Drive Refresh Token", type="primary"):
-                                clean_code = auth_code_in
-                                if "code=" in clean_code:
-                                    clean_code = urllib.parse.unquote(re.search(r"code=([^&]+)", clean_code).group(1))
-                                token_res = requests.post(
-                                    "https://oauth2.googleapis.com/token",
-                                    data={
-                                        "code": clean_code,
-                                        "client_id": g_cid.strip(),
-                                        "client_secret": g_csec.strip(),
-                                        "redirect_uri": "http://localhost",
-                                        "grant_type": "authorization_code"
-                                    },
-                                    timeout=20
-                                )
-                                token_json = token_res.json()
-                                new_rt = token_json.get("refresh_token", "")
-                                if new_rt:
-                                    persist_drive_refresh_token_everywhere(new_rt, g_cid.strip(), g_csec.strip())
-                                    ok_fl_s, msg_fl_s = flush_all_pending_drive_uploads_and_excel(ACTIVE_SPREADSHEET_URL)
-                                    st.success(f"✅ Matagumpay na nakuha at na-save ang bagong Google Drive + Gmail Refresh Token! ({msg_fl_s})")
-                                    st.info("📌 **MAHALAGA PARA SA STREAMLIT CLOUD:** Kopyahin ang linya sa ibaba at i-paste sa iyong **Streamlit Cloud Dashboard → App Settings → Secrets** (palitan ang lumang `GMAIL_REFRESH_TOKEN`) upang hindi na mawala ang Google Drive access kahit mag-restart ang app:")
-                                    st.code(f'GMAIL_REFRESH_TOKEN = "{new_rt}"', language="toml")
+                            st.markdown(
+                                f"**Step 1:** [👉 Pindutin Ito upang Pahintulutan ang Google Drive, Sheets at Gmail]({auth_url})  \n"
+                                f"<span style='font-size:0.78rem;color:#AAB7CA;'>Tip: Pagkatapos mag-click ng <b>Allow</b>, kahit lumabas ang <i>This site can't be reached (localhost)</i>, normal iyon — kopyahin lang ang buong URL sa address bar (<code>http://localhost/?code=...</code>) at i-paste sa Step 2.</span>",
+                                unsafe_allow_html=True,
+                            )
+                            auth_code_in = st.text_input(
+                                "Step 2: I-paste ang buong callback URL (`http://localhost/?code=...`) o ang mismong authorization code dito:",
+                                placeholder="Hal. http://localhost/?code=4/0A...&scope=https://www.googleapis.com/auth/drive...",
+                                key="oauth_tok_code_input",
+                            ).strip()
+                            if st.button("🔑 Kunin at I-save ang Bagong Google Drive + Gmail Refresh Token", type="primary", key="btn_exchange_oauth_rt"):
+                                if not auth_code_in:
+                                    st.warning("⚠️ Mangyaring pindutin muna ang Step 1 link, mag-Allow, at i-paste ang callback URL o code sa Step 2 bago pindutin ito.")
                                 else:
-                                    st.error(f"Hindi nakuha ang refresh_token: {token_json}")
+                                    with st.spinner("Kinukuha at bine-verify ang bagong Google Drive + Gmail Refresh Token..."):
+                                        clean_code = auth_code_in.strip()
+                                        detected_redir = _active_redir_uri
+                                        if clean_code.startswith(("http://", "https://")):
+                                            parsed_cb = urllib.parse.urlparse(clean_code)
+                                            qs_map = urllib.parse.parse_qs(parsed_cb.query)
+                                            if qs_map.get("error"):
+                                                st.error(f"❌ Google OAuth Error: `{qs_map['error'][0]}` — subukan ulit ang Step 1.")
+                                                clean_code = ""
+                                            elif qs_map.get("code"):
+                                                clean_code = qs_map["code"][0].strip()
+                                                cb_path = parsed_cb.path.rstrip("/")
+                                                detected_redir = f"{parsed_cb.scheme}://{parsed_cb.netloc}{cb_path}" if cb_path else f"{parsed_cb.scheme}://{parsed_cb.netloc}"
+                                        elif "code=" in clean_code:
+                                            m_cd = re.search(r"code=([^&#\s]+)", clean_code)
+                                            if m_cd:
+                                                clean_code = urllib.parse.unquote(m_cd.group(1)).strip()
+
+                                        if clean_code:
+                                            token_json: dict[str, Any] = {}
+                                            tried_redirs = [detected_redir]
+                                            for r_fb in (_active_redir_uri, "http://localhost", "http://localhost:8501", "https://developers.google.com/oauthplayground"):
+                                                if r_fb and r_fb not in tried_redirs:
+                                                    tried_redirs.append(r_fb)
+                                            for r_try in tried_redirs:
+                                                token_res = requests.post(
+                                                    "https://oauth2.googleapis.com/token",
+                                                    data={
+                                                        "code": clean_code,
+                                                        "client_id": g_cid.strip(),
+                                                        "client_secret": g_csec.strip(),
+                                                        "redirect_uri": r_try,
+                                                        "grant_type": "authorization_code",
+                                                    },
+                                                    timeout=20,
+                                                )
+                                                token_json = token_res.json()
+                                                if token_json.get("refresh_token") or token_json.get("error") != "redirect_uri_mismatch":
+                                                    break
+
+                                            new_rt = str(token_json.get("refresh_token") or "").strip()
+                                            granted_scopes = str(token_json.get("scope") or "")
+                                            if new_rt:
+                                                persist_drive_refresh_token_everywhere(new_rt, g_cid.strip(), g_csec.strip())
+                                                # Verify live Drive API access immediately with the new token
+                                                drive_verified_email = ""
+                                                try:
+                                                    _test_creds = Credentials(
+                                                        token=token_json.get("access_token"),
+                                                        refresh_token=new_rt,
+                                                        token_uri="https://oauth2.googleapis.com/token",
+                                                        client_id=g_cid.strip(),
+                                                        client_secret=g_csec.strip(),
+                                                    )
+                                                    _test_drv = build("drive", "v3", credentials=_test_creds, cache_discovery=False)
+                                                    _about = _test_drv.about().get(fields="user(emailAddress)").execute()
+                                                    drive_verified_email = str((_about.get("user") or {}).get("emailAddress") or "")
+                                                    _mark_token_as_verified_drive_working(new_rt)
+                                                except Exception:
+                                                    pass
+                                                ok_fl_s, msg_fl_s = flush_all_pending_drive_uploads_and_excel(ACTIVE_SPREADSHEET_URL)
+                                                has_drv_scope = ("auth/drive" in granted_scopes) or bool(drive_verified_email)
+                                                st.success(
+                                                    f"✅ Matagumpay na nakuha at na-save ang bagong Refresh Token!"
+                                                    + (f" (Verified Google Drive Account: `{drive_verified_email}`)" if drive_verified_email else "")
+                                                    + f" • {msg_fl_s}"
+                                                )
+                                                if not has_drv_scope:
+                                                    st.warning("⚠️ Babala: Hindi nakita ang `auth/drive` scope sa binigay ng Google. Siguraduhing naka-check lahat ng permission boxes sa Google consent screen.")
+                                                st.info(
+                                                    "📌 **MAHALAGA PARA SA STREAMLIT CLOUD:** Kopyahin ang dalawang linya sa ibaba at i-paste sa iyong "
+                                                    "**Streamlit Cloud Dashboard → App Settings → Secrets** upang permanenteng naka-save ang Google Drive + Gmail access kahit mag-reboot ang app:"
+                                                )
+                                                st.code(
+                                                    f'GMAIL_REFRESH_TOKEN = "{new_rt}"\nGOOGLE_DRIVE_REFRESH_TOKEN = "{new_rt}"',
+                                                    language="toml",
+                                                )
+                                            else:
+                                                err_code = str(token_json.get("error") or "unknown_error")
+                                                err_desc = str(token_json.get("error_description") or token_json)
+                                                if err_code == "invalid_grant":
+                                                    st.error("❌ Nag-expire na o nagamit na ang authorization code (`invalid_grant`). Pindutin ulit ang **Step 1** link para kumuha ng bagong code at i-paste agad.")
+                                                elif err_code == "redirect_uri_mismatch":
+                                                    st.error("❌ Hindi tugma ang Redirect URI (`redirect_uri_mismatch`). Piliin ang eksaktong Redirect URI na naka-register sa Google Cloud Console → Credentials → OAuth Client ID mo.")
+                                                else:
+                                                    st.error(f"❌ Hindi nakuha ang Refresh Token ({err_code}): {err_desc}")
                         except Exception as ex:
-                            st.caption(f"OAuth Helper Notice: {str(ex)}")
+                            st.error(f"⚠️ OAuth Helper Error: {str(ex)}")
 
                 with st.form("set_form"):
                     ng = st.text_input("GEMINI_API_KEY", value=st.session_state.custom_secrets.get("GEMINI_API_KEY", ""), type="password")
