@@ -4587,6 +4587,14 @@ def get_or_create_parish_subfolder(service, parent_folder_id: str, parish_name: 
     return valid_parent_id or ""
 
 def upload_file_to_google_drive(file_bytes, filename, mime_type="image/jpeg", parent_folder_url="", parish_name="", month_name=""):
+    try:
+        from templates.image_enhancer import enhance_uploaded_image_for_drive, is_image_upload
+        if file_bytes and is_image_upload(filename, mime_type):
+            file_bytes, filename, mime_type, _ = enhance_uploaded_image_for_drive(
+                file_bytes, filename, mime_type, document_mode=True
+            )
+    except Exception:
+        pass
     service = get_google_drive_service()
     if service is None:
         return None, "Error: Kulang ang Google Drive/Gmail credentials sa App Settings."
@@ -27204,10 +27212,10 @@ elif app_mode in ["🤝 Church CRM: Visitors & Members", "🤝 Notion CRM (Visit
         "🤝 Church CRM: Visitors & Members",
         "Auto-synced sa Google Drive / Google Forms (First-Time Visitors, Returning Visitors, Active Members, Indoctrination)."
     )
-    st.markdown(f"📝 **[Buksan ang Church CRM Google Form]({DEFAULT_GDRIVE_CRM_FORM_URL})** &nbsp;|&nbsp; ☁️ *Auto-connected sa Google Drive Responses Sheet*")
-
     cur_crm_url = _get_saved_gdrive_form_url("GDRIVE_CRM_FORM_SHEET_URL", GDRIVE_CRM_FORM_SHEET_URL)
     is_master_crm = (st.session_state.user_role == "Master Admin")
+    if is_master_crm:
+        st.markdown(f"📝 **[Buksan ang Church CRM Google Form]({DEFAULT_GDRIVE_CRM_FORM_URL})** &nbsp;|&nbsp; ☁️ *Auto-connected sa Google Drive Responses Sheet*")
 
     with st.expander("🔗 Google Drive / Google Form Sheet Connection (Form 1: Church CRM — Branching Sections)", expanded=(not cur_crm_url and df_crm_global.empty)):
         if is_master_crm:
@@ -30375,6 +30383,7 @@ elif app_mode == "🛠️ App Settings":
                             key="settings_sacramental_direct_files_uploader",
                         )
                         if sac_uploaded_files:
+                            st.caption("✨ *Auto-Image Fixer Aktibo: Awtomatikong inaayos ang rotation, linaw, at sukat ng mga larawan bago i-save sa Google Drive.*")
                             if st.button(
                                 f"☁️ I-upload Ngayon ang {len(sac_uploaded_files)} File(s) Direkta sa Google Drive (Zero Local Disk Storage)",
                                 type="primary",

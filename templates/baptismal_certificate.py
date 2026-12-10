@@ -49,30 +49,35 @@ _BG_LANDSCAPE_PATH = os.path.join(_BASE_DIR, "templates", "assets", "baptismal_2
 
 
 _BUNDLED_FONTS_DIR = os.path.join(_BASE_DIR, "templates", "fonts")
+_CWD_FONTS_DIR = os.path.join(os.getcwd(), "templates", "fonts")
 
 
 def _load_serif(size: int, bold: bool = False, italic: bool = False) -> ImageFont.FreeTypeFont:
     if bold and italic:
         candidates = [
             os.path.join(_BUNDLED_FONTS_DIR, "LiberationSerif-BoldItalic.ttf"),
+            os.path.join(_CWD_FONTS_DIR, "LiberationSerif-BoldItalic.ttf"),
             "/usr/share/fonts/truetype/liberation/LiberationSerif-BoldItalic.ttf",
             "/usr/share/fonts/truetype/dejavu/DejaVuSerif-BoldItalic.ttf",
         ]
     elif bold:
         candidates = [
             os.path.join(_BUNDLED_FONTS_DIR, "LiberationSerif-Bold.ttf"),
+            os.path.join(_CWD_FONTS_DIR, "LiberationSerif-Bold.ttf"),
             "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf",
             "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf",
         ]
     elif italic:
         candidates = [
             os.path.join(_BUNDLED_FONTS_DIR, "LiberationSerif-Italic.ttf"),
+            os.path.join(_CWD_FONTS_DIR, "LiberationSerif-Italic.ttf"),
             "/usr/share/fonts/truetype/liberation/LiberationSerif-Italic.ttf",
             "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Italic.ttf",
         ]
     else:
         candidates = [
             os.path.join(_BUNDLED_FONTS_DIR, "LiberationSerif-Regular.ttf"),
+            os.path.join(_CWD_FONTS_DIR, "LiberationSerif-Regular.ttf"),
             "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
             "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
         ]
@@ -92,12 +97,14 @@ def _load_sans(size: int, bold: bool = False) -> ImageFont.FreeTypeFont:
     candidates = (
         [
             os.path.join(_BUNDLED_FONTS_DIR, "LiberationSerif-Bold.ttf"),
+            os.path.join(_CWD_FONTS_DIR, "LiberationSerif-Bold.ttf"),
             "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
             "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
         ]
         if bold
         else [
             os.path.join(_BUNDLED_FONTS_DIR, "LiberationSerif-Regular.ttf"),
+            os.path.join(_CWD_FONTS_DIR, "LiberationSerif-Regular.ttf"),
             "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
             "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
         ]
@@ -280,7 +287,7 @@ def _render_2027_certificate_pil_image(
     dark = (18, 22, 32, 255)
 
     # 1. Centered Child Full Name above gold divider line (Matches Official Example PDF 1UorYZ0-ldHMETq7rx7qyAo_bYaP7Il3A)
-    f_banner = _load_serif(60 if len(child_name) <= 28 else 46, bold=True)
+    f_banner = _load_serif(64 if len(child_name) <= 28 else 48, bold=True)
     if child_name:
         dr.text((W // 2, 548), child_name.upper(), fill=navy, font=f_banner, anchor="mm")
 
@@ -291,7 +298,7 @@ def _render_2027_certificate_pil_image(
         if not txt:
             return
         max_w = max(120, max_x - x)
-        base_sz = 42 if len(txt) <= med_chars else (36 if len(txt) <= max_chars else 32)
+        base_sz = 44 if len(txt) <= med_chars else (38 if len(txt) <= max_chars else 34)
         fnt = _load_serif(base_sz, bold=False)
         cur_sz = base_sz
         while cur_sz > 20 and dr.textlength(txt, font=fnt) > max_w:

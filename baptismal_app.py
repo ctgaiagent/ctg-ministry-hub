@@ -36,6 +36,7 @@ from baptismal.authorization import AuthorizationService
 from baptismal.backup_manager import BackupManager
 from baptismal.certificates import CertificateService
 from baptismal.ai_encoder import build_new_baptized_excel_bytes, extract_baptism_fields_with_ai
+from templates.image_enhancer import enhance_uploaded_image_for_drive, is_image_upload
 from templates.baptismal_certificate import (
     OFFICIAL_2027_TEMPLATE_DRIVE_LINKS,
     OFFICIAL_BAPTISMAL_CERTIFICATE_TEMPLATES,
@@ -466,6 +467,8 @@ def _render_parish_leader_admin_dashboard(
                 type=["jpg", "jpeg", "png", "webp", "pdf"],
                 accept_multiple_files=True,
             )
+            if up_imgs:
+                st.caption("✨ *Auto-Image Fixer Aktibo: Awtomatikong inaayos ang rotation, linaw, at sukat bago i-upload sa Google Drive.*")
             f_btn_c1, f_btn_c2 = st.columns([1.6, 1.2])
             with f_btn_c1:
                 sub_new_bap_btn = st.form_submit_button("📤 Ipasa ang Bagong Baptized sa Master Admin para I-confirm at I-encode sa Google Drive", type="primary", use_container_width=True)
@@ -475,10 +478,12 @@ def _render_parish_leader_admin_dashboard(
             if prev_new_bap_btn:
                 st.session_state["_p_new_bap_live_preview_payload"] = dict(payload)
             if sub_new_bap_btn:
-                img_list = [
-                    {"bytes": uf.read(), "filename": uf.name, "mime_type": uf.type or "image/jpeg"}
-                    for uf in (up_imgs or [])
-                ]
+                img_list = []
+                for uf in (up_imgs or []):
+                    _eb, _en, _em, _ = enhance_uploaded_image_for_drive(
+                        uf.getvalue(), uf.name, uf.type or "image/jpeg", document_mode=True
+                    )
+                    img_list.append({"bytes": _eb, "filename": _en, "mime_type": _em})
                 try:
                     res = reg_svc.register_new_baptism(
                         account_id, payload, uploaded_images=img_list, sync_to_drive_excel=False
@@ -959,8 +964,10 @@ def _render_ai_new_baptism_auto_encoder(prefix_key: str, default_parish: str = "
                 key=f"{prefix_key}_ai_photo",
             )
         if st.button("✨ Auto-Fill Form gamit ang AI", type="primary", use_container_width=True, key=f"{prefix_key}_ai_run_btn"):
-            img_b = up_photo.read() if up_photo is not None else None
-            img_m = (up_photo.type or "image/jpeg") if up_photo is not None else "image/jpeg"
+            if up_photo is not None:
+                img_b, _, img_m, _ = enhance_uploaded_image_for_drive(up_photo.getvalue(), up_photo.name, up_photo.type or "image/jpeg", document_mode=True)
+            else:
+                img_b, img_m = None, "image/jpeg"
             api_k = str(st.session_state.get("gemini_api_key") or os.getenv("GEMINI_API_KEY") or "").strip()
             with st.spinner("🤖 Binabasa at ine-encode ng AI ang detalye ng bagong na-baptize..."):
                 res_ai = extract_baptism_fields_with_ai(raw_text=raw_txt, image_bytes=img_b, image_mime=img_m, api_key=api_k)
@@ -1808,6 +1815,8 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
         with st.form("new_baptism_reg_form"):
             payload = _render_pdf_order_baptism_encoding_fields("reg_f", locked_parish=None)
             up_imgs = st.file_uploader("Upload Baptismal Images (Private Drive Year Folder):", type=["jpg", "jpeg", "png", "webp"], accept_multiple_files=True)
+            if up_imgs:
+                st.caption("✨ *Auto-Image Fixer Aktibo: Awtomatikong inaayos ang rotation, linaw, at sukat bago i-upload sa Google Drive.*")
             ck_c1, ck_c2 = st.columns(2)
             with ck_c1:
                 sync_drive = st.checkbox("Direktang I-encode sa Google Drive Workbook (`NEW BAPTISMS - YYYY`)", value=True)
@@ -1822,7 +1831,12 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
             if m_reg_preview:
                 st.session_state["_m_new_bap_preview_payload"] = dict(payload)
             if m_reg_submit:
-                img_list = [{"bytes": uf.read(), "filename": uf.name, "mime_type": uf.type or "image/jpeg"} for uf in (up_imgs or [])]
+                img_list = []
+                for uf in (up_imgs or []):
+                    _eb, _en, _em, _ = enhance_uploaded_image_for_drive(
+                        uf.getvalue(), uf.name, uf.type or "image/jpeg", document_mode=True
+                    )
+                    img_list.append({"bytes": _eb, "filename": _en, "mime_type": _em})
                 try:
                     res = reg_svc.register_new_baptism(account_id, payload, uploaded_images=img_list, sync_to_drive_excel=True)
                     cert_auto_res = None
