@@ -222,7 +222,7 @@ class TestUINavigationRedesign(unittest.TestCase):
             app_src = f.read()
         app_src_no_bundle = re.sub(r'_BAPTISMAL_BUNDLE_B64\s*=\s*"[^"]+"', '_BAPTISMAL_BUNDLE_B64 = ""', app_src)
         self.assertNotIn("1s-HWF_IxwAq2mIXe5Hs6sqJMrcZPPolj", app_src_no_bundle)
-        self.assertIn("12u2EioMKV6uiujuBf_M3qCHqRGbKrQ5g", app_src_no_bundle)
+        self.assertNotIn("12u2EioMKV6uiujuBf_M3qCHqRGbKrQ5g", app_src_no_bundle.split("def _get_config_cipher_key")[0])
         self.assertIn("1MDIZBfdIGgM9gBZvG04xj2m3zJ5TCfJg", app_src_no_bundle)
         self.assertIn("1RXOTB6iA0jgcsOf1kE8wn3V8DHVduvH0", app_src_no_bundle)
         self.assertIn("CENSUS_DRIVE_FOLDER_ID", app_src_no_bundle)
@@ -1297,11 +1297,7 @@ class TestUINavigationRedesign(unittest.TestCase):
 
         with open("app.py", "r", encoding="utf-8") as f:
             app_src = f.read()
-        self.assertIn(
-            'OFFICIAL_CENSUS_MASTER_SPREADSHEET_URL = "https://docs.google.com/spreadsheets/d/12u2EioMKV6uiujuBf_M3qCHqRGbKrQ5g/edit?usp=drive_link&ouid=107511419052324683693&rtpof=true&sd=true"',
-            app_src,
-        )
-        self.assertIn('CENSUS_MASTER_WORKBOOK_ID = get_secret("CENSUS_MASTER_WORKBOOK_ID", "12u2EioMKV6uiujuBf_M3qCHqRGbKrQ5g")', app_src)
+        self.assertIn('CENSUS_MASTER_WORKBOOK_ID = get_secret("CENSUS_MASTER_WORKBOOK_ID", "")', app_src)
         self.assertNotIn("normalize_parish_match(x, upload_parish)", app_src)
 
         builtin_names = set(dir(builtins)) | {"__file__", "__name__", "__doc__", "__package__"}

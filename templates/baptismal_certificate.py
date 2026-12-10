@@ -227,7 +227,7 @@ def _render_2027_certificate_pil_image(
     date_birth = _first_non_empty(rec, "Date of Birth", "Birth Date", "Birthday")
     place_birth = _first_non_empty(rec, "Place of Birth", "Birth Place")
     filiation = _first_non_empty(rec, "Filiation", "Filiation/Sex", "Gender", "Sex")
-    nationality = _first_non_empty(rec, "Nationality", "Citizenship") or "Filipino"
+    nationality = _first_non_empty(rec, "Nationality", "Citizenship") or ("Filipino" if (child_name or date_bap) else "")
     father = _first_non_empty(rec, "Name of the Father", "Name of Father", "Father")
     mother = _first_non_empty(rec, "Name of the Mother", "Name of Mother", "Mother")
     residence = _first_non_empty(rec, "Residence", "Address", "Father's Residence", "Mother's Residence", "Parents Residence")
@@ -339,8 +339,8 @@ def _render_2027_certificate_pil_image(
     _draw_val(x_val, 1732, sp_res.upper(), max_chars=48, med_chars=36)
     _draw_val(x_val, 1806, priest.upper())
 
-    # 3. "In Witness whereof..." blanks on line 2 ("the Baptism this ____ day of __________, 20____.")
-    day_ord, mon_nm, yr2 = _parse_date_parts(issuance_date or date_bap)
+    # 3. "In Witness whereof..." blanks on line 2 — ALWAYS matches Date of Baptism (blank if Date of Baptism is empty)
+    day_ord, mon_nm, yr2 = _parse_date_parts(date_bap) if date_bap else ("", "", "")
     f_wit = _load_serif(31, italic=True)
     if day_ord:
         dr.text((665, 1966), day_ord, fill=dark, font=f_wit, anchor="mm")
@@ -375,6 +375,18 @@ def _render_2027_certificate_pil_image(
         dr.text((1205, 2166), parish_clean or str(parish).strip(), fill=dark, font=_load_serif(32, bold=False), anchor="mm")
 
     return im.convert("RGB")
+
+
+
+def render_blank_baptismal_template_pdf() -> bytes:
+    """Returns a 100% blank, print-ready A4 PDF of the Official 2027 Baptismal Certificate Template (zero pre-filled text)."""
+    if os.path.exists(_BG_PORTRAIT_PATH):
+        im = Image.open(_BG_PORTRAIT_PATH).convert("RGB")
+    else:
+        im = Image.new("RGB", (1654, 2339), (253, 252, 248))
+    buf = io.BytesIO()
+    im.save(buf, format="PDF", resolution=200.0)
+    return buf.getvalue()
 
 
 def render_baptismal_certificate_pdf(

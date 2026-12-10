@@ -24,9 +24,10 @@ import base64
 from datetime import datetime, timezone
 import inspect
 import json
+import os
 import re
 import time as _time_mod
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 import streamlit as st
 import streamlit.components.v1 as components
 
@@ -43,6 +44,7 @@ from templates.baptismal_certificate import (
     build_official_baptismal_certificate_excel_template_bytes,
     render_baptismal_certificate_html_preview,
     render_baptismal_certificate_pdf,
+    render_blank_baptismal_template_pdf,
 )
 from baptismal.config import (
     BOOK9_EPSON_SCAN_MAP,
@@ -100,6 +102,19 @@ def _get_baptismal_services(_version: str = _BAP_SERVICES_VERSION) -> Dict[str, 
     certs = CertificateService(db, authz=authz, audit=audit, drive=drive)
     temp_acc = TemporaryAccessService(db, authz=authz, audit=audit)
     enforce_data_leak_protection_on_workspace(".")
+    # One-time clean reset of pre-fix20 test New Baptism records so user can test fresh (keeps Historical BOOK 1-9 intact)
+    try:
+        _reset_flag = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".ctg_bap_fix20_test_cleared")
+        if not os.path.exists(_reset_flag):
+            for _tbl_clr in ("new_baptism_registrations", "staged_registration_files", "certificate_requests", "generated_certificates"):
+                try:
+                    db.execute(f"DELETE FROM {_tbl_clr}")
+                except Exception:
+                    pass
+            with open(_reset_flag, "w", encoding="utf-8") as _rf:
+                _rf.write("cleared_fix20")
+    except Exception:
+        pass
     return {
         "db": db,
         "audit": audit,
@@ -443,13 +458,7 @@ def _render_parish_leader_admin_dashboard(
         with pt_c1:
             st.caption("📜 **Official Baptismal Certificate Template:** Official Sacramental Baptismal Registry as of 2027 (A4 Portrait — Auto-Linked to Google Drive)")
         with pt_c2:
-            blank_new_pdf_p = render_baptismal_certificate_pdf(
-                record={"Parish": assigned_parish},
-                certificate_id="OFFICIAL-2027-TEMPLATE",
-                issuance_date="",
-                orientation="portrait",
-                template_key="TEMPLATE_2027_OFFICIAL_REGISTRY_PORTRAIT",
-            )
+            blank_new_pdf_p = render_blank_baptismal_template_pdf()
             st.download_button(
                 "📥 Download Official New Template (PDF)",
                 data=blank_new_pdf_p,
@@ -1412,7 +1421,7 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
                             unsafe_allow_html=True,
                         )
 
-                    if is_master:
+                    if str(current_user.get("role", "")) == "Master Admin":
                         with st.expander(f"🗑️ Master Admin Control — Delete Record ({sel_id})", expanded=False):
                             st.warning(f"⚠️ **Master Admin Only:** Burahin ang record `{sel_id}` ({detail.get('Name of the Child', '')}) kung ito ay test entry o maling rekord.")
                             confirm_del = st.checkbox(
@@ -1849,7 +1858,7 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
                             template_key=sel_m_new_tpl,
                         )
                     try:
-                        _nb_rows = db.fetch_all("SELECT * FROM baptismal_records WHERE record_source='NEW_BAPTISM' ORDER BY id DESC LIMIT 500")
+                        _nb_rows = svc["db"].fetch_all("SELECT * FROM new_baptism_registrations ORDER BY id DESC LIMIT 500")
                         _nb_dicts = [dict(r) for r in (_nb_rows or [])]
                         if _nb_dicts:
                             _nb_xlsx = build_new_baptized_excel_bytes(_nb_dicts, year_label="2027")

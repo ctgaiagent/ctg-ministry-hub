@@ -305,7 +305,7 @@ BACKUP_DISPLAY_NAME = "CTG Ministry Official Cloud"
 
 # Centralized Parish Census & Member Directory Google Drive Configuration (Verified Live 2027 Google Drive IDs)
 CENSUS_DRIVE_FOLDER_ID = get_secret("CENSUS_DRIVE_FOLDER_ID", "1MDIZBfdIGgM9gBZvG04xj2m3zJ5TCfJg")
-CENSUS_MASTER_WORKBOOK_ID = get_secret("CENSUS_MASTER_WORKBOOK_ID", "12u2EioMKV6uiujuBf_M3qCHqRGbKrQ5g")
+CENSUS_MASTER_WORKBOOK_ID = get_secret("CENSUS_MASTER_WORKBOOK_ID", "")
 CENSUS_EXPORT_FOLDER_ID = get_secret("CENSUS_EXPORT_FOLDER_ID", "1RXOTB6iA0jgcsOf1kE8wn3V8DHVduvH0")
 
 APP_STORAGE_FOLDER_ID = CENSUS_DRIVE_FOLDER_ID
@@ -315,16 +315,12 @@ APP_STORAGE_FOLDER_URL = (
     else ""
 )
 MASTER_CENSUS_EXCEL_FILE_ID = CENSUS_MASTER_WORKBOOK_ID
-OFFICIAL_CENSUS_MASTER_SPREADSHEET_URL = "https://docs.google.com/spreadsheets/d/12u2EioMKV6uiujuBf_M3qCHqRGbKrQ5g/edit?usp=drive_link&ouid=107511419052324683693&rtpof=true&sd=true"
-DEFAULT_CLOUD_SPREADSHEET_URL = (
-    OFFICIAL_CENSUS_MASTER_SPREADSHEET_URL
-    if CENSUS_MASTER_WORKBOOK_ID == "12u2EioMKV6uiujuBf_M3qCHqRGbKrQ5g"
-    else (
-        f"https://docs.google.com/spreadsheets/d/{CENSUS_MASTER_WORKBOOK_ID}/edit?usp=drive_link"
-        if CENSUS_MASTER_WORKBOOK_ID
-        else ""
-    )
+OFFICIAL_CENSUS_MASTER_SPREADSHEET_URL = (
+    f"https://docs.google.com/spreadsheets/d/{CENSUS_MASTER_WORKBOOK_ID}/edit?usp=drive_link"
+    if CENSUS_MASTER_WORKBOOK_ID
+    else APP_STORAGE_FOLDER_URL
 )
+DEFAULT_CLOUD_SPREADSHEET_URL = OFFICIAL_CENSUS_MASTER_SPREADSHEET_URL
 WEEKLY_REPORT_FOLDER_URL = get_secret(
     "WEEKLY_REPORT_FOLDER_URL",
     "https://drive.google.com/drive/folders/12snjykcIzNzQW7L0WxQxh09_xSjswbz5?usp=sharing"
@@ -537,10 +533,7 @@ def load_saved_config() -> dict:
                 if "1WHvH81kNL3jmXItNtPl39GnhmTzpmK1X" in str(d.get("PARISH_UPLOAD_FOLDER_URL", "")):
                     d["PARISH_UPLOAD_FOLDER_URL"] = "https://drive.google.com/drive/folders/1WHvH81kNL3jmXitNtPl39GnhmTzpmK1X?usp=sharing"
                 cur_c_u = str(d.get("CLOUD_SPREADSHEET_URL", "")).strip()
-                if any(old_c in cur_c_u for old_c in ("1v7BFj32ixL7xg5BaElAU1Ji-zsSKhdOF", "1s-HWF_IxwAq2m")) or cur_c_u in (
-                    "https://drive.google.com/file/d/12u2EioMKV6uiujuBf_M3qCHqRGbKrQ5g/view",
-                    "https://docs.google.com/spreadsheets/d/12u2EioMKV6uiujuBf_M3qCHqRGbKrQ5g/edit",
-                ):
+                if any(old_c in cur_c_u for old_c in ("1v7BFj32ixL7xg5BaElAU1Ji-zsSKhdOF", "1s-HWF_IxwAq2m", "12u2EioMKV6uiujuBf_M3qCHqRGbKrQ5g")):
                     d["CLOUD_SPREADSHEET_URL"] = DEFAULT_CLOUD_SPREADSHEET_URL
                 return d
             return {}
@@ -550,11 +543,7 @@ def load_saved_config() -> dict:
 
 def _normalize_official_census_url(u: str) -> str:
     u_c = str(u or "").strip()
-    if u_c in (
-        "https://drive.google.com/file/d/12u2EioMKV6uiujuBf_M3qCHqRGbKrQ5g/view",
-        "https://drive.google.com/file/d/12u2EioMKV6uiujuBf_M3qCHqRGbKrQ5g/view?usp=drivesdk",
-        "https://docs.google.com/spreadsheets/d/12u2EioMKV6uiujuBf_M3qCHqRGbKrQ5g/edit",
-    ):
+    if "12u2EioMKV6uiujuBf_M3qCHqRGbKrQ5g" in u_c:
         return OFFICIAL_CENSUS_MASTER_SPREADSHEET_URL
     return u_c
 
@@ -1111,31 +1100,34 @@ def apply_dynamic_app_styles():
         }}
         [data-testid="stAppDeployButton"] {{ display: none !important; }}
 
-        /* SMOOTH NORMAL WEBSITE LOADING: Gentle transition without abrupt blank flash */
-        @keyframes ctgSmoothFadeIn {{
-            from {{ opacity: 0.78; }}
-            to {{ opacity: 1; }}
-        }}
+        /* ZERO GHOST SCREEN & NORMAL WEBSITE LOADING: Hide stale containers immediately (no 58% ghost overlay) */
         section.main [data-stale="true"],
         [data-testid="stMain"] [data-stale="true"],
         [data-testid="stAppViewBlockContainer"] [data-stale="true"],
-        .main [data-stale="true"] {{
-            opacity: 0.58 !important;
-            transition: opacity 0.22s ease-in-out !important;
+        .main [data-stale="true"],
+        .element-container:has([data-stale="true"]) {{
+            display: none !important;
+            opacity: 0 !important;
+            visibility: hidden !important;
+            height: 0 !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            overflow: hidden !important;
             pointer-events: none !important;
         }}
         section.main > div.block-container,
         [data-testid="stMainBlockContainer"] {{
-            animation: ctgSmoothFadeIn 0.20s ease-out !important;
+            opacity: 1 !important;
+            transition: none !important;
+            animation: none !important;
         }}
-        [data-testid="stStatusWidget"] {{
-            top: 0.45rem !important;
-            right: 0.75rem !important;
-            background: #0F172A !important;
-            border: 1px solid rgba(212, 175, 55, 0.45) !important;
-            border-radius: 999px !important;
-            padding: 3px 10px !important;
-            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25) !important;
+        /* Clean normal-website loading: hide clunky Streamlit running-man status box & gray skeleton boxes */
+        [data-testid="stStatusWidget"],
+        [data-testid="stSkeleton"],
+        .stSkeleton {{
+            display: none !important;
+            visibility: hidden !important;
+            opacity: 0 !important;
         }}
 
         #MainMenu {{ visibility: hidden !important; display: none !important; }}
@@ -10156,6 +10148,12 @@ if not st.session_state.authenticated:
     st.markdown(
         """
         <style>
+        section[data-testid="stSidebar"],
+        [data-testid="collapsedControl"],
+        [data-testid="stStatusWidget"],
+        [data-testid="stSkeleton"] {
+            display: none !important;
+        }
         div[data-testid="stForm"] {
             max-width: 460px !important;
             margin: 0 auto !important;
@@ -11034,7 +11032,7 @@ def retrieve_authorized_drive_documents(query_str: str = "") -> str:
         "- **1. Master Census Workbook (`CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx`):**",
         f"  - Authorized Sheets: `{', '.join(target_parishes[:4])}{'...' if len(target_parishes) > 4 else ''}`",
         "  - Encoding Mode: `Strict Append-Only & 100% Formula-Protected (Cols J–Q / H–Q Locked)`",
-        "  - [Buksan ang Master Census Spreadsheet sa Google Drive](https://drive.google.com/file/d/12u2EioMKV6uiujuBf_M3qCHqRGbKrQ5g/view)",
+        "  - [Buksan ang Master Census Spreadsheet sa Google Drive](https://drive.google.com/drive/folders/1MDIZBfdIGgM9gBZvG04xj2m3zJ5TCfJg)",
         "- **2. 2027 Weekly Performance Report Consolidation (`CTG_PWR_2027_CONSOLIDATION.xlsx`):**",
         "  - [Buksan ang 2027 Weekly Performance Report Consolidation sa Google Drive](https://docs.google.com/spreadsheets/d/1tOdW8FRpyESStVzQVf6RGpS-YTnexG_u/edit?usp=sharing)",
     ]
