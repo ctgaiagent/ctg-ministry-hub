@@ -4,7 +4,7 @@ Replaces all legacy templates with the 2 Official 2027 Church of the Temple of G
 linked directly to Google Drive:
   1. TEMPLATE_2027_OFFICIAL_REGISTRY_PORTRAIT:
      Official Sacramental Baptismal Registry as of 2027 (A4 Portrait)
-     Google Drive: https://drive.google.com/file/d/1RWLqPzY5w3egKmTyC1W2YTr4oDrBQJTt/view?usp=drive_link
+     Google Drive: https://drive.google.com/file/d/1J6bOXHVj1RU67y-3IqdIZX-Q8NHNha9W/view?usp=drivesdk
   2. TEMPLATE_2027_CERTIFICATION_LANDSCAPE:
      Certification of Baptismal as of 2027 (A4 Landscape — Bishop Certification)
      Google Drive: https://drive.google.com/file/d/1w2fLwqiFdAhemmaUBbATTfli_Bb6MIoV/view?usp=drive_link
@@ -36,11 +36,11 @@ OFFICIAL_BAPTISMAL_CERTIFICATE_TEMPLATES: Dict[str, str] = {
 }
 
 OFFICIAL_2027_TEMPLATE_DRIVE_LINKS: Dict[str, str] = {
-    "TEMPLATE_2027_OFFICIAL_REGISTRY_PORTRAIT": "https://drive.google.com/file/d/1RWLqPzY5w3egKmTyC1W2YTr4oDrBQJTt/view?usp=drive_link",
+    "TEMPLATE_2027_OFFICIAL_REGISTRY_PORTRAIT": "https://drive.google.com/file/d/1J6bOXHVj1RU67y-3IqdIZX-Q8NHNha9W/view?usp=drivesdk",
 }
 
 OFFICIAL_2027_TEMPLATE_DRIVE_IDS: Dict[str, str] = {
-    "TEMPLATE_2027_OFFICIAL_REGISTRY_PORTRAIT": "1RWLqPzY5w3egKmTyC1W2YTr4oDrBQJTt",
+    "TEMPLATE_2027_OFFICIAL_REGISTRY_PORTRAIT": "1J6bOXHVj1RU67y-3IqdIZX-Q8NHNha9W",
 }
 
 _BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -48,25 +48,31 @@ _BG_PORTRAIT_PATH = os.path.join(_BASE_DIR, "templates", "assets", "baptismal_20
 _BG_LANDSCAPE_PATH = os.path.join(_BASE_DIR, "templates", "assets", "baptismal_2027_certification_landscape_bg.png")
 
 
+_BUNDLED_FONTS_DIR = os.path.join(_BASE_DIR, "templates", "fonts")
+
+
 def _load_serif(size: int, bold: bool = False, italic: bool = False) -> ImageFont.FreeTypeFont:
-    candidates = []
     if bold and italic:
         candidates = [
+            os.path.join(_BUNDLED_FONTS_DIR, "LiberationSerif-BoldItalic.ttf"),
             "/usr/share/fonts/truetype/liberation/LiberationSerif-BoldItalic.ttf",
             "/usr/share/fonts/truetype/dejavu/DejaVuSerif-BoldItalic.ttf",
         ]
     elif bold:
         candidates = [
+            os.path.join(_BUNDLED_FONTS_DIR, "LiberationSerif-Bold.ttf"),
             "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf",
             "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf",
         ]
     elif italic:
         candidates = [
+            os.path.join(_BUNDLED_FONTS_DIR, "LiberationSerif-Italic.ttf"),
             "/usr/share/fonts/truetype/liberation/LiberationSerif-Italic.ttf",
             "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Italic.ttf",
         ]
     else:
         candidates = [
+            os.path.join(_BUNDLED_FONTS_DIR, "LiberationSerif-Regular.ttf"),
             "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
             "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
         ]
@@ -76,17 +82,22 @@ def _load_serif(size: int, bold: bool = False, italic: bool = False) -> ImageFon
                 return ImageFont.truetype(p, size=size)
             except Exception:
                 pass
-    return ImageFont.load_default()
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:
+        return ImageFont.load_default()
 
 
 def _load_sans(size: int, bold: bool = False) -> ImageFont.FreeTypeFont:
     candidates = (
         [
+            os.path.join(_BUNDLED_FONTS_DIR, "LiberationSerif-Bold.ttf"),
             "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
             "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
         ]
         if bold
         else [
+            os.path.join(_BUNDLED_FONTS_DIR, "LiberationSerif-Regular.ttf"),
             "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
             "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
         ]
@@ -97,7 +108,10 @@ def _load_sans(size: int, bold: bool = False) -> ImageFont.FreeTypeFont:
                 return ImageFont.truetype(p, size=size)
             except Exception:
                 pass
-    return ImageFont.load_default()
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:
+        return ImageFont.load_default()
 
 
 def clean_signature_image_bytes(raw_bytes: bytes) -> bytes:
@@ -270,74 +284,70 @@ def _render_2027_certificate_pil_image(
     if child_name:
         dr.text((W // 2, 548), child_name.upper(), fill=navy, font=f_banner, anchor="mm")
 
-    # 2. Official Registry Fields aligned cleanly onto Template 1 lines (Example-matched large serif)
-    f_val = _load_serif(42, bold=False)
-    f_val_md = _load_serif(36, bold=False)
-    f_val_sm = _load_serif(32, bold=False)
+    # 2. Official Registry Fields aligned cleanly onto Template 1 lines (Example-matched large serif with exact pixel-width fit)
     x_val = 545
 
-    def _draw_val(x: int, y: int, txt: str, max_chars: int = 44, med_chars: int = 34):
+    def _draw_val(x: int, y: int, txt: str, max_chars: int = 44, med_chars: int = 34, max_x: int = 1500):
         if not txt:
             return
-        if len(txt) <= med_chars:
-            fnt = f_val
-            y_adj = y
-        elif len(txt) <= max_chars:
-            fnt = f_val_md
-            y_adj = y + 4
-        else:
-            fnt = f_val_sm
-            y_adj = y + 7
+        max_w = max(120, max_x - x)
+        base_sz = 42 if len(txt) <= med_chars else (36 if len(txt) <= max_chars else 32)
+        fnt = _load_serif(base_sz, bold=False)
+        cur_sz = base_sz
+        while cur_sz > 20 and dr.textlength(txt, font=fnt) > max_w:
+            cur_sz -= 2
+            fnt = _load_serif(cur_sz, bold=False)
+        y_adj = y + max(0, int((42 - cur_sz) * 0.55))
         dr.text((x, y_adj), txt, fill=dark, font=fnt)
 
-    _draw_val(x_val, 650, date_bap)
-    _draw_val(x_val, 724, child_name)
-    _draw_val(x_val, 796, date_birth)
-    _draw_val(x_val, 870, place_birth, max_chars=46, med_chars=36)
-    _draw_val(x_val, 944, filiation, max_chars=18, med_chars=13)
-    _draw_val(1180, 944, nationality, max_chars=16, med_chars=12)
-    _draw_val(x_val, 1018, father)
-    _draw_val(x_val, 1092, mother)
-    _draw_val(x_val, 1164, residence, max_chars=46, med_chars=36)
-    _draw_val(672, 1240, pat_gp, max_chars=42, med_chars=32)
-    _draw_val(672, 1312, mat_gp, max_chars=42, med_chars=32)
+    _draw_val(x_val, 648, date_bap.upper())
+    _draw_val(x_val, 722, child_name.upper())
+    _draw_val(x_val, 796, date_birth.upper())
+    _draw_val(x_val, 870, place_birth.upper(), max_chars=46, med_chars=36)
+    _draw_val(x_val, 944, filiation.upper(), max_chars=18, med_chars=13, max_x=845)
+    _draw_val(1180, 944, nationality.upper(), max_chars=16, med_chars=12)
+    _draw_val(x_val, 1018, father.upper())
+    _draw_val(x_val, 1092, mother.upper())
+    _draw_val(x_val, 1164, residence.upper(), max_chars=46, med_chars=36)
+    _draw_val(672, 1240, pat_gp.upper(), max_chars=42, med_chars=32)
+    _draw_val(672, 1312, mat_gp.upper(), max_chars=42, med_chars=32)
 
-    # Multi-line Sponsors across the 4 template lines (Matches Example PDF sizing & wrapping)
+    # Multi-line Sponsors across the 4 template lines (Matches Official 2027 Example sizing & UPPERCASE)
     if sponsors:
         sp_lines: List[str] = []
-        raw_s = sponsors.replace("\n", ", ").strip()
-        first_wrap = textwrap.wrap(raw_s, width=44)
+        raw_s = sponsors.replace("\n", ", ").strip().upper()
+        first_wrap = textwrap.wrap(raw_s, width=42)
         if first_wrap:
             sp_lines.append(first_wrap[0])
             rest_text = " ".join(first_wrap[1:]).strip()
             if rest_text:
-                sp_lines.extend(textwrap.wrap(rest_text, width=56)[:3])
+                sp_lines.extend(textwrap.wrap(rest_text, width=54)[:3])
         y_sp_rows = [1390, 1448, 1506, 1564]
-        f_sp = _load_serif(39, bold=False)
+        f_sp = _load_serif(38, bold=False)
         for idx_s, s_ln in enumerate(sp_lines[:4]):
             sx = x_val if idx_s == 0 else 358
             dr.text((sx, y_sp_rows[idx_s]), s_ln, fill=dark, font=f_sp)
 
-    _draw_val(x_val, 1658, civil_status)
-    _draw_val(x_val, 1732, sp_res, max_chars=48, med_chars=36)
-    _draw_val(x_val, 1806, priest)
+    _draw_val(x_val, 1658, civil_status.upper())
+    _draw_val(x_val, 1732, sp_res.upper(), max_chars=48, med_chars=36)
+    _draw_val(x_val, 1806, priest.upper())
 
-    # 3. "In Witness whereof..." blanks (day, month, 2-digit year)
+    # 3. "In Witness whereof..." blanks on line 2 ("the Baptism this ____ day of __________, 20____.")
     day_ord, mon_nm, yr2 = _parse_date_parts(issuance_date or date_bap)
-    f_wit = _load_serif(29, italic=True)
+    f_wit = _load_serif(31, italic=True)
     if day_ord:
-        dr.text((990, 1920), day_ord, fill=dark, font=f_wit, anchor="mm")
+        dr.text((665, 1966), day_ord, fill=dark, font=f_wit, anchor="mm")
     if mon_nm:
-        dr.text((1268, 1920), mon_nm, fill=dark, font=f_wit, anchor="mm")
+        dr.text((995, 1966), mon_nm, fill=dark, font=f_wit, anchor="mm")
     if yr2:
-        dr.text((1482, 1920), yr2, fill=dark, font=f_wit, anchor="mm")
+        dr.text((1250, 1966), yr2, fill=dark, font=f_wit, anchor="mm")
 
-    # 4. Book No. & Page No. (bottom left)
+    # 4. Book No. & Page No. (bottom left — aligned cleanly onto new 2027 template lines)
     f_bp = _load_serif(32, bold=True)
     if book_no:
-        dr.text((405, 2052), str(book_no), fill=navy, font=f_bp, anchor="mm")
+        dr.text((405, 2096), str(book_no), fill=navy, font=f_bp, anchor="mm")
     if page_no:
-        dr.text((405, 2098), str(page_no), fill=navy, font=f_bp, anchor="mm")
+        dr.text((405, 2144), str(page_no), fill=navy, font=f_bp, anchor="mm")
 
     # 5. Officiating Priest & Parish (bottom right) + optional uploaded signature image
     rcx = 1260
@@ -348,14 +358,14 @@ def _render_2027_certificate_pil_image(
             max_sw, max_sh = 280, 96
             ratio = min(max_sw / max(1, sig_im.width), max_sh / max(1, sig_im.height))
             sig_im = sig_im.resize((max(1, int(sig_im.width * ratio)), max(1, int(sig_im.height * ratio))), Image.Resampling.LANCZOS)
-            im.alpha_composite(sig_im, (rcx - sig_im.width // 2, 1955))
+            im.alpha_composite(sig_im, (rcx - sig_im.width // 2, 1995))
         except Exception:
             pass
     if priest:
-        dr.text((rcx, 2044), priest, fill=dark, font=_load_serif(34, bold=False), anchor="mm")
+        dr.text((rcx, 2088), priest, fill=dark, font=_load_serif(34, bold=False), anchor="mm")
     if parish:
         parish_clean = re.sub(r"\s+parish\s*$", "", str(parish).strip(), flags=re.IGNORECASE).strip()
-        dr.text((1205, 2120), parish_clean or str(parish).strip(), fill=dark, font=_load_serif(32, bold=False), anchor="mm")
+        dr.text((1205, 2166), parish_clean or str(parish).strip(), fill=dark, font=_load_serif(32, bold=False), anchor="mm")
 
     return im.convert("RGB")
 

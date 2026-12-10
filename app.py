@@ -9447,7 +9447,7 @@ def _parse_google_form_bytes_to_df(raw_bytes: bytes, source_tag: str = "gdrive")
             break
     return df
 
-@st.cache_data(ttl=60, max_entries=6, show_spinner=False)
+@st.cache_data(ttl=180, max_entries=6, show_spinner=False)
 def load_google_form_sheet_data(sheet_url_or_id: str) -> pd.DataFrame:
     """Loads Google Form responses from a linked Google Sheet or Excel/CSV file stored in Google Drive."""
     raw_ref = str(sheet_url_or_id or "").strip()
@@ -17436,7 +17436,7 @@ def _download_drive_spreadsheet_bytes_any_format(sheet_url_or_id: str) -> bytes 
             continue
     return None
 
-@st.cache_data(ttl=15, max_entries=4, show_spinner=False)
+@st.cache_data(ttl=90, max_entries=4, show_spinner=False)
 def fetch_outreach_drive_spreadsheet_df(sheet_url: str = "", force_live_drive: bool = False) -> tuple[pd.DataFrame, str]:
     """Binabasa ang lahat ng rows mula sa Google Drive Spreadsheet para sa House Visitation, Missionary Work, Indoctrination & Remarks
     (https://docs.google.com/spreadsheets/d/1FZLr3gFvU-YXWJMTrRkOqJ2X0hTAaQ3rRerX9cdUIb8/edit?usp=sharing).
@@ -22081,7 +22081,7 @@ def render_outreach_visitation_missionary_page():
     )
     # Automatic Google Drive Auto-Sync on page load (throttled every 60s so data stays fresh automatically)
     _now_out_ts = time.time()
-    if _now_out_ts - float(st.session_state.get("_last_outreach_autosync_ts", 0.0)) >= 60.0:
+    if _now_out_ts - float(st.session_state.get("_last_outreach_autosync_ts", 0.0)) >= 300.0:
         try:
             st.session_state["_last_outreach_autosync_ts"] = _now_out_ts
             _out_auto_df, _out_auto_msg = fetch_outreach_drive_spreadsheet_df(force_live_drive=True)
@@ -23183,13 +23183,20 @@ def generate_ai_ministry_draft(service_category, sender_name, parish_name, topic
     if not valid_keys:
         return "⚠️ Wala pang GEMINI_API_KEY."
     client = genai.Client(api_key=valid_keys[0])
+    is_crm = any(k in str(service_category).lower() for k in ("crm", "visitor", "member", "indoctrination"))
+    extra_tone = (
+        "Ito ay para sa Church CRM follow-up (First-Time Visitor welcome, Returning Visitor invitation, Active Member care, o Indoctrination guidance). "
+        "Batiin siya nang mainit, magpasalamat sa pakikiisa, at magbigay ng malinaw na susunod na hakbang o imbitasyon sa Sabado (Sabbath worship)."
+        if is_crm
+        else "Magbigay ng comforting words, angkop na Bible verse, at malinaw na pastoral na gabay."
+    )
     prompt = (
-        f"Ikaw si CTG Gabay AI, sumusulat ng opisyal, magalang, at punong-puno ng malasakit na tugon mula sa "
+        f"Ikaw si CTG Gabay AI, sumusulat ng opisyal, magalang, at punong-puno ng malasakit na email reply mula sa "
         f"Church of the Temple of God (CTG) - {parish_name} (kung saan ang araw ng pagsamba at pangunahing pagtitipon ay tuwing Sabado / Saturday / Sabbath Day).\n"
-        f"Uri ng Request: {service_category}\n"
-        f"Pangalan ng Nagpadala: {sender_name}\nPaksa: {topic}\nDetalye:\n\"{details}\"\n\n"
+        f"Kategorya: {service_category}\n"
+        f"Pangalan ng Nagpadala: {sender_name}\nPaksa / Katayuan: {topic}\nDetalye:\n\"{details}\"\n\n"
         f"1. Ilagay sa unang linya: '[Urgency Analysis: Low / Medium / High]'\n"
-        f"2. Sumulat ng buong mensahe (email/SMS ready) sa wikang {lang} na may comforting words, Bible verse, o malinaw na gabay.\n"
+        f"2. Sumulat ng kumpleto at ready-to-send na email/SMS reply sa wikang {lang}. {extra_tone}\n"
     )
     res = safe_generate_content(client, model_name, prompt)
     return res.text
@@ -23445,7 +23452,7 @@ def render_parish_directory_and_census_view(page_heading: str, page_subtitle: st
     render_title_with_logo(page_heading, page_subtitle)
     # Automatic Google Drive Auto-Sync for Family Census (throttled every 60s)
     _now_cen_ts = time.time()
-    if _now_cen_ts - float(st.session_state.get("_last_census_autosync_ts", 0.0)) >= 60.0:
+    if _now_cen_ts - float(st.session_state.get("_last_census_autosync_ts", 0.0)) >= 300.0:
         try:
             st.session_state["_last_census_autosync_ts"] = _now_cen_ts
             _pulled_cen_bytes, _pulled_cen_msg = _check_and_pull_drive_excel_if_modified(ACTIVE_SPREADSHEET_URL, force_pull=False)
@@ -24293,6 +24300,27 @@ def render_workflow_queue_section(df_source: pd.DataFrame, category_label: str, 
         with col_f2:
             search_txt = st.text_input("🔍 Hanapin sa Iyong Parokya:", key=f"flt_q_{key_prefix}").strip()
 
+    def _refresh_wf_queue_only():
+        load_google_form_sheet_data.clear()
+        _ensure_notion_records_loaded(force_reload=True)
+
+    c_auto1, c_auto2 = st.columns([1.8, 1.4])
+    with c_auto1:
+        auto_ai_enabled = st.toggle(
+            "🤖 Auto-Draft ng AI (Awtomatikong gagawa ng draft para sa mga bagong rekord)",
+            value=True,
+            key=f"auto_ai_tgl_{key_prefix}",
+        )
+    with c_auto2:
+        batch_gen_clicked = st.button(
+            "⚡ Auto-Draft Lahat ng Pending Ngayon",
+            key=f"batch_ai_gen_{key_prefix}",
+            use_container_width=True,
+        )
+
+    auto_drafted_this_run = 0
+    max_auto_per_run = 10 if batch_gen_clicked else 2
+
     shown = 0
     for idx, row in df_source.iterrows():
         page_id = row.get("_page_id", f"{key_prefix}_{idx}")
@@ -24302,11 +24330,49 @@ def render_workflow_queue_section(df_source: pd.DataFrame, category_label: str, 
         address = get_first_non_empty(row, ["Address", "Tirahan", "Current Address"], "N/A")
         parish = get_first_non_empty(row, ["Parish", "Assigned Parish", "Parokya"], "Unassigned Parish")
         church_status = get_first_non_empty(row, ["Church Status", "Member Status", "Status sa Simbahan"], "Member / Visitor")
-        sub_date = get_first_non_empty(row, ["Submission Date", "Date", "Created time", "_created_time"], "N/A")
+        sub_date = get_first_non_empty(row, ["Timestamp", "Submission Date", "Date", "Created time", "_created_time"], "N/A")
         last_edit = get_first_non_empty(row, ["_last_edited", "Last edited time"], "N/A")
-        pref_contact = get_first_non_empty(row, ["Response Type", "Preferred Contact", "Gustong Uri ng Tugon"], "Email / SMS")
-        topic = get_first_non_empty(row, ["Prayer Title", "Question Topic", "Counselling Type", "Service Type", "Title"], category_label)
-        details = get_first_non_empty(row, ["Prayer Details", "Question Details", "Situation Details", "Request Details", "Details", "Message"], "Walang detalye.")
+        pref_contact = get_first_non_empty(
+            row,
+            [
+                "Response Type", "Preferred Contact", "Gustong Uri ng Tugon",
+                "Preferred Contact (First-Time)", "Preferred Contact (Returning)",
+                "Preferred Contact (Member)", "Preferred Contact (Indoctrination)",
+            ],
+            "Email / SMS",
+        )
+        topic = get_first_non_empty(
+            row,
+            ["Prayer Title", "Question Topic", "Counselling Type", "Church Status", "Service Type", "Title"],
+            category_label,
+        )
+        base_details = get_first_non_empty(
+            row,
+            [
+                "Prayer Details", "Question Details", "Situation Details",
+                "First-Time Visitor Notes", "Returning Visitor Notes",
+                "Member Update Notes", "Indoctrination Notes",
+                "Request Details", "Details", "Message",
+            ],
+            "",
+        )
+        crm_extra_bits = []
+        for extra_k in (
+            "Date of First Visit", "Invited By", "Visit Frequency",
+            "Interested in Visitation / Bible Study?", "Family ID",
+            "Preferred Indoctrination Schedule", "Referred / Endorsed By",
+        ):
+            ev = get_first_non_empty(row, [extra_k], "")
+            if ev:
+                crm_extra_bits.append(f"{extra_k}: {ev}")
+        if base_details and crm_extra_bits:
+            details = base_details + "\n" + " | ".join(crm_extra_bits)
+        elif base_details:
+            details = base_details
+        elif crm_extra_bits:
+            details = " | ".join(crm_extra_bits)
+        else:
+            details = f"{church_status} — {parish}"
         admin_status = get_first_non_empty(row, ["Admin Status", "Approval Status", "Status"], "Pending Review")
         handled_by = get_first_non_empty(row, ["Approved By", "Reviewed By", "Handled By", "Submitted By"], "")
 
@@ -24349,6 +24415,23 @@ def render_workflow_queue_section(df_source: pd.DataFrame, category_label: str, 
         draft_state_key = f"draft_val_{page_id}"
         if draft_state_key not in st.session_state:
             st.session_state[draft_state_key] = get_first_non_empty(row, ["AI Draft Reply", "AI Reply", "Draft Reply", "Reply"], "")
+        if (
+            (auto_ai_enabled or batch_gen_clicked)
+            and not str(st.session_state.get(draft_state_key, "")).strip()
+            and st_low not in ("approved & sent", "rejected / archived")
+            and auto_drafted_this_run < max_auto_per_run
+            and get_valid_gemini_keys()
+        ):
+            try:
+                _auto_gen = generate_ai_ministry_draft(
+                    category_label, sender_name, parish, topic, details, default_lang, selected_model
+                )
+                if _auto_gen and not str(_auto_gen).startswith("⚠️"):
+                    st.session_state[draft_state_key] = _auto_gen
+                    update_notion_page_record(n_tok, page_id, ai_draft=_auto_gen, admin_status=admin_status)
+                    auto_drafted_this_run += 1
+            except Exception:
+                pass
 
         submitted_parish_info = handled_by if handled_by else (parish if "for master admin approval" in st_low else "Wala pang nagsusumite")
 
@@ -24415,7 +24498,7 @@ def render_workflow_queue_section(df_source: pd.DataFrame, category_label: str, 
                                 generated = generate_ai_ministry_draft(category_label, sender_name, parish, topic, details, item_lang, selected_model)
                                 st.session_state[draft_state_key] = generated
                                 update_notion_page_record(n_tok, page_id, ai_draft=generated, admin_status=admin_status)
-                                st.cache_data.clear()
+                                _refresh_wf_queue_only()
                                 st.success("Nagawa at na-save ang AI Draft!")
                             except Exception as ex:
                                 st.error(str(ex))
@@ -24452,7 +24535,7 @@ def render_workflow_queue_section(df_source: pd.DataFrame, category_label: str, 
                                 approved_by=actor_tag
                             )
                             backup_action_to_admin_cloud("Assigned to Parish", sender_name, target_parish, topic, details, edited_draft, actor_tag)
-                            st.cache_data.clear()
+                            _refresh_wf_queue_only()
                             st.info(f"Naipasa na sa **{target_parish}**! Sila lang ang makakakita nito.")
 
                     st.markdown("**🅱️ Master Admin Final Approval & Pagpapadala (Gmail / SMS):**")
@@ -24468,7 +24551,7 @@ def render_workflow_queue_section(df_source: pd.DataFrame, category_label: str, 
                                         n_tok, page_id, ai_draft=clean_body, admin_status="Approved & Sent", approved_by=approver_note
                                     )
                                     backup_action_to_admin_cloud("Approved & Sent via Gmail", sender_name, parish, topic, details, clean_body, approver_note)
-                                    st.cache_data.clear()
+                                    _refresh_wf_queue_only()
                                     st.success(f"✅ {res_mail} Naka-backup na rin sa {BACKUP_ADMIN_EMAIL}!")
                                 else:
                                     st.error(res_mail)
@@ -24477,12 +24560,12 @@ def render_workflow_queue_section(df_source: pd.DataFrame, category_label: str, 
                     with cb2:
                         if st.button("💾 I-save ang Draft", key=f"save_btn_{page_id}", use_container_width=True):
                             update_notion_page_record(n_tok, page_id, ai_draft=edited_draft)
-                            st.cache_data.clear()
-                            st.success("Na-save sa Notion!")
+                            _refresh_wf_queue_only()
+                            st.success("✅ Na-save ang Draft!")
                     with cb3:
                         if st.button("❌ Reject / Archive", key=f"rej_btn_{page_id}", use_container_width=True):
                             update_notion_page_record(n_tok, page_id, ai_draft=edited_draft, admin_status="Rejected / Archived", approved_by="Rejected by Master Admin")
-                            st.cache_data.clear()
+                            _refresh_wf_queue_only()
                             st.warning("Na-reject / Archive.")
 
                     with st.expander(f"📱 Kopyahin para sa SMS / Text Message ({contact_no})"):
@@ -24494,7 +24577,7 @@ def render_workflow_queue_section(df_source: pd.DataFrame, category_label: str, 
                                 n_tok, page_id, ai_draft=edited_draft, admin_status="Approved & Sent", approved_by=approver_note
                             )
                             backup_action_to_admin_cloud("Approved & Sent via SMS", sender_name, parish, topic, details, edited_draft, approver_note)
-                            st.cache_data.clear()
+                            _refresh_wf_queue_only()
                             st.success("Na-record bilang 'Approved & Sent via SMS' at na-backup sa Gmail!")
                 else:
                     p1, p2 = st.columns([1, 1.5])
@@ -24507,7 +24590,7 @@ def render_workflow_queue_section(df_source: pd.DataFrame, category_label: str, 
                                 ai_draft=edited_draft,
                                 approved_by=actor_tag
                             )
-                            st.cache_data.clear()
+                            _refresh_wf_queue_only()
                             st.success("Na-save ang draft!")
                     with p2:
                         if st.button("📥 Tapos Na — Ipasa kay Master Admin para sa Approval", key=f"p_ret_{page_id}", type="primary", use_container_width=True):
@@ -24524,7 +24607,7 @@ def render_workflow_queue_section(df_source: pd.DataFrame, category_label: str, 
                                     approved_by=actor_tag
                                 )
                                 backup_action_to_admin_cloud("Parish Submitted for Approval", sender_name, st.session_state.assigned_parish, topic, details, edited_draft, actor_tag)
-                                st.cache_data.clear()
+                                _refresh_wf_queue_only()
                                 st.success(f"✅ Naipasa na kay Master Admin! Makikita niya na ang {st.session_state.assigned_parish} ang nag-submit nito.")
 
     if shown == 0:
@@ -26766,9 +26849,8 @@ elif app_mode == "📥 Parish Inbox & Action Hub":
     _g4_bc_in = "4. Admin Control & Queue" if st.session_state.user_role == "Master Admin" else "4. Parish CRM & Inbox"
     render_breadcrumbs(["CTG Ministries Database", _g4_bc_in, "Parish Inbox & Action Hub"])
     _now_in_ts = time.time()
-    if _now_in_ts - float(st.session_state.get("_last_inbox_autosync_ts", 0.0)) >= 60.0:
+    if _now_in_ts - float(st.session_state.get("_last_inbox_autosync_ts", 0.0)) >= 300.0:
         st.session_state["_last_inbox_autosync_ts"] = _now_in_ts
-        load_google_form_sheet_data.clear()
         _ensure_notion_records_loaded(force_reload=True)
     else:
         _ensure_notion_records_loaded()
@@ -27113,9 +27195,8 @@ elif app_mode in ["🤝 Church CRM: Visitors & Members", "🤝 Notion CRM (Visit
     _g4_bc_crm = "4. Admin Control & Queue" if st.session_state.user_role == "Master Admin" else "4. Parish CRM & Inbox"
     render_breadcrumbs(["CTG Ministries Database", _g4_bc_crm, "Church CRM: Visitors & Members"])
     _now_crm_ts = time.time()
-    if _now_crm_ts - float(st.session_state.get("_last_crm_autosync_ts", 0.0)) >= 60.0:
+    if _now_crm_ts - float(st.session_state.get("_last_crm_autosync_ts", 0.0)) >= 300.0:
         st.session_state["_last_crm_autosync_ts"] = _now_crm_ts
-        load_google_form_sheet_data.clear()
         _ensure_notion_records_loaded(force_reload=True)
     else:
         _ensure_notion_records_loaded()
@@ -27192,17 +27273,9 @@ elif app_mode in ["🤝 Church CRM: Visitors & Members", "🤝 Notion CRM (Visit
         st.dataframe(disp, use_container_width=True, hide_index=True)
         if not disp.empty:
             st.divider()
-            st.subheader(f"📖 Buong Detalye — {cat_title}")
-            for idx, row in disp.iterrows():
-                first_col = disp.columns[0]
-                title_val = str(row[first_col]).strip() or f"Record #{idx + 1}"
-                details_html = f"<div class='full-text-card'><b>📌 {html_esc(title_val)}</b><br><hr style='margin:6px 0;'>"
-                for c_name in disp.columns:
-                    val_str = str(row[c_name]).strip()
-                    if val_str:
-                        details_html += f"<b>• {html_esc(c_name)}:</b> {html_esc(val_str)}<br>"
-                details_html += "</div>"
-                st.markdown(details_html, unsafe_allow_html=True)
+            st.subheader(f"🤖 AI Auto-Draft, Check, Edit, Approve & Gmail Reply — {cat_title}")
+            st.caption("Awtomatikong gagawa ng draft ang CTG Gabay AI para sa mga bisita/miyembro — i-check, i-edit, i-approve, at i-send nang direkta sa kanilang Gmail.")
+            render_workflow_queue_section(df_cat, f"Church CRM — {cat_title}", f"crm_wf_{key_slug}", st.session_state.ui_default_lang)
 
     t_ft, t_ret, t_am, t_ind, t_all = st.tabs([
         f"👋 First-Time Visitors ({len(df_ft)})",

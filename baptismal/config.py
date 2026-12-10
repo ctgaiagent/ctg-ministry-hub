@@ -56,8 +56,8 @@ KNOWN_BAPTISMAL_SUBFOLDER_IDS: Dict[str, str] = {
 OFFICIAL_2027_BAPTISMAL_DRIVE_TEMPLATES: Dict[str, Dict[str, str]] = {
     "TEMPLATE_2027_OFFICIAL_REGISTRY_PORTRAIT": {
         "label": "1. Official Sacramental Baptismal Registry as of 2027 (A4 Portrait — Default)",
-        "drive_file_id": "1RWLqPzY5w3egKmTyC1W2YTr4oDrBQJTt",
-        "drive_url": "https://drive.google.com/file/d/1RWLqPzY5w3egKmTyC1W2YTr4oDrBQJTt/view?usp=drive_link",
+        "drive_file_id": "1J6bOXHVj1RU67y-3IqdIZX-Q8NHNha9W",
+        "drive_url": "https://drive.google.com/file/d/1J6bOXHVj1RU67y-3IqdIZX-Q8NHNha9W/view?usp=drivesdk",
         "example_drive_file_id": "1UorYZ0-ldHMETq7rx7qyAo_bYaP7Il3A",
         "example_drive_url": "https://drive.google.com/file/d/1UorYZ0-ldHMETq7rx7qyAo_bYaP7Il3A/view?usp=drive_link",
         "folder_id": "13OpZIUB40bMRmDOmCSsaosxLF_U1vibM",
