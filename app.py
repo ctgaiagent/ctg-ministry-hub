@@ -1,5 +1,5 @@
 # pyright: reportUnusedVariable=false, reportUnusedImport=false, reportUnusedFunction=false, reportUnusedClass=false, reportUnreachable=false, reportGeneralTypeIssues=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportOptionalCall=false, reportOptionalIterable=false, reportOptionalContextManager=false, reportOptionalOperand=false, reportArgumentType=false, reportAssignmentType=false, reportReturnType=false, reportIndexIssue=false, reportOperatorIssue=false, reportCallIssue=false, reportAttributeAccessIssue=false, reportMissingImports=false, reportMissingModuleSource=false
-CTG_BUILD_RELEASE_VERSION = "v37_FINAL_2027_fix25"
+CTG_BUILD_RELEASE_VERSION = "v37_FINAL_2027_fix26"
 """
 ================================================================================
 ⛪ CHURCH OF THE TEMPLE OF GOD (CTG) — MINISTRY OPERATIONS & MONITORING HUB
@@ -157,7 +157,7 @@ LOCAL_NOTIFICATIONS_FILE = "ctg_live_notifications.json"
 UI_TRANSLATIONS = {
     "Tagalog": {
         "portal_title": "🧭 Parish Leader Portal — Church of the Temple of God",
-        "portal_sub": "Maligayang pagdating sa opisyal na pang-araw-araw na gabay at ministry portal ng Church of the Temple of God.",
+        "portal_sub": "Opisyal na Ministry Operations, Reporting & Directory Portal ng Church of the Temple of God.",
         "refresh_app": "🔄 I-refresh ang App",
         "delete_populated": "🗑️ Burahin ang Na-populate na Data (Delete Record)",
         "lang_label": "🌐 Wika ng App (Language):",
@@ -513,11 +513,21 @@ def save_encrypted_local_config(cfg_dict: dict):
     try:
         with open(LOCAL_CONFIG_FILE, "w", encoding="utf-8") as f:
             json.dump(_encrypt_config_dict_for_disk(cfg_dict), f, indent=2)
+        _SAVED_CONFIG_DISK_MEMO["sig"] = None
     except Exception:
         pass
 
+_SAVED_CONFIG_DISK_MEMO: dict[str, Any] = {"sig": None, "data": {}}
+
 def load_saved_config() -> dict:
     if os.path.exists(LOCAL_CONFIG_FILE):
+        try:
+            _st_c = os.stat(LOCAL_CONFIG_FILE)
+            _c_sig = (_st_c.st_mtime_ns, _st_c.st_size)
+            if _SAVED_CONFIG_DISK_MEMO.get("sig") == _c_sig and isinstance(_SAVED_CONFIG_DISK_MEMO.get("data"), dict):
+                return dict(_SAVED_CONFIG_DISK_MEMO["data"])
+        except Exception:
+            _c_sig = None
         try:
             with open(LOCAL_CONFIG_FILE, "r", encoding="utf-8") as f:
                 d = json.load(f)
@@ -535,6 +545,8 @@ def load_saved_config() -> dict:
                 cur_c_u = str(d.get("CLOUD_SPREADSHEET_URL", "")).strip()
                 if any(old_c in cur_c_u for old_c in ("1v7BFj32ixL7xg5BaElAU1Ji-zsSKhdOF", "1s-HWF_IxwAq2m", "12u2EioMKV6uiujuBf_M3qCHqRGbKrQ5g")):
                     d["CLOUD_SPREADSHEET_URL"] = DEFAULT_CLOUD_SPREADSHEET_URL
+                _SAVED_CONFIG_DISK_MEMO["sig"] = _c_sig
+                _SAVED_CONFIG_DISK_MEMO["data"] = dict(d)
                 return d
             return {}
         except Exception:
@@ -943,8 +955,8 @@ def apply_dynamic_app_styles():
             padding: 12px;
             border-radius: 8px 8px 0 0;
             font-weight: 800;
-            font-size: 1.25rem;
-            letter-spacing: 0.8px;
+            font-size: 1.06rem;
+            letter-spacing: 0.5px;
             margin-top: 6px;
         }}
         .pmr-subbanner {{
@@ -954,8 +966,8 @@ def apply_dynamic_app_styles():
             padding: 10px;
             border-radius: 0 0 8px 8px;
             font-weight: 700;
-            font-size: 1.02rem;
-            margin-bottom: 14px;
+            font-size: 0.88rem;
+            margin-bottom: 10px;
             border: 1px solid #14532D;
         }}
         .pmr-subbanner * {{ color: #14532D !important; }}
@@ -1024,8 +1036,8 @@ def apply_dynamic_app_styles():
             border: 1px solid {side_box_border} !important;
             border-top: 4px solid {card_border} !important;
             border-radius: 10px !important;
-            padding: 12px 16px !important;
-            box-shadow: 0 3px 10px rgba(0, 0, 0, 0.14) !important;
+            padding: 11px 14px !important;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14) !important;
         }}
         [data-testid="stMetricLabel"] p, [data-testid="stMetricLabel"] span {{
             font-weight: 700 !important;
@@ -1076,8 +1088,8 @@ def apply_dynamic_app_styles():
             padding: 10px 16px !important;
             border-radius: 8px !important;
             font-weight: 800 !important;
-            font-size: 1.05rem !important;
-            margin-top: 8px !important;
+            font-size: 0.94rem !important;
+            margin-top: 6px !important;
             margin-bottom: 10px !important;
             border-left: 5px solid #4ADE80 !important;
             box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18) !important;
@@ -10001,13 +10013,21 @@ if "login_parish" not in st.session_state:
 if "auto_cloud_backup" not in st.session_state:
     st.session_state.auto_cloud_backup = True
 
+_LIVE_NOTIFS_DISK_MEMO: dict[str, Any] = {"sig": None, "data": []}
+
 def load_live_notifications() -> list:
     if os.path.exists(LOCAL_NOTIFICATIONS_FILE):
         try:
+            _st_n = os.stat(LOCAL_NOTIFICATIONS_FILE)
+            _n_sig = (_st_n.st_mtime_ns, _st_n.st_size)
+            if _LIVE_NOTIFS_DISK_MEMO.get("sig") == _n_sig:
+                return list(_LIVE_NOTIFS_DISK_MEMO["data"])
             with open(LOCAL_NOTIFICATIONS_FILE, "r", encoding="utf-8") as f:
                 data = json.load(f)
             if isinstance(data, list):
-                return data
+                _LIVE_NOTIFS_DISK_MEMO["sig"] = _n_sig
+                _LIVE_NOTIFS_DISK_MEMO["data"] = list(data)
+                return list(data)
         except Exception:
             pass
     return []
@@ -10147,7 +10167,7 @@ if not st.session_state.authenticated:
     with st.form("login_form"):
         username_input = st.text_input("👤 Username:").strip().lower()
         password_input = st.text_input("🔑 Password:", type="password").strip()
-        submit = st.form_submit_button("🔓 Buksan ang Parish Leader Portal (Login)", type="primary", use_container_width=True)
+        submit = st.form_submit_button("🔓 Sign In to CTG Ministry Portal", type="primary", use_container_width=True)
         if submit:
             acc_info, auth_warn_msg = verify_account_credentials_detailed(username_input, password_input)
             if acc_info is not None:
@@ -16993,8 +17013,6 @@ def _ensure_v37_rev38_parish_operations_clean_reset_once() -> None:
     except Exception:
         pass
 
-_ensure_v37_rev38_parish_operations_clean_reset_once()
-
 def _ensure_v37_rev39_outreach_sigs_restored_once() -> None:
     """One-time v37_rev40 clean startup reset of Parish Operations & Reports and old notifications
     so all old test records and old notifications are cleared before new user testing."""
@@ -17007,7 +17025,10 @@ def _ensure_v37_rev39_outreach_sigs_restored_once() -> None:
     except Exception:
         pass
 
-_ensure_v37_rev39_outreach_sigs_restored_once()
+if not getattr(sys, "_ctg_startup_ops_reset_checked", False):
+    _ensure_v37_rev38_parish_operations_clean_reset_once()
+    _ensure_v37_rev39_outreach_sigs_restored_once()
+    sys._ctg_startup_ops_reset_checked = True
 
 def resolve_display_week_date(rec: dict, month_name: str, week_label: str, year_val: int = 2027) -> str:
     """Ginagamit ang aktwal na report_date kung tapos na at akma sa buwan; kung default '01/02/27' sa ibang buwan/linggo, ibinibigay ang eksaktong 2027 Saturday date."""
@@ -19813,7 +19834,7 @@ def render_weekly_report_page():
                     dl_col_a, dl_col_b = st.columns([1.45, 1.35])
                     with dl_col_a:
                         lock_submission_on = st.toggle(
-                            "🔒 Manual Lock / Unlock ng Pasahan (ON = Naka-LOCK ang Upload | OFF = UNLOCKED / Pwedeng Mag-upload ang mga Leaders)",
+                            "🔒 Manual Lock / Unlock ng Pasahan (ON = Naka-LOCK ang Upload | OFF = UNLOCKED / Maaaring Mag-upload ang mga Leaders)",
                             key="master_deadline_lock_toggle",
                             on_change=_on_master_lock_toggle_clicked
                         )
@@ -21406,7 +21427,7 @@ def render_weekly_report_page():
                 gm_c1, gm_c2, gm_c3 = st.columns([1.4, 1.6, 1.0])
                 with gm_c1:
                     perf_email_to = st.text_input(
-                        "📧 Email ng Tatanggap (pwedeng marami, paghiwalayin ng comma):",
+                        "📧 Email ng Tatanggap (maaaring marami, paghiwalayin ng comma):",
                         value=BACKUP_ADMIN_EMAIL,
                         key="perf_rep_email_to"
                     )
@@ -22439,7 +22460,7 @@ def render_outreach_visitation_missionary_page():
                     disabled=is_viewer_only_out,
                     key="btn_outreach_check_edit_push_drive",
                 ):
-                    push_status = st.status("⏳ Itina-type ang na-check at na-edit na records sa App at ipinupush sa Google Drive...", expanded=True)
+                    push_status = st.status("⏳ Sine-save at sini-sync ang mga na-verify na records sa App at Google Drive...", expanded=True)
                     push_prog = st.progress(20, text="⏳ Step 1/3: Binabasa ang mga naka-check na rows at petsa...")
                     push_status.write("📋 Step 1/3: Inaayos ang mga naka-check na House Visitation, Missionary Work & Indoctrination rows base sa Petsa at napiling Buwan/Linggo...")
                     grouped_push: dict[tuple[str, str, str], dict[str, list[dict]]] = {}
@@ -24591,8 +24612,8 @@ def _compute_shared_state_signature() -> str:
     for f_path in [LOCAL_WEEKLY_REPORTS_DB, LOCAL_CONFIG_FILE]:
         try:
             if os.path.exists(f_path):
-                with open(f_path, "rb") as f_b:
-                    parts.append(hashlib.md5(f_b.read()).hexdigest())
+                _st_s = os.stat(f_path)
+                parts.append(f"{_st_s.st_mtime_ns}:{_st_s.st_size}")
             else:
                 parts.append("0")
         except Exception:

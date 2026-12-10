@@ -756,7 +756,7 @@ def inject_enterprise_theme_css() -> None:
             letter-spacing: 0.04em;
         }}
         .ctg-metric-value {{
-            font-size: 1.42rem;
+            font-size: 1.28rem;
             color: {t["text"]};
             font-weight: 800;
             margin-top: 3px;
@@ -808,6 +808,167 @@ def inject_enterprise_theme_css() -> None:
             overflow-x: auto !important;
             max-width: 100% !important;
             -webkit-overflow-scrolling: touch !important;
+        }}
+
+        /* 6b. PRO ENTERPRISE TYPOGRAPHY, ALIGNED BOXES, INPUTS, TEXTBOXES & BUTTONS */
+        section.main h1 {{
+            font-size: 1.38rem !important;
+            font-weight: 800 !important;
+            line-height: 1.30 !important;
+            letter-spacing: -0.01em !important;
+            margin: 0.25rem 0 0.50rem 0 !important;
+            color: {t["text"]} !important;
+        }}
+        section.main h2 {{
+            font-size: 1.16rem !important;
+            font-weight: 800 !important;
+            line-height: 1.32 !important;
+            margin: 0.35rem 0 0.45rem 0 !important;
+            color: {t["text"]} !important;
+        }}
+        section.main h3 {{
+            font-size: 1.02rem !important;
+            font-weight: 700 !important;
+            line-height: 1.35 !important;
+            margin: 0.30rem 0 0.40rem 0 !important;
+            color: {t["text"]} !important;
+        }}
+        section.main h4 {{
+            font-size: 0.94rem !important;
+            font-weight: 700 !important;
+            line-height: 1.35 !important;
+            margin: 0.35rem 0 0.35rem 0 !important;
+            color: {t["soft_gold"]} !important;
+        }}
+        section.main h5, section.main h6 {{
+            font-size: 0.87rem !important;
+            font-weight: 700 !important;
+            line-height: 1.35 !important;
+            margin: 0.28rem 0 0.30rem 0 !important;
+        }}
+        section.main p, section.main li {{
+            font-size: 0.875rem !important;
+            line-height: 1.48 !important;
+        }}
+        section.main .stCaption, section.main [data-testid="stCaptionContainer"] p {{
+            font-size: 0.78rem !important;
+            line-height: 1.40 !important;
+            color: {t["muted_text"]} !important;
+        }}
+        /* Clean, Uniform Form Boxes, Textboxes, Selectboxes & Number Inputs */
+        [data-testid="stForm"] {{
+            background-color: {t["secondary"]} !important;
+            border: 1px solid {t["border"]} !important;
+            border-radius: 10px !important;
+            padding: 16px 18px !important;
+            margin-bottom: 12px !important;
+            box-shadow: 0 3px 12px rgba(0, 0, 0, 0.22) !important;
+        }}
+        [data-testid="stWidgetLabel"] p,
+        .stTextInput label, .stTextArea label, .stSelectbox label,
+        .stMultiSelect label, .stNumberInput label, .stDateInput label,
+        .stFileUploader label, .stRadio label {{
+            font-size: 0.80rem !important;
+            font-weight: 600 !important;
+            color: {t["text"]} !important;
+            margin-bottom: 3px !important;
+            line-height: 1.30 !important;
+        }}
+        .stTextInput input, .stNumberInput input, .stDateInput input,
+        [data-baseweb="input"] input {{
+            font-size: 0.86rem !important;
+            min-height: 38px !important;
+            height: 38px !important;
+            padding: 6px 11px !important;
+            border-radius: 8px !important;
+        }}
+        .stTextArea textarea, [data-baseweb="textarea"] textarea {{
+            font-size: 0.86rem !important;
+            line-height: 1.45 !important;
+            padding: 8px 11px !important;
+            border-radius: 8px !important;
+        }}
+        [data-baseweb="select"] > div {{
+            min-height: 38px !important;
+            font-size: 0.85rem !important;
+            border-radius: 8px !important;
+        }}
+        [data-baseweb="base-input"], [data-baseweb="select"] > div {{
+            border-radius: 8px !important;
+            transition: border-color 0.15s ease, box-shadow 0.15s ease !important;
+        }}
+        [data-baseweb="base-input"]:focus-within, [data-baseweb="select"] > div:focus-within {{
+            border-color: {t["accent_gold"]} !important;
+            box-shadow: 0 0 0 1px {t["accent_gold"]} !important;
+        }}
+        /* Uniform Buttons & Metric Cards */
+        section.main .stButton > button,
+        section.main .stDownloadButton > button,
+        [data-testid="stFormSubmitButton"] > button {{
+            min-height: 38px !important;
+            font-size: 0.83rem !important;
+            font-weight: 600 !important;
+            border-radius: 8px !important;
+            padding: 6px 14px !important;
+            line-height: 1.25 !important;
+        }}
+        [data-testid="stMetric"] {{
+            background-color: {t["secondary"]} !important;
+            border: 1px solid {t["border"]} !important;
+            border-top: 3px solid {t["accent_gold"]} !important;
+            border-radius: 10px !important;
+            padding: 11px 14px !important;
+            min-height: 80px !important;
+        }}
+        [data-testid="stMetricLabel"] p {{
+            font-size: 0.72rem !important;
+            text-transform: uppercase !important;
+            letter-spacing: 0.04em !important;
+            color: {t["muted_text"]} !important;
+        }}
+        [data-testid="stMetricValue"] div {{
+            font-size: 1.32rem !important;
+            font-weight: 800 !important;
+            color: {t["text"]} !important;
+            line-height: 1.20 !important;
+        }}
+        /* Clean Compact Alerts & File Uploaders */
+        [data-testid="stAlert"] {{
+            padding: 9px 13px !important;
+            border-radius: 8px !important;
+            margin-bottom: 10px !important;
+        }}
+        [data-testid="stAlert"] p {{
+            font-size: 0.84rem !important;
+            line-height: 1.42 !important;
+        }}
+        [data-testid="stFileUploaderDropzone"] {{
+            padding: 10px 14px !important;
+            border-radius: 8px !important;
+            border: 1px dashed {t["border"]} !important;
+            background-color: {t["primary"]} !important;
+        }}
+        /* Clean Compact Tabs */
+        [data-baseweb="tab-list"] {{
+            gap: 6px !important;
+            padding: 5px 7px !important;
+            border-radius: 9px !important;
+            overflow-x: auto !important;
+            flex-wrap: nowrap !important;
+            scrollbar-width: thin !important;
+        }}
+        button[data-baseweb="tab"] {{
+            font-size: 0.81rem !important;
+            font-weight: 600 !important;
+            padding: 6px 12px !important;
+            white-space: nowrap !important;
+            flex-shrink: 0 !important;
+            border-radius: 7px !important;
+        }}
+        hr {{
+            margin: 0.75rem 0 !important;
+            border-color: {t["border"]} !important;
+            opacity: 0.55 !important;
         }}
 
         /* 7. Whole-App Simulated Device View CSS (when Tablet Preview or Mobile Phone Preview is selected) */
@@ -1214,7 +1375,7 @@ def render_module_page_header(
         f"<div style='display:flex;align-items:center;gap:10px;flex:1;min-width:180px;'>"
         f"{logo_el}"
         f"<div style='min-width:0;flex:1;'>"
-        f"<div style='font-size:1.08rem;font-weight:800;color:{t['text']};line-height:1.25;'>{_esc(title)}</div>"
+        f"<div style='font-size:1.04rem;font-weight:800;color:{t['text']};line-height:1.25;'>{_esc(title)}</div>"
         f"{sub_html}"
         f"</div></div>"
         f"{scope_html}"
@@ -2310,7 +2471,7 @@ def render_master_admin_dashboard(
         f"<div>"
         f"<div style='font-size:0.72rem;font-weight:800;color:{t['soft_gold']};text-transform:uppercase;letter-spacing:0.06em;'>"
         f"Church of the Temple of God &bull; Executive Administration</div>"
-        f"<div style='font-size:1.18rem;font-weight:900;color:{t['text']};line-height:1.2;'>"
+        f"<div style='font-size:1.10rem;font-weight:800;color:{t['text']};line-height:1.2;'>"
         f"CTG Ministries Database — Master Admin Dashboard</div>"
         f"<div style='font-size:0.79rem;color:{t['muted_text']};margin-top:3px;'>"
         f"Building a Stronger Church Community &bull; Full Global Oversight Across All 10 Parishes</div>"
@@ -2458,7 +2619,7 @@ def render_leaders_admin_dashboard(
         f"<div>"
         f"<div style='font-size:0.72rem;font-weight:800;color:{t['soft_gold']};text-transform:uppercase;letter-spacing:0.06em;'>"
         f"Church of the Temple of God &bull; Parish Leadership Workspace</div>"
-        f"<div style='font-size:1.16rem;font-weight:900;color:{t['text']};line-height:1.2;'>"
+        f"<div style='font-size:1.04rem;font-weight:800;color:{t['text']};line-height:1.2;'>"
         f"Welcome, {_esc(leader_name)}</div>"
         f"<div style='font-size:0.79rem;color:{t['muted_text']};margin-top:3px;'>"
         f"Role: <strong style='color:{t['soft_gold']};'>{_esc(leader_title)}</strong> &bull; "

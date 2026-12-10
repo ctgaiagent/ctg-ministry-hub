@@ -384,15 +384,23 @@ def _render_2027_certificate_pil_image(
 
 
 
+_BLANK_BAP_PDF_CACHE: Optional[bytes] = None
+_BLANK_BAP_XLSX_CACHE: Dict[str, bytes] = {}
+
+
 def render_blank_baptismal_template_pdf() -> bytes:
-    """Returns a 100% blank, print-ready A4 PDF of the Official 2027 Baptismal Certificate Template (zero pre-filled text)."""
+    """Returns a 100% blank, print-ready A4 PDF of the Official 2027 Baptismal Certificate Template (cached in memory)."""
+    global _BLANK_BAP_PDF_CACHE
+    if _BLANK_BAP_PDF_CACHE is not None:
+        return _BLANK_BAP_PDF_CACHE
     if os.path.exists(_BG_PORTRAIT_PATH):
         im = Image.open(_BG_PORTRAIT_PATH).convert("RGB")
     else:
         im = Image.new("RGB", (1654, 2339), (253, 252, 248))
     buf = io.BytesIO()
     im.save(buf, format="PDF", resolution=200.0)
-    return buf.getvalue()
+    _BLANK_BAP_PDF_CACHE = buf.getvalue()
+    return _BLANK_BAP_PDF_CACHE
 
 
 def render_baptismal_certificate_pdf(
@@ -495,6 +503,9 @@ def build_official_baptismal_certificate_excel_template_bytes(
 
     rec = {k: v for k, v in (record.items() if isinstance(record, dict) else []) if not str(k).startswith("_")}
     is_blank_template = not any(str(rec.get(k) or "").strip() for k in ("Name of the Child", "Date of Baptism", "Name of the Father"))
+    _blank_cache_key = f"{normalize_template_key(template_key)}|{certificate_id}|{issuance_date}"
+    if is_blank_template and _blank_cache_key in _BLANK_BAP_XLSX_CACHE:
+        return _BLANK_BAP_XLSX_CACHE[_blank_cache_key]
 
     def _cell_val(field_name: str) -> str:
         raw_v = rec.get(field_name)
@@ -661,7 +672,10 @@ def build_official_baptismal_certificate_excel_template_bytes(
     out = io.BytesIO()
     wb.save(out)
     wb.close()
-    return out.getvalue()
+    res_bytes = out.getvalue()
+    if is_blank_template:
+        _BLANK_BAP_XLSX_CACHE[_blank_cache_key] = res_bytes
+    return res_bytes
 
 
 def populate_custom_drive_excel_baptismal_template(

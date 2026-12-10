@@ -1516,8 +1516,17 @@ def render_combined_visitors_and_inactive_summary_portal(db: Optional[DatabaseMa
         return
 
     try:
-        vis_svc.sync_visitors_from_weekly_reports()
-        inact_svc.sync_inactive_from_weekly_reports()
+        import os as _os_vis
+        _wk_f = "ctg_weekly_monitoring_records.json"
+        _wk_sig = (
+            f"{_os_vis.path.getmtime(_wk_f)}:{_os_vis.path.getsize(_wk_f)}"
+            if _os_vis.path.exists(_wk_f)
+            else "empty"
+        )
+        if st.session_state.get("_vis_inact_last_sync_sig") != _wk_sig:
+            vis_svc.sync_visitors_from_weekly_reports()
+            inact_svc.sync_inactive_from_weekly_reports()
+            st.session_state["_vis_inact_last_sync_sig"] = _wk_sig
     except Exception:
         pass
 
@@ -1530,7 +1539,7 @@ def render_combined_visitors_and_inactive_summary_portal(db: Optional[DatabaseMa
             <div style="font-size:0.74rem;color:#F2D58A;font-weight:800;text-transform:uppercase;letter-spacing:0.04em;">
                 🧑‍🤝‍🧑🟡 CTG VISITORS ATTENDANCE &amp; INACTIVE ATTENDANCE SUMMARY (2027) &bull; {_html_esc(scope_badge)}
             </div>
-            <h2 style="margin:4px 0;color:#F8FAFC;font-size:1.25rem;font-weight:800;">
+            <h2 style="margin:4px 0;color:#F8FAFC;font-size:1.10rem;font-weight:800;">
                 🧑‍🤝‍🧑 Visitors Attendance &amp; 🟡 Inactive Attendance — 2027 Summary Records (Jan–Dec 2027)
             </h2>
             <p style="margin:0;color:#AAB7CA;font-size:0.84rem;">
@@ -1638,7 +1647,7 @@ def render_visitor_attendance_portal(db: Optional[DatabaseManager] = None) -> No
             <div style="font-size:0.74rem;color:#F2D58A;font-weight:800;text-transform:uppercase;letter-spacing:0.04em;">
                 🧑‍🤝‍🧑 CTG VISITOR ATTENDANCE &amp; ACTIVITY MONITORING &bull; {_html_esc(scope_badge)}
             </div>
-            <h2 style="margin:4px 0;color:#F8FAFC;font-size:1.25rem;font-weight:800;">
+            <h2 style="margin:4px 0;color:#F8FAFC;font-size:1.10rem;font-weight:800;">
                 🧑‍🤝‍🧑 Visitor Attendance Dashboard &amp; Parish Visitor Registry
             </h2>
             <p style="margin:0;color:#AAB7CA;font-size:0.84rem;">
@@ -2559,7 +2568,7 @@ def render_inactive_attendance_portal(db: Optional[DatabaseManager] = None) -> N
             <div style="font-size:0.74rem;color:#F2D58A;font-weight:800;text-transform:uppercase;letter-spacing:0.04em;">
                 🟡 CTG INACTIVE MEMBER ATTENDANCE &amp; REACTIVATION MONITORING &bull; {_html_esc(scope_badge)}
             </div>
-            <h2 style="margin:4px 0;color:#F8FAFC;font-size:1.25rem;font-weight:800;">
+            <h2 style="margin:4px 0;color:#F8FAFC;font-size:1.10rem;font-weight:800;">
                 🟡 Inactive Attendance Dashboard &amp; Parish Inactive Member Attendance Registry
             </h2>
             <p style="margin:0;color:#AAB7CA;font-size:0.84rem;">

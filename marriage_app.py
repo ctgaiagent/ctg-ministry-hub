@@ -81,7 +81,7 @@ def _inject_marriage_theme_css() -> None:
         .mar-hero h2 {
             color: #F8FAFC !important;
             margin: 0 0 0.25rem 0 !important;
-            font-size: 1.30rem !important;
+            font-size: 1.12rem !important;
             font-weight: 800 !important;
         }
         .mar-gold-badge {
@@ -119,7 +119,7 @@ def _inject_marriage_theme_css() -> None:
             text-transform: uppercase;
         }
         .mar-kpi-val {
-            font-size: 1.50rem;
+            font-size: 1.28rem;
             color: #F8FAFC;
             font-weight: 800;
             margin-top: 0.15rem;
@@ -603,18 +603,8 @@ def render_marriage_portal(embedded_in_hub: bool = False) -> None:
         unsafe_allow_html=True,
     )
 
-    # Auto-sync once per session if Google Drive service is available
-    if not st.session_state.get("_mar_jpeg_auto_synced"):
-        try:
-            sync_records_from_marriage_jpeg_folder(
-                db=db,
-                drive_mgr=drive_mgr,
-                images_folder_id=DEFAULT_MARRIAGE_IMAGES_FOLDER_ID,
-                actor=user,
-            )
-            st.session_state["_mar_jpeg_auto_synced"] = True
-        except Exception:
-            st.session_state["_mar_jpeg_auto_synced"] = True
+    # Mark session ready immediately (verified archive is pre-indexed locally; use Manual Sync in Tab 6 for live Drive refresh)
+    st.session_state.setdefault("_mar_jpeg_auto_synced", True)
 
     _mar_side_sel = str(st.session_state.get("mar_contextual_nav") or "Dashboard").strip()
     _mar_tab_map = {
@@ -919,7 +909,7 @@ def render_marriage_portal(embedded_in_hub: bool = False) -> None:
                 st.markdown(
                     f"#### 🖼️ Scanned Marriage Certificate File (`{escape_html_text(rec.get('MC Number', ''))}` • `MARRIAGE CERTIFICATE JPEG`)"
                 )
-                st.caption("Ang scanned image file mula sa `MARRIAGE CERTIFICATE JPEG` ay ang mismong Marriage Certificate file na pwedeng i-preview, i-rotate, i-zoom, at i-print.")
+                st.caption("Ang scanned image file mula sa `MARRIAGE CERTIFICATE JPEG` ay ang mismong Marriage Certificate file na maaaring i-preview, i-rotate, i-zoom, at i-print.")
                 img_drive_id = str(rec.get("Scanned Image Drive ID") or "").strip()
                 img_filename = str(rec.get("Scanned Image Filename") or "").strip()
 
@@ -1266,36 +1256,39 @@ def render_marriage_portal(embedded_in_hub: bool = False) -> None:
                 key="mar_cert_template_sel",
             )
             _picked_mar_tpl_key = _mar_tpl_keys[_mar_tpl_labels.index(_picked_mar_tpl_lbl)]
-            with st.expander("🎨 Download Editable A4 Portrait Adobe Photoshop (.PSD) Marriage Certificate Templates (3 Designs with Logo & Signature)", expanded=False):
-                from templates.psd_certificate_builder import generate_a4_portrait_certificate_psd_bytes
-                _pm1, _pm2, _pm3 = st.columns(3)
-                with _pm1:
-                    st.download_button(
-                        "⬇️ 1. Classic Gold & Navy (.psd)",
-                        data=generate_a4_portrait_certificate_psd_bytes("MARRIAGE", 1),
-                        file_name="CTG_Marriage_Certificate_Template_1_Classic_Gold_Navy_A4_Portrait.psd",
-                        mime="image/vnd.adobe.photoshop",
-                        use_container_width=True,
-                        key="dl_mar_psd_1",
-                    )
-                with _pm2:
-                    st.download_button(
-                        "⬇️ 2. Emerald Sanctuary (.psd)",
-                        data=generate_a4_portrait_certificate_psd_bytes("MARRIAGE", 2),
-                        file_name="CTG_Marriage_Certificate_Template_2_Emerald_Sanctuary_A4_Portrait.psd",
-                        mime="image/vnd.adobe.photoshop",
-                        use_container_width=True,
-                        key="dl_mar_psd_2",
-                    )
-                with _pm3:
-                    st.download_button(
-                        "⬇️ 3. Royal Parchment (.psd)",
-                        data=generate_a4_portrait_certificate_psd_bytes("MARRIAGE", 3),
-                        file_name="CTG_Marriage_Certificate_Template_3_Royal_Parchment_A4_Portrait.psd",
-                        mime="image/vnd.adobe.photoshop",
-                        use_container_width=True,
-                        key="dl_mar_psd_3",
-                    )
+            with st.expander("🎨 Download Editable A4 Portrait Adobe Photoshop (.PSD) Marriage Certificate Templates (3 Designs)", expanded=False):
+                if st.checkbox("⚡ I-load ang 3 Editable .PSD Files para Ma-download", value=False, key="chk_load_mar_psd_tpls"):
+                    from templates.psd_certificate_builder import generate_a4_portrait_certificate_psd_bytes
+                    _pm1, _pm2, _pm3 = st.columns(3)
+                    with _pm1:
+                        st.download_button(
+                            "⬇️ 1. Classic Gold & Navy (.psd)",
+                            data=generate_a4_portrait_certificate_psd_bytes("MARRIAGE", 1),
+                            file_name="CTG_Marriage_Certificate_Template_1_Classic_Gold_Navy_A4_Portrait.psd",
+                            mime="image/vnd.adobe.photoshop",
+                            use_container_width=True,
+                            key="dl_mar_psd_1",
+                        )
+                    with _pm2:
+                        st.download_button(
+                            "⬇️ 2. Emerald Sanctuary (.psd)",
+                            data=generate_a4_portrait_certificate_psd_bytes("MARRIAGE", 2),
+                            file_name="CTG_Marriage_Certificate_Template_2_Emerald_Sanctuary_A4_Portrait.psd",
+                            mime="image/vnd.adobe.photoshop",
+                            use_container_width=True,
+                            key="dl_mar_psd_2",
+                        )
+                    with _pm3:
+                        st.download_button(
+                            "⬇️ 3. Royal Parchment (.psd)",
+                            data=generate_a4_portrait_certificate_psd_bytes("MARRIAGE", 3),
+                            file_name="CTG_Marriage_Certificate_Template_3_Royal_Parchment_A4_Portrait.psd",
+                            mime="image/vnd.adobe.photoshop",
+                            use_container_width=True,
+                            key="dl_mar_psd_3",
+                        )
+                else:
+                    st.caption("I-check ang box sa itaas upang i-prepare ang 3 editable Adobe Photoshop (.psd) templates.")
             _ms_c1, _ms_c2 = st.columns(2)
             with _ms_c1:
                 _mar_sig_up = st.file_uploader("✍️ Mag-upload ng Signature Image (PNG/JPG — Auto-ilagay sa A4 Certificate):", type=["png", "jpg", "jpeg"], key="mar_tab5_sig_up")

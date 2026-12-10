@@ -555,11 +555,11 @@ def render_security_access_portal(
 
     st.markdown(
         """
-        <div style="background-color:#10213D;border:1px solid #34445E;border-left:4px solid #D4A640;border-radius:10px;padding:14px 16px;margin-bottom:12px;">
+        <div style="background-color:#10213D;border:1px solid #34445E;border-left:4px solid #D4A640;border-radius:10px;padding:12px 16px;margin-bottom:10px;">
             <div style="font-size:0.74rem;color:#F2D58A;font-weight:800;text-transform:uppercase;letter-spacing:0.04em;">
                 🔐 MASTER ADMIN EXCLUSIVE &bull; CENTRALIZED ACCESS &amp; RBAC GOVERNANCE
             </div>
-            <h2 style="margin:4px 0;color:#F8FAFC;font-size:1.25rem;font-weight:800;">
+            <h2 style="margin:4px 0;color:#F8FAFC;font-size:1.10rem;font-weight:800;">
                 🔐 Security Access Center — Parish Leader Admin Governance
             </h2>
             <p style="margin:0;color:#AAB7CA;font-size:0.84rem;">

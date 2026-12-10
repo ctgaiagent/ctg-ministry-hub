@@ -345,11 +345,11 @@ def render_data_management_portal(
     scope_label = "All 10 CTG Parishes (Master Admin)" if is_master else f"{eff_parish} (Parish Leader Scope)"
     st.markdown(
         f"""
-        <div style="background-color:#10213D;border:1px solid #34445E;border-left:4px solid #D4A640;border-radius:10px;padding:14px 16px;margin-bottom:12px;">
+        <div style="background-color:#10213D;border:1px solid #34445E;border-left:4px solid #D4A640;border-radius:10px;padding:12px 16px;margin-bottom:10px;">
             <div style="font-size:0.74rem;color:#F2D58A;font-weight:800;text-transform:uppercase;letter-spacing:0.04em;">
                 🗄️ CENTRALIZED DATA MANAGEMENT CENTER &bull; {_html_esc(scope_label)}
             </div>
-            <h2 style="margin:4px 0;color:#F8FAFC;font-size:1.25rem;font-weight:800;">
+            <h2 style="margin:4px 0;color:#F8FAFC;font-size:1.10rem;font-weight:800;">
                 🗄️ CTG Data Management, Validation, Exports &amp; System Backup
             </h2>
             <p style="margin:0;color:#AAB7CA;font-size:0.84rem;">

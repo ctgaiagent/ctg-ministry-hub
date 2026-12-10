@@ -406,7 +406,7 @@ def _render_parish_leader_admin_dashboard(
     st.markdown(
         f"<div class='ctg-bap-banner'>"
         f"<h2>⛪ {escape_html_text(assigned_parish)} — Parish Leader Admin Baptismal Dashboard</h2>"
-        f"<p>1. Magpasa ng Bagong Na-Baptize sa Master Admin • 2. Mag-Request ng Dating Copy / Certified Certificate sa Master Admin • 3. I-print ang Approved Copy</p>"
+        f"<p>1. Magpasa ng Bagong Nabinyagan sa Master Admin • 2. Mag-Request ng Dating Copy / Certified Certificate sa Master Admin • 3. I-print ang Approved Copy</p>"
         f"</div>",
         unsafe_allow_html=True,
     )
@@ -452,7 +452,7 @@ def _render_parish_leader_admin_dashboard(
     with ptab_new_bap:
         st.subheader(f"✍️ Direct New Baptism Registration — {assigned_parish}")
         st.info(
-            f"📌 **Para sa {assigned_parish} Leader Admin:** I-fill up ang bagong na-baptize at i-upload ang Baptismal Image/File. "
+            f"📌 **Para sa {assigned_parish} Leader Admin:** Punan ang bagong nabinyagan at i-upload ang Baptismal Image/File. "
             "Mapupunta ito sa **Master Admin Confirmation Queue** upang i-confirm ng Master Admin, i-encode sa `OVERALL BAPTISMAL CERTIFICATE LIST.xlsx` sa Google Drive, at i-save ang image/file sa Google Drive."
         )
         avail_tpl_map_p = cert_svc.get_available_templates()
@@ -485,7 +485,7 @@ def _render_parish_leader_admin_dashboard(
                 st.caption("✨ *Auto-Image Fixer Aktibo: Awtomatikong inaayos ang rotation, linaw, at sukat bago i-upload sa Google Drive.*")
             f_btn_c1, f_btn_c2 = st.columns([1.6, 1.2])
             with f_btn_c1:
-                sub_new_bap_btn = st.form_submit_button("📤 Ipasa ang Bagong Baptized sa Master Admin para I-confirm at I-encode sa Google Drive", type="primary", use_container_width=True)
+                sub_new_bap_btn = st.form_submit_button("📤 Ipasa ang Bagong Nabinyagan sa Master Admin para I-confirm at I-encode sa Google Drive", type="primary", use_container_width=True)
             with f_btn_c2:
                 prev_new_bap_btn = st.form_submit_button("👁️ I-preview Muna sa Napiling Baptismal Certificate Template", use_container_width=True)
 
@@ -560,15 +560,15 @@ def _render_parish_leader_admin_dashboard(
                 st.error(f"⚠️ Certificate preview error: {redact_sensitive_text(_p_prev_ex)}")
 
         st.divider()
-        st.markdown(f"#### 📂 Mga Naipasa Kong Bagong Baptized sa Master Admin ({assigned_parish})")
+        st.markdown(f"#### 📂 Mga Naipasa Kong Bagong Nabinyagan sa Master Admin ({assigned_parish})")
         subs = reg_svc.list_submissions_for_actor(account_id)
         if not subs:
             st.info("Wala pang naipapasang new baptism submission mula sa iyong parokya.")
         else:
             st.dataframe(subs, use_container_width=True, hide_index=True)
-            with st.expander("🎨 Pumili ng Template at Tingnan ang Baptismal Certificate ng Na-encode na Bagong Baptized", expanded=True):
+            with st.expander("🎨 Pumili ng Template at Tingnan ang Baptismal Certificate ng Na-encode na Bagong Nabinyagan", expanded=True):
                 sub_opts_p = [f"{s['record_id']} — {s.get('child_name', '')} ({s.get('date_of_baptism', '')})" for s in subs]
-                picked_sub_lbl_p = st.selectbox("Piliin ang Na-encode na Bagong Baptized:", sub_opts_p, key="p_sub_cert_preview_sel")
+                picked_sub_lbl_p = st.selectbox("Piliin ang Na-encode na Bagong Nabinyagan:", sub_opts_p, key="p_sub_cert_preview_sel")
                 picked_sub_id_p = picked_sub_lbl_p.split(" — ")[0].strip()
                 picked_sub_row_p = next((s for s in subs if s["record_id"] == picked_sub_id_p), subs[0])
                 picked_payload_p = json.loads(picked_sub_row_p["payload_json"])
@@ -1048,7 +1048,7 @@ def _autofill_baptism_payload_from_uploaded_files(
 
 def _render_ai_new_baptism_auto_encoder(prefix_key: str, default_parish: str = "") -> None:
     """Renders the AI / Smart Auto-Encoder box above New Baptism forms to auto-fill all fields from text, photo, or PDF."""
-    with st.expander("🤖 AI / Smart Auto-Encoder para sa Bagong Na-Baptize (Paste Text o Mag-upload ng Photo/Form)", expanded=False):
+    with st.expander("🤖 AI / Smart Auto-Encoder para sa Bagong Nabinyagan (Paste Text o Mag-upload ng Photo/Form)", expanded=False):
         st.caption(
             "I-paste ang detalye mula sa messenger/notes O mag-upload ng picture/PDF ng sulat-kamay o printed Baptismal Form. "
             "Awtomatikong ie-extract at ipapasok ng AI ang lahat ng fields sa form sa ibaba!"
@@ -1056,7 +1056,7 @@ def _render_ai_new_baptism_auto_encoder(prefix_key: str, default_parish: str = "
         ac1, ac2 = st.columns([1.4, 1.0])
         with ac1:
             raw_txt = st.text_area(
-                "📝 I-paste ang detalye ng bagong na-baptize:",
+                "📝 I-paste ang detalye ng bagong nabinyagan:",
                 height=115,
                 placeholder="Name of Child: Juan Dela Cruz\nDate of Baptism: January 10, 2027\nDate of Birth: October 5, 2026\nPlace of Birth: Caba, La Union\nFiliation: Male\nName of Father: Pedro Dela Cruz\nName of Mother: Maria Santos\nResidence: Poblacion Norte, Caba, La Union\nSponsors: Jose Reyes, Ana Cruz\nOfficiating Priest: Msgr. Bella B. Benabice",
                 key=f"{prefix_key}_ai_raw_txt",
@@ -1077,7 +1077,7 @@ def _render_ai_new_baptism_auto_encoder(prefix_key: str, default_parish: str = "
                     img_b, img_m = raw_up_b, "application/pdf"
             else:
                 img_b, img_m = None, "image/jpeg"
-            with st.spinner("🤖 Binabasa at ine-encode ng AI ang detalye ng bagong na-baptize..."):
+            with st.spinner("🤖 Binabasa at ine-encode ng AI ang detalye ng bagong nabinyagan..."):
                 res_ai = extract_baptism_fields_with_ai(raw_text=raw_txt, image_bytes=img_b, image_mime=img_m)
             fields = res_ai.get("fields") or {}
             if not fields:
@@ -1116,19 +1116,19 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
             border: 1px solid #34445E;
             border-left: 4px solid #D4A640;
             border-radius: 10px;
-            padding: 16px 20px;
+            padding: 12px 16px;
             color: #F8FAFC;
             margin-bottom: 14px;
         }}
         .ctg-bap-banner h2 {{
             margin: 0;
             color: {THEME_WHITE};
-            font-size: 1.45rem;
+            font-size: 1.15rem; font-weight: 800;
         }}
         .ctg-bap-banner p {{
             margin: 4px 0 0 0;
             color: #E2E8F0;
-            font-size: 0.92rem;
+            font-size: 0.84rem;
         }}
         </style>
         """,
@@ -1370,7 +1370,7 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
             st.dataframe(stats["by_year"], use_container_width=True, hide_index=True)
 
     with tab_search_verify:
-        st.subheader("🔍 Search Record ID (Palitan Lang ang Huling Number), Verify Book Image, Print & Ibigay sa Parokya/Username")
+        st.subheader("🔍 Record Search, Book Verification, Print & Release")
 
         if "bap_quick_num" not in st.session_state:
             st.session_state["bap_quick_num"] = 1
@@ -1465,7 +1465,7 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
                 f"{r['Record ID']} — {r.get('Name of the Child', '')} (Book {r.get('Book Number', '?')}, Page {r.get('Page Number', '?')} • {r.get('Date of Baptism', '')})"
                 for r in rows
             ]
-            sel_rec_lbl = st.selectbox("📌 Pumili ng Record para Makita ang Buong 27 Details + Scanned Book Image + Print / Share:", record_options)
+            sel_rec_lbl = st.selectbox("📌 Pumili ng Record para sa Buong Detalye, Scanned Book Image, Print at Share:", record_options)
             sel_id = sel_rec_lbl.split(" — ")[0].strip()
             detail = hist_svc.get_record_by_id(sel_id, actor_account_id=account_id)
 
@@ -1559,7 +1559,7 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
                     book_folders_all = drive_mgr.discover_book_folders_in_drive()
                     default_bk_name = f"BOOK {rec_bk_num}" if f"BOOK {rec_bk_num}" in book_folders_all else "BOOK 1"
                     sel_bk_for_rec = st.selectbox(
-                        "📂 Book Folder sa Google Drive (Pwede sa Lahat ng BOOK 1–9):",
+                        "📂 Book Folder sa Google Drive (Lahat ng BOOK 1–9):",
                         HISTORICAL_BOOKS,
                         index=HISTORICAL_BOOKS.index(default_bk_name) if default_bk_name in HISTORICAL_BOOKS else 0,
                         key=f"rec_bk_sel_{sel_id}",
@@ -1764,7 +1764,7 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
                     _render_drive_file_embed_fallback(p_id, p_nm, sel_book)
 
     with tab_confirm_queue:
-        st.subheader("📥 Parish Leader Admins' New Baptism Uploads — Master Admin Confirmation & Google Drive Encoding Queue")
+        st.subheader("📥 Parish Leaders' New Baptism Queue — Verification & Drive Encoding")
         st.info(
             "📌 Dito pumupunta ang lahat ng **New Baptized Members at Images/Files** na in-upload ng **9 Parish Leader Admins**. "
             "Kapag pinindot mo ang **`✅ Confirm & I-encode sa Google Drive Master Excel + I-save ang Image/File sa Google Drive`**, "
@@ -1819,7 +1819,7 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
                     st.rerun()
 
     with tab_reqs_share:
-        st.subheader("📨 Historical Record & Certified Certificate Requests from the 9 Parish Leader Admins")
+        st.subheader("📨 Historical Record & Certified Certificate Requests")
         reqs = temp_svc.list_requests(actor_account_id=account_id)
         if not reqs:
             st.info("Wala pang requests mula sa 9 Parish Leader Admins.")
@@ -1880,15 +1880,15 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
                 st.rerun()
 
     with tab_new_reg:
-        st.subheader("✍️ Direct New Baptism Registration by Master Admin (9 Official Parishes — Hong Kong Excluded)")
+        st.subheader("✍️ Direct New Baptism Registration (9 Official Parishes)")
         st.info(
-            "📌 **Auto-Populated Sacramental Certificate Template:** Pagka-encode ng bagong na-baptize, awtomatikong mailalagay ang lahat ng 27 info sa napiling **Baptismal Certificate Template** at masa-save sa Google Drive!"
+            "📌 **Auto-Populated Sacramental Certificate Template:** Pagka-encode ng bagong nabinyagan, awtomatikong mailalagay ang lahat ng 27 info sa napiling **Baptismal Certificate Template** at masa-save sa Google Drive!"
         )
         avail_tpl_map_m = cert_svc.get_available_templates()
         m_nt1, m_nt2, m_nt3 = st.columns([1.8, 1.0, 1.2])
         with m_nt1:
             sel_m_new_tpl = st.selectbox(
-                "🎨 Pumili ng Baptismal Certificate Template para sa Bagong Na-Baptize:",
+                "🎨 Pumili ng Baptismal Certificate Template para sa Bagong Nabinyagan:",
                 list(avail_tpl_map_m.keys()),
                 format_func=lambda k: avail_tpl_map_m.get(k, k),
                 key="m_new_bap_tpl_sel",
@@ -2080,7 +2080,7 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
                 st.error(f"⚠️ Certificate preview/download error: {redact_sensitive_text(_m_prev_ex)}")
 
     with tab_cert_gen:
-        st.subheader("📜 Official CTG Certificate Generator, Template Selector, Google Drive Template Manager & Archive")
+        st.subheader("📜 Official Baptismal Certificate Generator & Archive")
         _tpl1_drive_url = OFFICIAL_2027_TEMPLATE_DRIVE_LINKS.get("TEMPLATE_2027_OFFICIAL_REGISTRY_PORTRAIT", "")
         st.success(
             "☁️ **Official 2027 Baptismal Template (Auto-Linked sa Google Drive — Pinalitan na ang lahat ng lumang template):**\n"
@@ -2239,7 +2239,7 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
         st.dataframe(certs_list, use_container_width=True, hide_index=True)
 
     with tab_admin_suite:
-        st.subheader("⚙️ Administration, Temporary Access, Google Drive Storage, Audit Logs & Security")
+        st.subheader("⚙️ Administration, Temporary Access & Security Audit")
         adm_sub_opts = [
             "⏳ Temporary Access",
             "👥 User Management",

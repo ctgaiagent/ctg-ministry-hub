@@ -68,9 +68,28 @@ def _encode_channel_rle(channel_img: Image.Image) -> bytes:
     raw = channel_img.tobytes()
     rows = []
     byte_counts = bytearray()
+    # Pre-built fast PackBits encoding for uniform solid rows (covers >90% of transparent/solid certificate rows)
+    def _encode_uniform(val_byte: int, length: int) -> bytes:
+        out_u = bytearray()
+        rem = length
+        while rem > 0:
+            chunk = 128 if rem >= 128 else rem
+            out_u.append((257 - chunk) & 0xFF)
+            out_u.append(val_byte)
+            rem -= chunk
+        return bytes(out_u)
+
+    uniform_cache = {}
     for y in range(h):
         row = raw[y * w : (y + 1) * w]
-        enc = _packbits_encode_row(row)
+        b0 = row[0]
+        if row == bytes([b0]) * w:
+            enc = uniform_cache.get(b0)
+            if enc is None:
+                enc = _encode_uniform(b0, w)
+                uniform_cache[b0] = enc
+        else:
+            enc = _packbits_encode_row(row)
         rows.append(enc)
         byte_counts.extend(struct.pack(">H", len(enc)))
     return struct.pack(">H", 1) + bytes(byte_counts) + b"".join(rows)
@@ -159,20 +178,14 @@ def build_multilayer_psd_bytes(
 
     comp_rgb = composite.convert("RGB")
     cr, cg, cb = comp_rgb.split()
-    comp_byte_counts = bytearray()
-    comp_rows = []
-    for ch in (cr, cg, cb):
-        raw_ch = ch.tobytes()
-        for y in range(height):
-            row = raw_ch[y * width : (y + 1) * width]
-            enc = _packbits_encode_row(row)
-            comp_rows.append(enc)
-            comp_byte_counts.extend(struct.pack(">H", len(enc)))
-
-    image_data_section = struct.pack(">H", 1) + bytes(comp_byte_counts) + b"".join(comp_rows)
+    image_data_section = struct.pack(">H", 0) + cr.tobytes() + cg.tobytes() + cb.tobytes()
     return header + color_mode_data + image_resources + layer_and_mask_section + image_data_section
 
 
+from functools import lru_cache as _lru_cache
+
+
+@_lru_cache(maxsize=8)
 def generate_a4_portrait_certificate_psd_bytes(cert_type: str = "BAPTISMAL", design_num: int = 1) -> bytes:
     """Returns a 5-layer A4 Portrait .psd file as bytes for Baptismal or Marriage Certificate (Design 1, 2, or 3)."""
     w, h = 1240, 1754
