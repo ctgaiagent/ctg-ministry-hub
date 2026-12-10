@@ -1949,10 +1949,10 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
 
     with tab_cert_gen:
         st.subheader("📜 Official CTG Certificate Generator, Template Selector, Google Drive Template Manager & Archive")
+        _tpl1_drive_url = OFFICIAL_2027_TEMPLATE_DRIVE_LINKS.get("TEMPLATE_2027_OFFICIAL_REGISTRY_PORTRAIT", "")
         st.success(
-            "☁️ **Official 2027 Baptismal Templates (Auto-Linked sa Google Drive — Pinalitan na ang lahat ng lumang template):**\n"
-            f"- 📄 **Template 1 (A4 Portrait):** [Official Sacramental Baptismal Registry as of 2027]({OFFICIAL_2027_TEMPLATE_DRIVE_LINKS['TEMPLATE_2027_OFFICIAL_REGISTRY_PORTRAIT']})\n"
-            f"- 🏅 **Template 2 (A4 Landscape):** [Certification of Baptismal as of 2027]({OFFICIAL_2027_TEMPLATE_DRIVE_LINKS['TEMPLATE_2027_CERTIFICATION_LANDSCAPE']})"
+            "☁️ **Official 2027 Baptismal Template (Auto-Linked sa Google Drive — Pinalitan na ang lahat ng lumang template):**\n"
+            f"- 📄 **Official Template (A4 Portrait):** [Official Sacramental Baptismal Registry as of 2027]({_tpl1_drive_url})"
         )
 
         with st.expander("☁️ 1. Sacramental Certificate Template Manager (Download, I-save sa Google Drive, o Palitan ng Custom Template)", expanded=True):
