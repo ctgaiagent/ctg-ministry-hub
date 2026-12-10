@@ -50,21 +50,8 @@ class CertificateService:
         self.records_svc = HistoricalRecordsService(db, authz=authz)
 
     def get_available_templates(self) -> Dict[str, str]:
-        """Returns the built-in templates plus any custom templates discovered in Google Drive."""
-        out = dict(OFFICIAL_BAPTISMAL_CERTIFICATE_TEMPLATES)
-        if self.drive is not None:
-            try:
-                folder_id = str(self.drive.config.get("certificates_folder_id") or self.drive.config.get("root_folder_id") or "").strip()
-                if folder_id:
-                    files = self.drive.list_files_in_folder(folder_id, page_size=40)
-                    for f_it in files or []:
-                        fn = str(f_it.get("name") or "")
-                        fid = str(f_it.get("id") or "")
-                        if fid and ("TEMPLATE" in fn.upper() or "CERT" in fn.upper()) and fn.lower().endswith((".xlsx", ".png", ".jpg", ".jpeg")):
-                            out[f"DRIVE_TPL::{fid}::{fn}"] = f"☁️ Google Drive Template: {fn}"
-            except Exception:
-                pass
-        return out
+        """Returns ONLY the new official 2027 Baptismal Certificate Template (legacy/old files excluded)."""
+        return dict(OFFICIAL_BAPTISMAL_CERTIFICATE_TEMPLATES)
 
     def upload_template_to_drive(self, file_bytes: bytes, filename: str, mime_type: str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") -> Dict[str, Any]:
         """Uploads or replaces a Baptismal Certificate template directly in Google Drive (`GENERATED CERTIFICATES` / root folder)

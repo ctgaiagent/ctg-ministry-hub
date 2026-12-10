@@ -280,12 +280,19 @@ GDRIVE_CRM_FIRST_TIME_URL = get_secret("GDRIVE_CRM_FIRST_TIME_URL", "")
 GDRIVE_CRM_RETURNING_URL = get_secret("GDRIVE_CRM_RETURNING_URL", "")
 GDRIVE_CRM_ACTIVE_MEMBER_URL = get_secret("GDRIVE_CRM_ACTIVE_MEMBER_URL", "")
 GDRIVE_CRM_INDOCTRINATION_URL = get_secret("GDRIVE_CRM_INDOCTRINATION_URL", "")
-GDRIVE_CRM_FORM_SHEET_URL = get_secret("GDRIVE_CRM_FORM_SHEET_URL", "")
-# Module 2: Parish Inbox & Action Hub — 3 Separate Google Forms (Prayer Requests, Church Questions, Counselling)
+# Verified Live Google Drive Folder & Linked Response Sheets (Form 1: Church CRM & Form 2: Parish Inbox)
+DEFAULT_GDRIVE_CRM_FOLDER_URL = "https://drive.google.com/drive/folders/1UMey-Dgbv0GevM6JtEgaXHWpxqRNbH0v"
+DEFAULT_GDRIVE_CRM_FORM_URL = "https://docs.google.com/forms/d/1EwL7shC6jmy-syxl8U1TqqqVnEbuwHolFJ4ogtqQH3g/viewform"
+DEFAULT_GDRIVE_CRM_SHEET_URL = "https://docs.google.com/spreadsheets/d/1PldnqbKStmqDxpTpouhbC1ex6vQB44ZPAlASJ1EVeWM/edit?usp=drivesdk"
+DEFAULT_GDRIVE_INBOX_FORM_URL = "https://docs.google.com/forms/d/1K0cAlx4sJLV9Pv7ltCO1on7AwwtCB6UA4woFwKEneJs/viewform"
+DEFAULT_GDRIVE_INBOX_SHEET_URL = "https://docs.google.com/spreadsheets/d/1kOReE2a_vclhO3AgnZQCCd0MQtmKtcpdE9AU_U-2j0c/edit?usp=drivesdk"
+
+GDRIVE_CRM_FORM_SHEET_URL = get_secret("GDRIVE_CRM_FORM_SHEET_URL", DEFAULT_GDRIVE_CRM_SHEET_URL)
+# Module 2: Parish Inbox & Action Hub
 GDRIVE_PRAYER_FORM_SHEET_URL = get_secret("GDRIVE_PRAYER_FORM_SHEET_URL", "")
 GDRIVE_QUESTIONS_FORM_SHEET_URL = get_secret("GDRIVE_QUESTIONS_FORM_SHEET_URL", "")
 GDRIVE_COUNSELLING_FORM_SHEET_URL = get_secret("GDRIVE_COUNSELLING_FORM_SHEET_URL", "")
-GDRIVE_INBOX_FORM_SHEET_URL = get_secret("GDRIVE_INBOX_FORM_SHEET_URL", "")
+GDRIVE_INBOX_FORM_SHEET_URL = get_secret("GDRIVE_INBOX_FORM_SHEET_URL", DEFAULT_GDRIVE_INBOX_SHEET_URL)
 LOCAL_GDRIVE_WORKFLOW_STATUS_FILE = "local_gdrive_workflow_status.json"
 GMAIL_CLIENT_ID = get_secret("GMAIL_CLIENT_ID")
 GMAIL_CLIENT_SECRET = get_secret("GMAIL_CLIENT_SECRET")
@@ -26744,12 +26751,20 @@ elif app_mode == "🗣️ Ministry Messenger (Admin & Users Chat)":
 # 📥 PARISH INBOX & ACTION HUB (MINIMALIST & TASK-FOCUSED)
 # =====================================================================
 elif app_mode == "📥 Parish Inbox & Action Hub":
-    render_breadcrumbs(["CTG Ministries Database", "4. Admin Control & Queue", "Parish Inbox & Action Hub"])
-    _ensure_notion_records_loaded()
+    _g4_bc_in = "4. Admin Control & Queue" if st.session_state.user_role == "Master Admin" else "4. Parish CRM & Inbox"
+    render_breadcrumbs(["CTG Ministries Database", _g4_bc_in, "Parish Inbox & Action Hub"])
+    _now_in_ts = time.time()
+    if _now_in_ts - float(st.session_state.get("_last_inbox_autosync_ts", 0.0)) >= 60.0:
+        st.session_state["_last_inbox_autosync_ts"] = _now_in_ts
+        load_google_form_sheet_data.clear()
+        _ensure_notion_records_loaded(force_reload=True)
+    else:
+        _ensure_notion_records_loaded()
     render_title_with_logo(
         f"📥 Parish Inbox & Action Hub — {st.session_state.assigned_parish}",
-        "Google Drive / Google Forms inbox para sa pagtugon sa Prayer Requests, Church Questions, at Counselling."
+        "Auto-synced sa Google Drive / Google Forms para sa Prayer Requests, Church Questions, at Counselling."
     )
+    st.markdown(f"📝 **[Buksan ang Parish Inbox Google Form]({DEFAULT_GDRIVE_INBOX_FORM_URL})** &nbsp;|&nbsp; ☁️ *Auto-connected sa Google Drive Responses Sheet*")
     cur_inbox_url = _get_saved_gdrive_form_url("GDRIVE_INBOX_FORM_SHEET_URL", GDRIVE_INBOX_FORM_SHEET_URL)
     is_master_inbox = (st.session_state.user_role == "Master Admin")
     with st.expander("🔗 Google Drive / Google Form Sheet Connection (Form 2: Parish Inbox — Branching Sections)", expanded=(not cur_inbox_url and df_p_global.empty and df_q_global.empty and df_co_global.empty)):
@@ -27083,12 +27098,20 @@ elif app_mode == "🛡️ Master Admin Controller & Approval Queue":
 # 3. CHURCH CRM: VISITORS & MEMBERS (4 HIWALAY NA GOOGLE FORMS SA GOOGLE DRIVE)
 # =====================================================================
 elif app_mode in ["🤝 Church CRM: Visitors & Members", "🤝 Notion CRM (Visitors & Members)"]:
-    render_breadcrumbs(["CTG Ministries Database", "4. Admin Control & Queue", "Church CRM: Visitors & Members"])
-    _ensure_notion_records_loaded()
+    _g4_bc_crm = "4. Admin Control & Queue" if st.session_state.user_role == "Master Admin" else "4. Parish CRM & Inbox"
+    render_breadcrumbs(["CTG Ministries Database", _g4_bc_crm, "Church CRM: Visitors & Members"])
+    _now_crm_ts = time.time()
+    if _now_crm_ts - float(st.session_state.get("_last_crm_autosync_ts", 0.0)) >= 60.0:
+        st.session_state["_last_crm_autosync_ts"] = _now_crm_ts
+        load_google_form_sheet_data.clear()
+        _ensure_notion_records_loaded(force_reload=True)
+    else:
+        _ensure_notion_records_loaded()
     render_title_with_logo(
-        "🤝 Church CRM: Visitors & Members (Google Drive / Google Forms)",
-        "Form 1 (Branching Sections): Awtomatikong hinihiwalay sa First-Time Visitors, Returning Visitors, Active Members, at Interested in Indoctrination."
+        "🤝 Church CRM: Visitors & Members",
+        "Auto-synced sa Google Drive / Google Forms (First-Time Visitors, Returning Visitors, Active Members, Indoctrination)."
     )
+    st.markdown(f"📝 **[Buksan ang Church CRM Google Form]({DEFAULT_GDRIVE_CRM_FORM_URL})** &nbsp;|&nbsp; ☁️ *Auto-connected sa Google Drive Responses Sheet*")
 
     cur_crm_url = _get_saved_gdrive_form_url("GDRIVE_CRM_FORM_SHEET_URL", GDRIVE_CRM_FORM_SHEET_URL)
     is_master_crm = (st.session_state.user_role == "Master Admin")

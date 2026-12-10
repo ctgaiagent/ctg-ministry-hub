@@ -2075,7 +2075,7 @@ def get_role_navigation_groups(user_role: str, login_role: str = "") -> List[Dic
         },
         {
             "group_id": "group_admin_control",
-            "title": "📁 4. ADMIN CONTROL & QUEUE",
+            "title": "📁 4. ADMIN CONTROL & QUEUE" if is_master else "📁 4. PARISH CRM & INBOX",
             "dashboard_page_id": "master_approval_queue" if is_master else "parish_inbox",
             "items": (
                 [

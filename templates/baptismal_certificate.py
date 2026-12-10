@@ -32,8 +32,7 @@ PARCHMENT_BG_HEX = "#FDFCF8"
 SLATE_HEX = "#334155"
 
 OFFICIAL_BAPTISMAL_CERTIFICATE_TEMPLATES: Dict[str, str] = {
-    "TEMPLATE_2027_OFFICIAL_REGISTRY_PORTRAIT": "1. Official Sacramental Baptismal Registry as of 2027 (A4 Portrait — Default)",
-    "TEMPLATE_2027_CERTIFICATION_LANDSCAPE": "2. Certification of Baptismal as of 2027 (A4 Landscape — Bishop Certification)",
+    "TEMPLATE_2027_OFFICIAL_REGISTRY_PORTRAIT": "Official Sacramental Baptismal Registry as of 2027 (New Official Template)",
 }
 
 OFFICIAL_2027_TEMPLATE_DRIVE_LINKS: Dict[str, str] = {
