@@ -356,3 +356,31 @@ class HistoricalRecordsService:
             "generated_certificates": gen_certs,
             "pending_requests": pending_reqs,
         }
+
+    def delete_record(self, record_id: str, actor_account_id: str) -> Tuple[bool, str]:
+        """Master-Admin-only deletion of a baptismal record (for test entries or erroneous records)."""
+        resolved_id = resolve_quick_record_id(record_id)
+        if not resolved_id:
+            return False, "Walang Record ID."
+        if self.authz is not None:
+            self.authz.require_master_admin(actor_account_id, action="delete_baptismal_record")
+        existing = self.get_record_by_id(resolved_id)
+        if not existing:
+            return False, f"Hindi nakita ang record '{resolved_id}'."
+        for tbl in ("temporary_access_grants", "generated_certificates", "certificate_requests", "baptismal_records"):
+            try:
+                self.db.execute(f"DELETE FROM {tbl} WHERE record_id = %s", (resolved_id,))
+            except Exception:
+                pass
+        try:
+            from .audit_logs import AuditLogger
+            AuditLogger(self.db).log_event(
+                actor_account_id,
+                "RECORD_DELETED",
+                "SUCCESS",
+                related_record_id=resolved_id,
+                metadata={"child_name": str(existing.get("Name of the Child") or "")},
+            )
+        except Exception:
+            pass
+        return True, f"Matagumpay na nabura ang record `{resolved_id}` ({existing.get('Name of the Child', '')})."

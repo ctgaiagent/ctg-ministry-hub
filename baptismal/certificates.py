@@ -167,8 +167,8 @@ class CertificateService:
         drive_file_id = ""
         if upload_to_drive and self.drive is not None:
             yr = str(record.get("Year of Baptism") or now.year).strip()
-            if yr not in ("2026", "2027", "2028"):
-                yr = str(now.year) if str(now.year) in ("2026", "2027", "2028") else "2026"
+            if not (yr.isdigit() and len(yr) == 4 and int(yr) >= 2000):
+                yr = str(now.year)
             folder_tree = self.drive.ensure_baptismal_folder_tree()
             custom_cert_fid = str(self.drive.config.get("certificates_folder_id") or "").strip()
             cert_folder_id = custom_cert_fid or folder_tree.get(f"GENERATED CERTIFICATES/{yr}") or folder_tree.get("GENERATED CERTIFICATES", "")

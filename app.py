@@ -275,11 +275,17 @@ def get_secret(key, default=""):
 GEMINI_API_KEY = get_secret("GEMINI_API_KEY")
 GEMINI_API_KEY_2 = get_secret("GEMINI_API_KEY_2")
 # Google Drive / Google Forms Linked Sheet URLs (Replaces Notion completely)
+# Module 1: Church CRM — 4 Separate Google Forms (First-Time Visitor, Returning Visitor, Active Member, Interested in Indoctrination)
+GDRIVE_CRM_FIRST_TIME_URL = get_secret("GDRIVE_CRM_FIRST_TIME_URL", "")
+GDRIVE_CRM_RETURNING_URL = get_secret("GDRIVE_CRM_RETURNING_URL", "")
+GDRIVE_CRM_ACTIVE_MEMBER_URL = get_secret("GDRIVE_CRM_ACTIVE_MEMBER_URL", "")
+GDRIVE_CRM_INDOCTRINATION_URL = get_secret("GDRIVE_CRM_INDOCTRINATION_URL", "")
 GDRIVE_CRM_FORM_SHEET_URL = get_secret("GDRIVE_CRM_FORM_SHEET_URL", "")
-GDRIVE_INBOX_FORM_SHEET_URL = get_secret("GDRIVE_INBOX_FORM_SHEET_URL", "")
+# Module 2: Parish Inbox & Action Hub — 3 Separate Google Forms (Prayer Requests, Church Questions, Counselling)
 GDRIVE_PRAYER_FORM_SHEET_URL = get_secret("GDRIVE_PRAYER_FORM_SHEET_URL", "")
 GDRIVE_QUESTIONS_FORM_SHEET_URL = get_secret("GDRIVE_QUESTIONS_FORM_SHEET_URL", "")
 GDRIVE_COUNSELLING_FORM_SHEET_URL = get_secret("GDRIVE_COUNSELLING_FORM_SHEET_URL", "")
+GDRIVE_INBOX_FORM_SHEET_URL = get_secret("GDRIVE_INBOX_FORM_SHEET_URL", "")
 LOCAL_GDRIVE_WORKFLOW_STATUS_FILE = "local_gdrive_workflow_status.json"
 GMAIL_CLIENT_ID = get_secret("GMAIL_CLIENT_ID")
 GMAIL_CLIENT_SECRET = get_secret("GMAIL_CLIENT_SECRET")
@@ -10241,11 +10247,15 @@ _persisted_cfg_now = load_saved_config()
 if "custom_secrets" not in st.session_state:
     st.session_state.custom_secrets = {
         "GEMINI_API_KEY": GEMINI_API_KEY, "GEMINI_API_KEY_2": GEMINI_API_KEY_2,
+        "GDRIVE_CRM_FIRST_TIME_URL": GDRIVE_CRM_FIRST_TIME_URL,
+        "GDRIVE_CRM_RETURNING_URL": GDRIVE_CRM_RETURNING_URL,
+        "GDRIVE_CRM_ACTIVE_MEMBER_URL": GDRIVE_CRM_ACTIVE_MEMBER_URL,
+        "GDRIVE_CRM_INDOCTRINATION_URL": GDRIVE_CRM_INDOCTRINATION_URL,
         "GDRIVE_CRM_FORM_SHEET_URL": GDRIVE_CRM_FORM_SHEET_URL,
-        "GDRIVE_INBOX_FORM_SHEET_URL": GDRIVE_INBOX_FORM_SHEET_URL,
         "GDRIVE_PRAYER_FORM_SHEET_URL": GDRIVE_PRAYER_FORM_SHEET_URL,
         "GDRIVE_QUESTIONS_FORM_SHEET_URL": GDRIVE_QUESTIONS_FORM_SHEET_URL,
         "GDRIVE_COUNSELLING_FORM_SHEET_URL": GDRIVE_COUNSELLING_FORM_SHEET_URL,
+        "GDRIVE_INBOX_FORM_SHEET_URL": GDRIVE_INBOX_FORM_SHEET_URL,
         "GMAIL_CLIENT_ID": GMAIL_CLIENT_ID, "GMAIL_CLIENT_SECRET": GMAIL_CLIENT_SECRET,
         "GMAIL_REFRESH_TOKEN": _persisted_cfg_now.get("GMAIL_REFRESH_TOKEN") or GMAIL_REFRESH_TOKEN,
         "GOOGLE_SERVICE_ACCOUNT_JSON": GOOGLE_SERVICE_ACCOUNT_JSON,
@@ -10314,24 +10324,64 @@ def _split_unified_parish_inbox_df(df_inbox: pd.DataFrame) -> tuple[pd.DataFrame
     df_co = df_inbox[t_series.str.contains("counsel|payo|pastoral|family|visit", na=False)].reset_index(drop=True)
     return df_p, df_q, df_co
 
+def _split_branching_crm_df(df_crm: pd.DataFrame) -> dict[str, pd.DataFrame]:
+    """Splits the Church CRM branching Google Form Sheet into 4 clean tabs by Church Status."""
+    empty_map = {
+        "First-Time Visitor": pd.DataFrame(),
+        "Returning Visitor": pd.DataFrame(),
+        "Active Member": pd.DataFrame(),
+        "Interested in Indoctrination": pd.DataFrame(),
+    }
+    if df_crm is None or df_crm.empty:
+        return empty_map
+    st_col = None
+    for cand in ["Church Status", "Visitor / Member Type", "CRM Type", "Category", "Status sa Simbahan"]:
+        if cand in df_crm.columns:
+            st_col = cand
+            break
+    if not st_col:
+        empty_map["First-Time Visitor"] = df_crm.copy()
+        return empty_map
+    s = df_crm[st_col].astype(str).str.lower()
+    def _clean_branch(sub_df: pd.DataFrame) -> pd.DataFrame:
+        if sub_df.empty:
+            return pd.DataFrame()
+        sub_df = sub_df.reset_index(drop=True)
+        # Keep only columns that have at least one non-empty value in this branch
+        keep_cols = [c for c in sub_df.columns if c.startswith("_") or sub_df[c].astype(str).str.strip().ne("").any()]
+        return sub_df[keep_cols]
+    return {
+        "First-Time Visitor": _clean_branch(df_crm[s.str.contains("first", na=False)]),
+        "Returning Visitor": _clean_branch(df_crm[s.str.contains("return", na=False)]),
+        "Active Member": _clean_branch(df_crm[s.str.contains("active|member", na=False) & ~s.str.contains("first|return|indoctrin", na=False)]),
+        "Interested in Indoctrination": _clean_branch(df_crm[s.str.contains("indoctrin|baptis", na=False)]),
+    }
+
+def load_all_crm_category_DataFrames() -> dict[str, pd.DataFrame]:
+    """Loads Church CRM from the single branching Google Form Sheet (GDRIVE_CRM_FORM_SHEET_URL) and splits into 4 category tabs."""
+    up_crm = st.session_state.get("_uploaded_crm_df")
+    if isinstance(up_crm, pd.DataFrame) and not up_crm.empty:
+        return _split_branching_crm_df(up_crm)
+    crm_url = _get_saved_gdrive_form_url("GDRIVE_CRM_FORM_SHEET_URL", GDRIVE_CRM_FORM_SHEET_URL)
+    if crm_url:
+        df_main = load_google_form_sheet_data(crm_url)
+        return _split_branching_crm_df(df_main)
+    return _split_branching_crm_df(pd.DataFrame())
+
 def load_all_ministry_DataFrames():
-    """Loads Church CRM & Parish Inbox strictly from Google Drive / Google Forms Linked Sheets (no Notion)."""
+    """Loads Form 1 (Church CRM — Branching Sheet) & Form 2 (Parish Inbox — Branching Sheet) strictly from Google Drive."""
     crm_url = _get_saved_gdrive_form_url("GDRIVE_CRM_FORM_SHEET_URL", GDRIVE_CRM_FORM_SHEET_URL)
     inbox_url = _get_saved_gdrive_form_url("GDRIVE_INBOX_FORM_SHEET_URL", GDRIVE_INBOX_FORM_SHEET_URL)
     p_url = _get_saved_gdrive_form_url("GDRIVE_PRAYER_FORM_SHEET_URL", GDRIVE_PRAYER_FORM_SHEET_URL)
     q_url = _get_saved_gdrive_form_url("GDRIVE_QUESTIONS_FORM_SHEET_URL", GDRIVE_QUESTIONS_FORM_SHEET_URL)
     c_url = _get_saved_gdrive_form_url("GDRIVE_COUNSELLING_FORM_SHEET_URL", GDRIVE_COUNSELLING_FORM_SHEET_URL)
     try:
-        df_crm = st.session_state.get("_uploaded_crm_df")
-        if df_crm is None or not isinstance(df_crm, pd.DataFrame) or df_crm.empty:
-            df_crm = load_google_form_sheet_data(crm_url) if crm_url else pd.DataFrame()
+        up_crm = st.session_state.get("_uploaded_crm_df")
+        df_crm = up_crm.copy() if (isinstance(up_crm, pd.DataFrame) and not up_crm.empty) else (load_google_form_sheet_data(crm_url) if crm_url else pd.DataFrame())
 
-        df_inbox_up = st.session_state.get("_uploaded_inbox_df")
-        if isinstance(df_inbox_up, pd.DataFrame) and not df_inbox_up.empty:
-            df_p, df_q, df_co = _split_unified_parish_inbox_df(df_inbox_up)
-        elif inbox_url and not (p_url or q_url or c_url):
-            df_unified = load_google_form_sheet_data(inbox_url)
-            df_p, df_q, df_co = _split_unified_parish_inbox_df(df_unified)
+        up_inbox = st.session_state.get("_uploaded_inbox_df")
+        if isinstance(up_inbox, pd.DataFrame) and not up_inbox.empty:
+            df_p, df_q, df_co = _split_unified_parish_inbox_df(up_inbox)
         else:
             df_unified = load_google_form_sheet_data(inbox_url) if inbox_url else pd.DataFrame()
             u_p, u_q, u_co = _split_unified_parish_inbox_df(df_unified)
@@ -22007,9 +22057,21 @@ def render_outreach_visitation_missionary_page():
         outreach_parish_options = [assigned_parish if assigned_parish in ph_9_parishes else ph_9_parishes[0]]
 
     render_title_with_logo(
-        "🏠 House Visitation, Missionary Work, Indoctrination & Remarks (9 Philippine Parishes)",
-        "Opisyal na 9-Parish Master Summary & 10-Slot Per-Parish Tables para sa House Visitation (10 Families Req.), Missionary Work & Outreach, at Indoctrination & Discipleship (1. Lipay Norte hanggang 9. Apayao — Maliban sa Hong Kong) na naka-sync sa Google Drive Weekly Reports, Parish Monitoring Report, at Consolidation."
+        "🏠 Visitation, Mission & Indoctrination (9 PH Parishes)",
+        "Auto-synced sa Google Drive para sa House Visitation, Missionary Work, Indoctrination, at Remarks."
     )
+    # Automatic Google Drive Auto-Sync on page load (throttled every 60s so data stays fresh automatically)
+    _now_out_ts = time.time()
+    if _now_out_ts - float(st.session_state.get("_last_outreach_autosync_ts", 0.0)) >= 60.0:
+        try:
+            st.session_state["_last_outreach_autosync_ts"] = _now_out_ts
+            _out_auto_df, _out_auto_msg = fetch_outreach_drive_spreadsheet_df(force_live_drive=True)
+            if isinstance(_out_auto_df, pd.DataFrame) and not _out_auto_df.empty:
+                st.session_state["_last_outreach_autosync_status"] = f"☁️ Auto-Synced sa Google Drive ({len(_out_auto_df)} responses)"
+        except Exception:
+            pass
+    if st.session_state.get("_last_outreach_autosync_status"):
+        st.caption(st.session_state["_last_outreach_autosync_status"])
 
     if "outreach_sel_parish" not in st.session_state or st.session_state["outreach_sel_parish"] not in outreach_parish_options:
         st.session_state["outreach_sel_parish"] = outreach_parish_options[0]
@@ -23362,6 +23424,18 @@ def render_ministry_messenger_page():
 # =====================================================================
 def render_parish_directory_and_census_view(page_heading: str, page_subtitle: str = "", view_mode: str = "census_search"):
     render_title_with_logo(page_heading, page_subtitle)
+    # Automatic Google Drive Auto-Sync for Family Census (throttled every 60s)
+    _now_cen_ts = time.time()
+    if _now_cen_ts - float(st.session_state.get("_last_census_autosync_ts", 0.0)) >= 60.0:
+        try:
+            st.session_state["_last_census_autosync_ts"] = _now_cen_ts
+            _pulled_cen_bytes, _pulled_cen_msg = _check_and_pull_drive_excel_if_modified(ACTIVE_SPREADSHEET_URL, force_pull=False)
+            if _pulled_cen_bytes:
+                st.session_state["_last_census_autosync_status"] = "☁️ Family Census Auto-Synced sa Google Drive"
+        except Exception:
+            pass
+    if st.session_state.get("_last_census_autosync_status"):
+        st.caption(st.session_state["_last_census_autosync_status"])
     is_master_admin = (st.session_state.user_role == "Master Admin")
     default_mask = False if is_master_admin else bool(st.session_state.get("parish_admin_privacy_mask", False))
     expand_full_family = bool(st.session_state.get("census_expand_full_family_chk", True))
@@ -26678,12 +26752,12 @@ elif app_mode == "📥 Parish Inbox & Action Hub":
     )
     cur_inbox_url = _get_saved_gdrive_form_url("GDRIVE_INBOX_FORM_SHEET_URL", GDRIVE_INBOX_FORM_SHEET_URL)
     is_master_inbox = (st.session_state.user_role == "Master Admin")
-    with st.expander("🔗 Google Drive / Google Form Sheet Connection (Parish Inbox)", expanded=(not cur_inbox_url and df_p_global.empty and df_q_global.empty and df_co_global.empty)):
+    with st.expander("🔗 Google Drive / Google Form Sheet Connection (Form 2: Parish Inbox — Branching Sections)", expanded=(not cur_inbox_url and df_p_global.empty and df_q_global.empty and df_co_global.empty)):
         if is_master_inbox:
             c_in1, c_in2 = st.columns([3.2, 1.0])
             with c_in1:
                 new_inbox_url = st.text_input(
-                    "Google Form Linked Google Sheet URL (Parish Inbox — Prayer / Questions / Counselling):",
+                    "📥 Form 2 — Parish Inbox Linked Google Sheet URL (Prayer / Church Questions / Counselling):",
                     value=cur_inbox_url,
                     placeholder="https://docs.google.com/spreadsheets/d/...",
                     key="parish_inbox_gdrive_url_input",
@@ -26702,24 +26776,10 @@ elif app_mode == "📥 Parish Inbox & Action Hub":
                 st.success("✅ Naka-connect ang Parish Inbox sa opisyal na CTG Google Drive / Google Form Sheet.")
             else:
                 st.info("ℹ️ Wala pang naka-link na Parish Inbox Google Form Sheet. Maaaring i-paste ng Master Admin ang Google Sheet link dito o sa App Settings.")
-        c_sync_in, c_up_in = st.columns([1.2, 2.5])
-        with c_sync_in:
-            if st.button("🔄 Refresh from Google Drive", use_container_width=True, key="btn_refresh_inbox_gdrive"):
-                load_google_form_sheet_data.clear()
-                _ensure_notion_records_loaded(force_reload=True)
-                st.rerun()
-        with c_up_in:
-            up_inbox_file = st.file_uploader(
-                "O mag-upload ng Google Form CSV / Excel export (optional):",
-                type=["xlsx", "csv"],
-                key="upload_inbox_csv_xlsx",
-            )
-            if up_inbox_file is not None:
-                parsed_in = _parse_google_form_bytes_to_df(up_inbox_file.getvalue(), source_tag="upload_inbox")
-                if not parsed_in.empty:
-                    st.session_state["_uploaded_inbox_df"] = parsed_in
-                    _ensure_notion_records_loaded(force_reload=True)
-                    st.success(f"✅ Na-load ang {len(parsed_in)} Parish Inbox records mula sa uploaded file.")
+        if st.button("🔄 Refresh from Google Drive", key="btn_refresh_inbox_gdrive"):
+            load_google_form_sheet_data.clear()
+            _ensure_notion_records_loaded(force_reload=True)
+            st.rerun()
 
     df_crm, df_p, df_q, df_co = df_crm_global, df_p_global, df_q_global, df_co_global
     tp, tq, tc = st.tabs([
@@ -26743,13 +26803,13 @@ elif app_mode in ["📊 Parish Directory & Family Search", "📊 Parish Census &
     if app_mode == "📊 Parish Census & Member Manager":
         render_parish_directory_and_census_view(
             f"📊 Parish Census & Member Manager — {st.session_state.assigned_parish}",
-            "Kumpletong Talaan ng Pamilya, Member Status, at Active Age Categories (Total Seniors, Adults, Youth, Kids).",
+            "Talaan ng Pamilya, Member Status, at Age Categories (Auto-Synced sa Google Drive).",
             view_mode="census_search",
         )
     else:
         render_parish_directory_and_census_view(
-            "CHURCH OF THE TEMPLE OF GOD — SEARCH FAMILY / PARISH",
-            "Kumpletong Talaan ng Pamilya, Member Status, at Active Age Categories (Total Seniors, Adults, Youth, Kids).",
+            "📊 Parish Census & Family Directory",
+            "Talaan ng Pamilya, Member Status, at Age Categories (Auto-Synced sa Google Drive).",
             view_mode="census_search",
         )
     st.stop()
@@ -27020,33 +27080,34 @@ elif app_mode == "🛡️ Master Admin Controller & Approval Queue":
     st.stop()
 
 # =====================================================================
-# 3. CHURCH CRM: VISITORS & MEMBERS (GOOGLE DRIVE / GOOGLE FORMS)
+# 3. CHURCH CRM: VISITORS & MEMBERS (4 HIWALAY NA GOOGLE FORMS SA GOOGLE DRIVE)
 # =====================================================================
 elif app_mode in ["🤝 Church CRM: Visitors & Members", "🤝 Notion CRM (Visitors & Members)"]:
     render_breadcrumbs(["CTG Ministries Database", "4. Admin Control & Queue", "Church CRM: Visitors & Members"])
     _ensure_notion_records_loaded()
     render_title_with_logo(
         "🤝 Church CRM: Visitors & Members (Google Drive / Google Forms)",
-        "Direktang kumukuha ng Visitor & Member records mula sa Google Form Linked Google Sheet sa Google Drive."
+        "Form 1 (Branching Sections): Awtomatikong hinihiwalay sa First-Time Visitors, Returning Visitors, Active Members, at Interested in Indoctrination."
     )
 
     cur_crm_url = _get_saved_gdrive_form_url("GDRIVE_CRM_FORM_SHEET_URL", GDRIVE_CRM_FORM_SHEET_URL)
     is_master_crm = (st.session_state.user_role == "Master Admin")
-    with st.expander("🔗 Google Drive / Google Form Sheet Connection (Church CRM)", expanded=(not cur_crm_url and df_crm_global.empty)):
+
+    with st.expander("🔗 Google Drive / Google Form Sheet Connection (Form 1: Church CRM — Branching Sections)", expanded=(not cur_crm_url and df_crm_global.empty)):
         if is_master_crm:
-            c_crm1, c_crm2 = st.columns([3.2, 1.0])
-            with c_crm1:
-                new_crm_url = st.text_input(
-                    "Google Form Linked Google Sheet URL (Church CRM — Visitors & Members):",
+            c_cm1, c_cm2 = st.columns([3.2, 1.0])
+            with c_cm1:
+                in_crm = st.text_input(
+                    "🤝 Form 1 — Church CRM Linked Google Sheet URL (Visitors & Members):",
                     value=cur_crm_url,
                     placeholder="https://docs.google.com/spreadsheets/d/...",
-                    key="crm_gdrive_url_input",
+                    key="crm_main_url_input",
                 )
-            with c_crm2:
+            with c_cm2:
                 st.write("")
                 st.write("")
                 if st.button("💾 Save & Sync", type="primary", use_container_width=True, key="btn_save_crm_gdrive"):
-                    _save_gdrive_form_url("GDRIVE_CRM_FORM_SHEET_URL", new_crm_url)
+                    _save_gdrive_form_url("GDRIVE_CRM_FORM_SHEET_URL", in_crm)
                     load_google_form_sheet_data.clear()
                     _ensure_notion_records_loaded(force_reload=True)
                     st.success("✅ Na-save at na-sync ang Church CRM Google Sheet!")
@@ -27056,63 +27117,75 @@ elif app_mode in ["🤝 Church CRM: Visitors & Members", "🤝 Notion CRM (Visit
                 st.success("✅ Naka-connect ang Church CRM sa opisyal na CTG Google Drive / Google Form Sheet.")
             else:
                 st.info("ℹ️ Wala pang naka-link na Church CRM Google Form Sheet. Maaaring i-paste ng Master Admin ang Google Sheet link dito o sa App Settings.")
-        c_sync_crm, c_up_crm = st.columns([1.2, 2.5])
-        with c_sync_crm:
-            if st.button("🔄 Refresh from Google Drive", use_container_width=True, key="btn_refresh_crm_gdrive"):
-                load_google_form_sheet_data.clear()
-                _ensure_notion_records_loaded(force_reload=True)
-                st.rerun()
-        with c_up_crm:
-            up_crm_file = st.file_uploader(
-                "O mag-upload ng Google Form CSV / Excel export (optional):",
-                type=["xlsx", "csv"],
-                key="upload_crm_csv_xlsx",
-            )
-            if up_crm_file is not None:
-                parsed_crm = _parse_google_form_bytes_to_df(up_crm_file.getvalue(), source_tag="upload_crm")
-                if not parsed_crm.empty:
-                    st.session_state["_uploaded_crm_df"] = parsed_crm
-                    _ensure_notion_records_loaded(force_reload=True)
-                    st.success(f"✅ Na-load ang {len(parsed_crm)} Church CRM records mula sa uploaded file.")
+        if st.button("🔄 Refresh from Google Drive", key="btn_refresh_crm_gdrive"):
+            load_google_form_sheet_data.clear()
+            _ensure_notion_records_loaded(force_reload=True)
+            st.rerun()
 
-    df_n = df_crm_global.copy() if isinstance(df_crm_global, pd.DataFrame) else pd.DataFrame()
-    if df_n.empty:
-        st.info("📋 Wala pang rekord sa Church CRM Google Sheet. I-paste ang Google Form Linked Sheet link sa itaas upang awtomatikong ma-load ang mga Visitors & Members.")
-    else:
-        disp = df_n.drop(columns=["_page_id", "_last_edited", "_created_time"], errors="ignore")
+    crm_cats = load_all_crm_category_DataFrames()
+    df_ft = crm_cats.get("First-Time Visitor", pd.DataFrame())
+    df_ret = crm_cats.get("Returning Visitor", pd.DataFrame())
+    df_am = crm_cats.get("Active Member", pd.DataFrame())
+    df_ind = crm_cats.get("Interested in Indoctrination", pd.DataFrame())
+    df_all_crm = df_crm_global.copy() if isinstance(df_crm_global, pd.DataFrame) else pd.DataFrame()
+
+    def _render_crm_category_panel(df_cat: pd.DataFrame, cat_title: str, key_slug: str):
+        if df_cat is None or df_cat.empty:
+            st.info(f"📋 Wala pang rekord para sa **{cat_title}**. I-paste ang nakalink na Google Sheet URL sa itaas o mag-submit sa Google Form.")
+            return
+        disp = df_cat.drop(columns=["_page_id", "_last_edited", "_created_time", "Admin Status", "AI Draft Reply", "Approved By"], errors="ignore")
         parish_col_crm = next((c for c in ["Parish", "Assigned Parish", "Parokya"] if c in disp.columns), None)
         q = ""
         if not is_master_crm and parish_col_crm:
             assigned_p = st.session_state.assigned_parish
             disp = disp[disp[parish_col_crm].apply(lambda x: normalize_parish_match(str(x), assigned_p))].reset_index(drop=True)
-            q = st.text_input("🔍 Search Church CRM:", key="crm_search_q").strip()
+            q = st.text_input(f"🔍 Search {cat_title}:", key=f"crm_q_{key_slug}").strip()
         elif is_master_crm and parish_col_crm:
             c_cf1, c_cf2 = st.columns([1.4, 2.2])
             with c_cf1:
-                crm_p_flt = st.selectbox("Salain ayon sa Parokya:", ["Lahat ng Parokya"] + PARISH_ORDER, key="crm_parish_filter")
+                crm_p_flt = st.selectbox("Salain ayon sa Parokya:", ["Lahat ng Parokya"] + PARISH_ORDER, key=f"crm_pf_{key_slug}")
             with c_cf2:
-                q = st.text_input("🔍 Search Church CRM:", key="crm_search_q").strip()
+                q = st.text_input(f"🔍 Search {cat_title}:", key=f"crm_q_{key_slug}").strip()
             if crm_p_flt != "Lahat ng Parokya":
                 disp = disp[disp[parish_col_crm].apply(lambda x: normalize_parish_match(str(x), crm_p_flt))].reset_index(drop=True)
         else:
-            q = st.text_input("🔍 Search Church CRM:", key="crm_search_q").strip()
+            q = st.text_input(f"🔍 Search {cat_title}:", key=f"crm_q_{key_slug}").strip()
 
         if q:
             disp = disp[disp.astype(str).apply(lambda x: x.str.contains(q, case=False, na=False)).any(axis=1)]
-        st.caption(f"📊 Kabuuang Nakitang Rekord: **{len(disp)}**")
+        st.caption(f"📊 Kabuuang Nakitang Rekord ({cat_title}): **{len(disp)}**")
         st.dataframe(disp, use_container_width=True, hide_index=True)
-        st.divider()
-        st.subheader("📖 Buong Detalye ng Bawat Rekord sa Church CRM (Full View)")
-        for idx, row in disp.iterrows():
-            first_col = disp.columns[0]
-            title_val = str(row[first_col]).strip() or f"Record #{idx + 1}"
-            details_html = f"<div class='full-text-card'><b>📌 {html_esc(title_val)}</b><br><hr style='margin:6px 0;'>"
-            for c_name in disp.columns:
-                val_str = str(row[c_name]).strip()
-                if val_str:
-                    details_html += f"<b>• {html_esc(c_name)}:</b> {html_esc(val_str)}<br>"
-            details_html += "</div>"
-            st.markdown(details_html, unsafe_allow_html=True)
+        if not disp.empty:
+            st.divider()
+            st.subheader(f"📖 Buong Detalye — {cat_title}")
+            for idx, row in disp.iterrows():
+                first_col = disp.columns[0]
+                title_val = str(row[first_col]).strip() or f"Record #{idx + 1}"
+                details_html = f"<div class='full-text-card'><b>📌 {html_esc(title_val)}</b><br><hr style='margin:6px 0;'>"
+                for c_name in disp.columns:
+                    val_str = str(row[c_name]).strip()
+                    if val_str:
+                        details_html += f"<b>• {html_esc(c_name)}:</b> {html_esc(val_str)}<br>"
+                details_html += "</div>"
+                st.markdown(details_html, unsafe_allow_html=True)
+
+    t_ft, t_ret, t_am, t_ind, t_all = st.tabs([
+        f"👋 First-Time Visitors ({len(df_ft)})",
+        f"🔄 Returning Visitors ({len(df_ret)})",
+        f"✅ Active Members ({len(df_am)})",
+        f"📖 Interested in Indoctrination ({len(df_ind)})",
+        f"📊 All CRM ({len(df_all_crm)})",
+    ])
+    with t_ft:
+        _render_crm_category_panel(df_ft, "First-Time Visitors", "ft")
+    with t_ret:
+        _render_crm_category_panel(df_ret, "Returning Visitors", "ret")
+    with t_am:
+        _render_crm_category_panel(df_am, "Active Members", "am")
+    with t_ind:
+        _render_crm_category_panel(df_ind, "Interested in Indoctrination", "ind")
+    with t_all:
+        _render_crm_category_panel(df_all_crm, "All Church CRM Records", "all")
     st.stop()
 
 def _parse_member_rows_from_2d_ocr_overlay(overlay_lines: list, img_w: int, img_h: int, single_row_strip: bool = False) -> list[dict]:
@@ -30304,25 +30377,13 @@ elif app_mode == "🛠️ App Settings":
                 with st.form("set_form"):
                     ng = st.text_input("GEMINI_API_KEY", value=st.session_state.custom_secrets.get("GEMINI_API_KEY", ""), type="password")
                     ng2 = st.text_input("GEMINI_API_KEY_2", value=st.session_state.custom_secrets.get("GEMINI_API_KEY_2", ""), type="password")
-                    g_crm = st.text_input(
-                        "GDRIVE_CRM_FORM_SHEET_URL (Church CRM: Visitors & Members — Google Form Linked Sheet)",
+                    g_crm_main = st.text_input(
+                        "GDRIVE_CRM_FORM_SHEET_URL (Form 1 — Church CRM: Visitors & Members Linked Sheet)",
                         value=_get_saved_gdrive_form_url("GDRIVE_CRM_FORM_SHEET_URL", GDRIVE_CRM_FORM_SHEET_URL),
                     )
-                    g_inbox = st.text_input(
-                        "GDRIVE_INBOX_FORM_SHEET_URL (Parish Inbox & Action Hub — Google Form Linked Sheet)",
+                    g_inbox_main = st.text_input(
+                        "GDRIVE_INBOX_FORM_SHEET_URL (Form 2 — Parish Inbox: Prayer / Questions / Counselling Linked Sheet)",
                         value=_get_saved_gdrive_form_url("GDRIVE_INBOX_FORM_SHEET_URL", GDRIVE_INBOX_FORM_SHEET_URL),
-                    )
-                    g_prayer = st.text_input(
-                        "GDRIVE_PRAYER_FORM_SHEET_URL (Optional: Hiwalay na Prayer Requests Sheet URL)",
-                        value=_get_saved_gdrive_form_url("GDRIVE_PRAYER_FORM_SHEET_URL", GDRIVE_PRAYER_FORM_SHEET_URL),
-                    )
-                    g_quest = st.text_input(
-                        "GDRIVE_QUESTIONS_FORM_SHEET_URL (Optional: Hiwalay na Church Questions Sheet URL)",
-                        value=_get_saved_gdrive_form_url("GDRIVE_QUESTIONS_FORM_SHEET_URL", GDRIVE_QUESTIONS_FORM_SHEET_URL),
-                    )
-                    g_couns = st.text_input(
-                        "GDRIVE_COUNSELLING_FORM_SHEET_URL (Optional: Hiwalay na Counselling Sheet URL)",
-                        value=_get_saved_gdrive_form_url("GDRIVE_COUNSELLING_FORM_SHEET_URL", GDRIVE_COUNSELLING_FORM_SHEET_URL),
                     )
                     gci = st.text_input("GMAIL_CLIENT_ID", value=st.session_state.custom_secrets.get("GMAIL_CLIENT_ID", ""))
                     gcs = st.text_input("GMAIL_CLIENT_SECRET", value=st.session_state.custom_secrets.get("GMAIL_CLIENT_SECRET", ""), type="password")
@@ -30336,11 +30397,8 @@ elif app_mode == "🛠️ App Settings":
                     if st.form_submit_button("💾 I-save ang API & Google Drive Form Links", type="primary"):
                         new_creds = {
                             "GEMINI_API_KEY": ng, "GEMINI_API_KEY_2": ng2,
-                            "GDRIVE_CRM_FORM_SHEET_URL": g_crm,
-                            "GDRIVE_INBOX_FORM_SHEET_URL": g_inbox,
-                            "GDRIVE_PRAYER_FORM_SHEET_URL": g_prayer,
-                            "GDRIVE_QUESTIONS_FORM_SHEET_URL": g_quest,
-                            "GDRIVE_COUNSELLING_FORM_SHEET_URL": g_couns,
+                            "GDRIVE_CRM_FORM_SHEET_URL": g_crm_main,
+                            "GDRIVE_INBOX_FORM_SHEET_URL": g_inbox_main,
                             "GMAIL_CLIENT_ID": gci, "GMAIL_CLIENT_SECRET": gcs,
                             "GMAIL_REFRESH_TOKEN": grt, "GOOGLE_DRIVE_REFRESH_TOKEN": grt
                         }

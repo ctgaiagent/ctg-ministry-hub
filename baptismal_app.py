@@ -1459,6 +1459,27 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
                             unsafe_allow_html=True,
                         )
 
+                    if is_master:
+                        with st.expander(f"🗑️ Master Admin Control — Delete Record ({sel_id})", expanded=False):
+                            st.warning(f"⚠️ **Master Admin Only:** Burahin ang record `{sel_id}` ({detail.get('Name of the Child', '')}) kung ito ay test entry o maling rekord.")
+                            confirm_del = st.checkbox(
+                                f"Kumpirmahin na permanenteng buburahin ang `{sel_id}`",
+                                key=f"chk_del_bap_{sel_id}",
+                            )
+                            if st.button(
+                                f"🗑️ Delete Record ({sel_id})",
+                                type="secondary",
+                                disabled=(not confirm_del),
+                                use_container_width=True,
+                                key=f"btn_del_bap_{sel_id}",
+                            ):
+                                ok_d, msg_d = hist_svc.delete_record(sel_id, actor_account_id=account_id)
+                                if ok_d:
+                                    st.success(f"✅ {msg_d}")
+                                    st.rerun()
+                                else:
+                                    st.error(f"❌ {msg_d}")
+
                     if st.session_state.get("_active_printable_cert") and st.session_state["_active_printable_cert"].get("record_id") == sel_id:
                         ac_cert = st.session_state["_active_printable_cert"]
                         st.download_button(

@@ -899,6 +899,48 @@ def inject_enterprise_theme_css() -> None:
                 gap: 0.55rem !important;
                 width: 100% !important;
             }}
+            /* MOBILE PHONE HEADER COMPACT SIZING (All module headers & topbar) */
+            .ctg-module-header {{
+                padding: 8px 10px !important;
+                gap: 6px !important;
+                flex-direction: column !important;
+                align-items: flex-start !important;
+                border-radius: 8px !important;
+                margin-bottom: 8px !important;
+            }}
+            .ctg-module-header > div:first-child {{
+                min-width: 0 !important;
+                width: 100% !important;
+            }}
+            .ctg-module-header > div:first-child > div > div:first-child {{
+                font-size: 15.5px !important;
+                line-height: 1.28 !important;
+                word-break: break-word !important;
+            }}
+            .ctg-module-header > div:first-child > div > div:nth-child(2) {{
+                font-size: 12px !important;
+                line-height: 1.32 !important;
+            }}
+            .ctg-module-header img {{
+                width: 34px !important;
+                height: 34px !important;
+                min-width: 34px !important;
+            }}
+            /* MOBILE PHONE ALL TEXT BOXES, SELECTS, TEXTAREAS & INPUTS FULL FIT */
+            .stTextInput, .stTextArea, .stSelectbox, .stMultiSelect, .stDateInput, .stNumberInput {{
+                width: 100% !important;
+                max-width: 100% !important;
+                box-sizing: border-box !important;
+            }}
+            .stTextInput input, .stTextArea textarea, .stNumberInput input, .stDateInput input,
+            [data-baseweb="input"] input, [data-baseweb="textarea"] textarea,
+            [data-baseweb="select"] > div {{
+                font-size: 15px !important;
+                min-height: 40px !important;
+                width: 100% !important;
+                max-width: 100% !important;
+                box-sizing: border-box !important;
+            }}
             section.main [data-testid="column"],
             [data-testid="stForm"] [data-testid="column"] {{
                 width: 100% !important;

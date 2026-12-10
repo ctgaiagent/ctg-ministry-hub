@@ -268,71 +268,81 @@ def _render_2027_certificate_pil_image(
     dr = ImageDraw.Draw(im)
 
     navy = (20, 48, 86, 255)
-    dark = (22, 30, 44, 255)
+    dark = (18, 22, 32, 255)
 
-    # 1. Centered Child Full Name above gold divider line
-    f_banner = _load_serif(50 if len(child_name) <= 28 else 40, bold=True)
+    # 1. Centered Child Full Name above gold divider line (Matches Official Example PDF 1UorYZ0-ldHMETq7rx7qyAo_bYaP7Il3A)
+    f_banner = _load_serif(60 if len(child_name) <= 28 else 46, bold=True)
     if child_name:
-        dr.text((W // 2, 545), child_name.upper(), fill=navy, font=f_banner, anchor="mm")
+        dr.text((W // 2, 548), child_name.upper(), fill=navy, font=f_banner, anchor="mm")
 
-    # 2. Official Registry Fields aligned cleanly onto Template 1 lines
-    f_val = _load_serif(32, bold=False)
-    f_val_sm = _load_serif(27, bold=False)
+    # 2. Official Registry Fields aligned cleanly onto Template 1 lines (Example-matched large serif)
+    f_val = _load_serif(42, bold=False)
+    f_val_md = _load_serif(36, bold=False)
+    f_val_sm = _load_serif(32, bold=False)
     x_val = 545
 
-    def _draw_val(x: int, y: int, txt: str, max_chars: int = 56):
+    def _draw_val(x: int, y: int, txt: str, max_chars: int = 44, med_chars: int = 34):
         if not txt:
             return
-        fnt = f_val if len(txt) <= max_chars else f_val_sm
-        dr.text((x, y), txt, fill=dark, font=fnt)
+        if len(txt) <= med_chars:
+            fnt = f_val
+            y_adj = y
+        elif len(txt) <= max_chars:
+            fnt = f_val_md
+            y_adj = y + 4
+        else:
+            fnt = f_val_sm
+            y_adj = y + 7
+        dr.text((x, y_adj), txt, fill=dark, font=fnt)
 
-    _draw_val(x_val, 658, date_bap)
-    _draw_val(x_val, 732, child_name)
-    _draw_val(x_val, 804, date_birth)
-    _draw_val(x_val, 878, place_birth, max_chars=48)
-    _draw_val(x_val, 952, filiation, max_chars=20)
-    _draw_val(1175, 952, nationality, max_chars=18)
-    _draw_val(x_val, 1026, father)
-    _draw_val(x_val, 1100, mother)
-    _draw_val(x_val, 1172, residence, max_chars=52)
-    _draw_val(672, 1248, pat_gp, max_chars=46)
-    _draw_val(672, 1320, mat_gp, max_chars=46)
+    _draw_val(x_val, 650, date_bap)
+    _draw_val(x_val, 724, child_name)
+    _draw_val(x_val, 796, date_birth)
+    _draw_val(x_val, 870, place_birth, max_chars=46, med_chars=36)
+    _draw_val(x_val, 944, filiation, max_chars=18, med_chars=13)
+    _draw_val(1180, 944, nationality, max_chars=16, med_chars=12)
+    _draw_val(x_val, 1018, father)
+    _draw_val(x_val, 1092, mother)
+    _draw_val(x_val, 1164, residence, max_chars=46, med_chars=36)
+    _draw_val(672, 1240, pat_gp, max_chars=42, med_chars=32)
+    _draw_val(672, 1312, mat_gp, max_chars=42, med_chars=32)
 
-    # Multi-line Sponsors across the 4 template lines (y ~ 1398, 1456, 1514, 1572)
+    # Multi-line Sponsors across the 4 template lines (Matches Example PDF sizing & wrapping)
     if sponsors:
         sp_lines: List[str] = []
         raw_s = sponsors.replace("\n", ", ").strip()
-        first_wrap = textwrap.wrap(raw_s, width=54)
+        first_wrap = textwrap.wrap(raw_s, width=44)
         if first_wrap:
             sp_lines.append(first_wrap[0])
             rest_text = " ".join(first_wrap[1:]).strip()
             if rest_text:
-                sp_lines.extend(textwrap.wrap(rest_text, width=68)[:3])
-        y_sp_rows = [1398, 1456, 1514, 1572]
+                sp_lines.extend(textwrap.wrap(rest_text, width=56)[:3])
+        y_sp_rows = [1390, 1448, 1506, 1564]
+        f_sp = _load_serif(39, bold=False)
         for idx_s, s_ln in enumerate(sp_lines[:4]):
-            sx = x_val if idx_s == 0 else 355
-            dr.text((sx, y_sp_rows[idx_s]), s_ln, fill=dark, font=f_val_sm)
+            sx = x_val if idx_s == 0 else 358
+            dr.text((sx, y_sp_rows[idx_s]), s_ln, fill=dark, font=f_sp)
 
-    _draw_val(x_val, 1666, civil_status)
-    _draw_val(x_val, 1740, sp_res, max_chars=52)
-    _draw_val(x_val, 1814, priest)
+    _draw_val(x_val, 1658, civil_status)
+    _draw_val(x_val, 1732, sp_res, max_chars=48, med_chars=36)
+    _draw_val(x_val, 1806, priest)
 
     # 3. "In Witness whereof..." blanks (day, month, 2-digit year)
     day_ord, mon_nm, yr2 = _parse_date_parts(issuance_date or date_bap)
-    f_wit = _load_serif(25, italic=True)
+    f_wit = _load_serif(29, italic=True)
     if day_ord:
-        dr.text((990, 1922), day_ord, fill=dark, font=f_wit, anchor="mm")
+        dr.text((990, 1920), day_ord, fill=dark, font=f_wit, anchor="mm")
     if mon_nm:
-        dr.text((1268, 1922), mon_nm, fill=dark, font=f_wit, anchor="mm")
+        dr.text((1268, 1920), mon_nm, fill=dark, font=f_wit, anchor="mm")
     if yr2:
-        dr.text((1482, 1922), yr2, fill=dark, font=f_wit, anchor="mm")
+        dr.text((1482, 1920), yr2, fill=dark, font=f_wit, anchor="mm")
 
     # 4. Book No. & Page No. (bottom left)
-    f_bp = _load_serif(28, bold=True)
+    f_bp = _load_serif(32, bold=True)
     if book_no:
-        dr.text((405, 2054), str(book_no), fill=navy, font=f_bp, anchor="mm")
+        dr.text((405, 2052), str(book_no), fill=navy, font=f_bp, anchor="mm")
     if page_no:
-        dr.text((405, 2100), str(page_no), fill=navy, font=f_bp, anchor="mm")
+        dr.text((405, 2098), str(page_no), fill=navy, font=f_bp, anchor="mm")
 
     # 5. Officiating Priest & Parish (bottom right) + optional uploaded signature image
     rcx = 1260
@@ -343,14 +353,14 @@ def _render_2027_certificate_pil_image(
             max_sw, max_sh = 280, 96
             ratio = min(max_sw / max(1, sig_im.width), max_sh / max(1, sig_im.height))
             sig_im = sig_im.resize((max(1, int(sig_im.width * ratio)), max(1, int(sig_im.height * ratio))), Image.Resampling.LANCZOS)
-            im.alpha_composite(sig_im, (rcx - sig_im.width // 2, 1965))
+            im.alpha_composite(sig_im, (rcx - sig_im.width // 2, 1955))
         except Exception:
             pass
     if priest:
-        dr.text((rcx, 2046), priest, fill=dark, font=_load_serif(28, bold=False), anchor="mm")
+        dr.text((rcx, 2044), priest, fill=dark, font=_load_serif(34, bold=False), anchor="mm")
     if parish:
-        parish_clean = re.sub(r"\s+parish\s*$", "", str(parish).strip(), flags=re.IGNORECASE).strip().upper()
-        dr.text((1205, 2124), parish_clean or str(parish).strip().upper(), fill=navy, font=_load_serif(25, bold=False), anchor="mm")
+        parish_clean = re.sub(r"\s+parish\s*$", "", str(parish).strip(), flags=re.IGNORECASE).strip()
+        dr.text((1205, 2120), parish_clean or str(parish).strip(), fill=dark, font=_load_serif(32, bold=False), anchor="mm")
 
     return im.convert("RGB")
 

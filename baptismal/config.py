@@ -58,6 +58,8 @@ OFFICIAL_2027_BAPTISMAL_DRIVE_TEMPLATES: Dict[str, Dict[str, str]] = {
         "label": "1. Official Sacramental Baptismal Registry as of 2027 (A4 Portrait — Default)",
         "drive_file_id": "1RWLqPzY5w3egKmTyC1W2YTr4oDrBQJTt",
         "drive_url": "https://drive.google.com/file/d/1RWLqPzY5w3egKmTyC1W2YTr4oDrBQJTt/view?usp=drive_link",
+        "example_drive_file_id": "1UorYZ0-ldHMETq7rx7qyAo_bYaP7Il3A",
+        "example_drive_url": "https://drive.google.com/file/d/1UorYZ0-ldHMETq7rx7qyAo_bYaP7Il3A/view?usp=drive_link",
         "folder_id": "13OpZIUB40bMRmDOmCSsaosxLF_U1vibM",
         "orientation": "PORTRAIT",
         "local_bg": "templates/assets/baptismal_2027_registry_portrait_bg.png",
@@ -214,7 +216,9 @@ DRIVE_SUBFOLDERS_TREE: Dict[str, List[str]] = {
 
 HISTORICAL_BOOKS: List[str] = [f"BOOK {i}" for i in range(1, 10)]
 YEARLY_WORKSHEET_PREFIX = "NEW BAPTISMS - "
-SUPPORTED_NEW_YEARS: List[str] = ["2026", "2027", "2028"]
+from datetime import datetime as _bap_cfg_dt
+_BAP_MAX_AUTO_YEAR = max(2027, _bap_cfg_dt.now().year) + 5
+SUPPORTED_NEW_YEARS: List[str] = [str(_y) for _y in range(2000, _BAP_MAX_AUTO_YEAR + 1)]
 
 # Canonical Request Statuses (supports both Title Case and Uppercase lookups)
 CANONICAL_REQUEST_STATUSES: List[str] = [
