@@ -1,5 +1,5 @@
 # pyright: reportUnusedVariable=false, reportUnusedImport=false, reportUnusedFunction=false, reportUnusedClass=false, reportUnreachable=false, reportGeneralTypeIssues=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportOptionalCall=false, reportOptionalIterable=false, reportOptionalContextManager=false, reportOptionalOperand=false, reportArgumentType=false, reportAssignmentType=false, reportReturnType=false, reportIndexIssue=false, reportOperatorIssue=false, reportCallIssue=false, reportAttributeAccessIssue=false, reportMissingImports=false, reportMissingModuleSource=false
-CTG_BUILD_RELEASE_VERSION = "v37_FINAL_2027_fix31"
+CTG_BUILD_RELEASE_VERSION = "v37_FINAL_2027_fix32"
 """
 ================================================================================
 ⛪ CHURCH OF THE TEMPLE OF GOD (CTG) — MINISTRY OPERATIONS & MONITORING HUB
@@ -645,6 +645,11 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded"
 )
+# --- CTG Unified Layout & Position Fixes ---
+from pathlib import Path as _LayoutPath
+if _LayoutPath('layout_fixes.css').exists():
+    st.markdown(f"<style>{_LayoutPath('layout_fixes.css').read_text(encoding='utf-8')}</style>", unsafe_allow_html=True)
+
 
 # ==========================================
 # 🎛️ INITIALIZE UI & THEME CONTROLLER STATES
@@ -30771,7 +30776,7 @@ elif app_mode == "🟡 Inactive Attendance":
     st.stop()
 
 elif app_mode == "📖 Devotional Dashboard":
-    render_breadcrumbs(["CTG Ministries Database", "1. Parish Operations & Reports", "DEVOTIONAL DASHBOARD"])
+    render_breadcrumbs(["CTG Ministries Database", "1. Parish Operations & Reports", "Devotional Dashboard"])
     render_devotional_dashboard_portal()
     st.stop()
 

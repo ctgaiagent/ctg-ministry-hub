@@ -2407,11 +2407,11 @@ def get_role_navigation_groups(user_role: str, login_role: str = "") -> List[Dic
             "items": [
                 {"page_id": "weekly_report", "label": "Weekly Report & Monitoring"},
                 {"page_id": "outreach_visitation", "label": "Visitation, Mission & Remarks"},
-                {"page_id": "visitor_attendance", "label": "VISITOR & INACTIVE ATTENDANCE"},
+                {"page_id": "visitor_attendance", "label": "Visitor & Inactive Attendance"},
             ] + (
                 []
                 if (not is_master and "HONG" in str(_get_state_dict().get("assigned_parish", "")).upper())
-                else [{"page_id": "devotional_dashboard", "label": "DEVOTIONAL DASHBOARD"}]
+                else [{"page_id": "devotional_dashboard", "label": "Devotional Dashboard"}]
             ),
         },
         {
@@ -2706,7 +2706,7 @@ def render_master_admin_dashboard(
     render_leadership_and_parishes_fn()
 
     # 12. Quick Access Cards for the Five Major Application Groups
-    st.markdown("#### ⚡ Quick Access — Five Ministry Module Groups")
+    st.markdown("#### ⚡ Quick Access — Six Ministry Module Groups")
     group_cards = [
         ("1. Parish Operations & Reports", "Weekly reports, Sabbath attendance, visitation & mission.", "Open Module", "weekly_report", "Operations"),
         ("2. Visitor & Inactive Attendance (All 10 Parishes)", "Summary Records for Visitors Attendance and Inactive Attendance across all parishes.", "Open Visitor & Inactive Attendance", "visitor_attendance", "Visitors & Inactive"),
@@ -2748,7 +2748,7 @@ def render_master_admin_dashboard(
         st.markdown("#### 🕒 Recent Administrative Activities")
         render_activity_feed(d.get("recent_feed", []), empty_text="No recent administrative activities.")
     else:
-        col_ov, col_sys = st.columns([1.45, 1.0])
+        col_ov, col_sys = st.columns([1.35, 1])
         with col_ov:
             st.markdown("#### 📊 Parish Activity Overview (All 10 Parishes)")
             parish_rows = d.get("parish_breakdown_rows", [])

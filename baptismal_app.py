@@ -1128,6 +1128,11 @@ def _render_ai_new_baptism_auto_encoder(prefix_key: str, default_parish: str = "
                 type=["jpg", "jpeg", "png", "webp", "pdf"],
                 key=f"{prefix_key}_ai_photo",
             )
+            try:
+                from camera_prompts import get_prompt as _get_cam_prompt
+                st.caption(f"💡 {_get_cam_prompt('doc_ready')}")
+            except Exception:
+                pass
         if st.button("✨ Auto-Fill Form gamit ang AI", type="primary", use_container_width=True, key=f"{prefix_key}_ai_run_btn"):
             if up_photo is not None:
                 raw_up_b = up_photo.getvalue()

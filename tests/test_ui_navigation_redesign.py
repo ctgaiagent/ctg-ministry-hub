@@ -1087,7 +1087,7 @@ class TestUINavigationRedesign(unittest.TestCase):
         grp1_labels = {it["page_id"]: it["label"] for it in master_groups[0]["items"]}
         self.assertIn("visitor_attendance", grp1_ids)
         self.assertNotIn("inactive_attendance", grp1_ids)
-        self.assertEqual(grp1_labels["visitor_attendance"], "VISITOR & INACTIVE ATTENDANCE")
+        self.assertEqual(grp1_labels["visitor_attendance"], "Visitor & Inactive Attendance")
         self.assertIn("devotional_dashboard", grp1_ids)
         self.assertEqual(grp1_ids.index("devotional_dashboard"), grp1_ids.index("visitor_attendance") + 1)
 
