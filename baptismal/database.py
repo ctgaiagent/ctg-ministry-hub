@@ -58,6 +58,12 @@ class DatabaseManager:
             conn = sqlite3.connect(self.sqlite_path, timeout=20.0)
             conn.row_factory = sqlite3.Row
             conn.execute("PRAGMA foreign_keys = ON;")
+            conn.execute("PRAGMA busy_timeout = 15000;")
+            if self.sqlite_path and self.sqlite_path != ":memory:":
+                try:
+                    conn.execute("PRAGMA journal_mode = WAL;")
+                except Exception:
+                    pass
             conn.execute("PRAGMA synchronous = NORMAL;")
             try:
                 cur = conn.cursor()

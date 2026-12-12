@@ -1,5 +1,5 @@
 # pyright: reportUnusedVariable=false, reportUnusedImport=false, reportUnusedFunction=false, reportUnusedClass=false, reportUnreachable=false, reportGeneralTypeIssues=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportOptionalCall=false, reportOptionalIterable=false, reportOptionalContextManager=false, reportOptionalOperand=false, reportArgumentType=false, reportAssignmentType=false, reportReturnType=false, reportIndexIssue=false, reportOperatorIssue=false, reportCallIssue=false, reportAttributeAccessIssue=false, reportMissingImports=false, reportMissingModuleSource=false
-CTG_BUILD_RELEASE_VERSION = "v37_FINAL_2027_fix33"
+CTG_BUILD_RELEASE_VERSION = "v37_FINAL_2027_fix34"
 """
 ================================================================================
 ⛪ CHURCH OF THE TEMPLE OF GOD (CTG) — MINISTRY OPERATIONS & MONITORING HUB
@@ -645,10 +645,11 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded"
 )
-# --- CTG Unified Layout & Position Fixes ---
-from pathlib import Path as _LayoutPath
-if _LayoutPath('layout_fixes.css').exists():
-    st.markdown(f"<style>{_LayoutPath('layout_fixes.css').read_text(encoding='utf-8')}</style>", unsafe_allow_html=True)
+# --- CTG Unified Layout & Position Fixes (In-Memory Mtime Cached) ---
+from core.safe_storage import atomic_write_json as _ctg_atomic_write_json, cached_read_text as _ctg_cached_read_text
+_layout_css_txt = _ctg_cached_read_text("layout_fixes.css", "")
+if _layout_css_txt:
+    st.markdown(f"<style>{_layout_css_txt}</style>", unsafe_allow_html=True)
 
 
 # ==========================================
@@ -25442,8 +25443,7 @@ def load_weekly_reports_db() -> dict:
 
 def save_weekly_reports_db(db: dict) -> None:
     try:
-        with open(LOCAL_WEEKLY_REPORTS_DB, "w", encoding="utf-8") as f:
-            json.dump(db, f, ensure_ascii=False, indent=2)
+        _ctg_atomic_write_json(LOCAL_WEEKLY_REPORTS_DB, db)
         _GLOBAL_WEEKLY_REPORTS_MEMO["sig"] = ""
         _GLOBAL_WEEKLY_REPORTS_MEMO["db"] = copy.deepcopy(db)
     except Exception:
@@ -29334,13 +29334,15 @@ elif app_mode == "🛠️ App Settings":
         tab_heads: Any = None
         tab_excel: Any = None
         tab_api: Any = None
+        tab_health: Any = None
     else:
-        tab_ui, tab_heads, tab_security, tab_excel, tab_api = st.tabs([
+        tab_ui, tab_heads, tab_security, tab_excel, tab_api, tab_health = st.tabs([
             "🎨 Theme, Display & App Controller",
             "👑 Supreme Head, Asawa & 2 Diocese Heads Editor",
             "🔐 Account Security, Username/Password & Access Control",
             "📊 Google Drive Links & Separate Upload Center",
-            "🔑 API & Google Drive / Gmail Credentials (Fix 403 Scope)"
+            "🔑 API & Google Drive / Gmail Credentials (Fix 403 Scope)",
+            "🩺 System Health & Diagnostics"
         ])
 
     with tab_ui:
@@ -30719,6 +30721,11 @@ elif app_mode == "🛠️ App Settings":
                         st.success(f"✅ Na-save na ang mga credentials at na-sync sa Cloud Vault! ({msg_fl_f})")
                         time.sleep(0.1)
                         st.rerun()
+
+    if tab_health is not None:
+        with tab_health:
+            from core.system_health import render_system_health_panel
+            render_system_health_panel(st, base_dir=".", build_version=CTG_BUILD_RELEASE_VERSION)
     st.stop()
 
 # =====================================================================
@@ -30746,6 +30753,16 @@ elif app_mode in ("⛪ Baptismal Records & Certificates", "💍 Marriage Records
             pass
         return _mod
 
+    def _run_portal_safely(_portal_label: str, _fn):
+        try:
+            _fn()
+        except Exception as _portal_ex:
+            _safe_msg = _redact_secrets_from_audit_text(str(_portal_ex))
+            st.error(f"⚠️ Nagkaroon ng pansamantalang error sa **{_portal_label}**: `{type(_portal_ex).__name__}: {_safe_msg}`")
+            if st.button(f"🔄 I-reload ang {_portal_label}", type="primary", key=f"retry_portal_{re.sub(r'[^a-zA-Z0-9]', '_', _portal_label)}"):
+                st.cache_resource.clear()
+                st.rerun()
+
     if app_mode == "💍 Marriage Records & Certificates":
         render_breadcrumbs(["CTG Ministries Database", "3. Sacramental Certificates", "Marriage Records & Certificates"])
         _mar_p_chk = str(st.session_state.get("assigned_parish") or st.session_state.get("login_parish") or "").upper()
@@ -30753,11 +30770,11 @@ elif app_mode in ("⛪ Baptismal Records & Certificates", "💍 Marriage Records
             st.error("⛔ Access Restricted: Ang CTG Marriage Records & Certification System ay para lamang sa Master Admin at 9 Official Philippine Parishes (Maliban sa Hong Kong).")
             st.stop()
         _mar_app_mod = _load_fresh_sacramental_module("marriage_app")
-        _mar_app_mod.render_marriage_portal(embedded_in_hub=True)
+        _run_portal_safely("Marriage Records & Certificates", lambda: _mar_app_mod.render_marriage_portal(embedded_in_hub=True))
     else:
         render_breadcrumbs(["CTG Ministries Database", "3. Sacramental Certificates", "Baptismal Records & Certificates"])
         _bap_app_mod = _load_fresh_sacramental_module("baptismal_app")
-        _bap_app_mod.render_baptismal_portal(embedded_in_hub=True)
+        _run_portal_safely("Baptismal Records & Certificates", lambda: _bap_app_mod.render_baptismal_portal(embedded_in_hub=True))
     st.stop()
 
 elif app_mode == "🧑‍🤝‍🧑 Visitor Attendance":
