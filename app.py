@@ -1,5 +1,5 @@
 # pyright: reportUnusedVariable=false, reportUnusedImport=false, reportUnusedFunction=false, reportUnusedClass=false, reportUnreachable=false, reportGeneralTypeIssues=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportOptionalCall=false, reportOptionalIterable=false, reportOptionalContextManager=false, reportOptionalOperand=false, reportArgumentType=false, reportAssignmentType=false, reportReturnType=false, reportIndexIssue=false, reportOperatorIssue=false, reportCallIssue=false, reportAttributeAccessIssue=false, reportMissingImports=false, reportMissingModuleSource=false
-CTG_BUILD_RELEASE_VERSION = "v37_FINAL_2027_fix34"
+CTG_BUILD_RELEASE_VERSION = "v37_FINAL_2027_fix35"
 """
 ================================================================================
 ⛪ CHURCH OF THE TEMPLE OF GOD (CTG) — MINISTRY OPERATIONS & MONITORING HUB
@@ -30846,6 +30846,23 @@ elif app_mode == "🗄️ Data Management":
         build_zip_backup_fn=build_full_hard_drive_backup_zip_bytes,
         build_printable_census_fn=build_printable_members_html_report,
     )
+    st.stop()
+
+elif app_mode == "📅 Event Calendar & Birthdays":
+    import importlib
+    render_breadcrumbs(["CTG Ministries Database", "5. Community & System", "Event Calendar & Birthdays"])
+    try:
+        _cal_mod = importlib.import_module("event_calendar")
+        _cal_mod.render_event_calendar_portal(
+            census_df=master_members_df,
+            user_role=st.session_state.get("user_role", "Viewer"),
+            login_role=st.session_state.get("login_role", st.session_state.get("user_role", "Viewer")),
+            assigned_parish=st.session_state.get("assigned_parish", PARISH_ORDER[0]),
+            allowed_parishes=get_allowed_parishes_for_current_user(),
+            username=st.session_state.get("logged_in_username", st.session_state.get("user_role", "user")),
+        )
+    except Exception as _cal_ex:
+        st.error(f"⚠️ Event Calendar error: `{type(_cal_ex).__name__}: {_redact_secrets_from_audit_text(str(_cal_ex))}`")
     st.stop()
 
 elif app_mode == "💬 AI Chat Assistant":

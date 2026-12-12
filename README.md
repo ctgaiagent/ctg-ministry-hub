@@ -26,6 +26,7 @@ python3 -m unittest discover -s tests -v
 - `core/system_health.py` — Master Admin live diagnostics & dependency/database health checks
 - `baptismal_app.py` & `baptismal/` — Sacramental Baptismal Registry, BOOK 1–9 archive, AI/OCR encoder, & Google Drive sync
 - `marriage_app.py` & `marriage/` — Master Admin Marriage Records & Certification system
+- `event_calendar.py` — Church Event Calendar & Live Member Birthdays Directory (all 10 parishes, `.ics` & `.xlsx` export)
 - `visitor_attendance.py` — Combined 2027 Visitor & Inactive Attendance summary portal
 - `data_management.py` & `security_access.py` — Master Admin Data Management Center & RBAC Governance
 - `camera_prompts.py` — Taglish camera & document capture feedback prompts

@@ -26,6 +26,7 @@ CORE_MODULES = [
     "visitor_attendance.py",
     "data_management.py",
     "security_access.py",
+    "event_calendar.py",
     "camera_prompts.py",
     "layout_fixes.css",
     "requirements.txt",

@@ -21,7 +21,7 @@ BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "main")
 COMMIT_MSG="${1:-CTG Ministry Hub update $(date '+%Y-%m-%d %H:%M')}"
 
 echo "🔍 [1/5] Checking Python syntax..."
-python3 -m py_compile app.py baptismal_app.py marriage_app.py ui_components.py visitor_attendance.py data_management.py security_access.py baptismal/ai_encoder.py baptismal/google_drive.py baptismal/historical_records.py baptismal/registration.py templates/baptismal_certificate.py camera_prompts.py core/safe_storage.py core/system_health.py
+python3 -m py_compile app.py baptismal_app.py marriage_app.py ui_components.py visitor_attendance.py data_management.py security_access.py baptismal/ai_encoder.py baptismal/google_drive.py baptismal/historical_records.py baptismal/registration.py templates/baptismal_certificate.py event_calendar.py camera_prompts.py core/safe_storage.py core/system_health.py
 echo "✅ Syntax check passed!"
 
 echo "🛡️  [2/5] Protecting secret files from being pushed..."

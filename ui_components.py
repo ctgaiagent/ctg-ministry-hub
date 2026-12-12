@@ -106,6 +106,7 @@ PAGE_ID_TO_APP_MODE: Dict[str, str] = {
     "devotional_dashboard": "📖 Devotional Dashboard",
     "security_access": "🔐 Security Access",
     "data_management": "🗄️ Data Management",
+    "event_calendar": "📅 Event Calendar & Birthdays",
 }
 
 APP_MODE_TO_PAGE_ID: Dict[str, str] = {v: k for k, v in PAGE_ID_TO_APP_MODE.items()}
@@ -2464,6 +2465,7 @@ def get_role_navigation_groups(user_role: str, login_role: str = "") -> List[Dic
             "title": "📁 5. COMMUNITY & SYSTEM",
             "dashboard_page_id": "ministry_messenger",
             "items": [
+                {"page_id": "event_calendar", "label": "Event Calendar & Birthdays"},
                 {"page_id": "ministry_messenger", "label": "Ministry Messenger"},
                 {"page_id": "ai_assistant", "label": "CTG Gabay AI"},
                 {"page_id": "app_settings", "label": "App Settings & Security"},
@@ -2715,6 +2717,7 @@ def render_master_admin_dashboard(
         ("4. Sacramental Certificates", "Baptismal & Master Marriage certificate registries.", "Open Sacraments", "baptismal_portal", "Sacraments"),
         ("5. Security Access (Master Admin)", "Manage Parish Leader Admin accounts, permissions & audit logs.", "Open Security Access", "security_access", "Security"),
         ("6. Data Management Center", "Panels A–E: Census, Sacramental, Visitors, Reports & Backups.", "Open Data Management", "data_management", "Data Center"),
+        ("7. Event Calendar & Birthdays", "Monthly church events & live member birthdays across all 10 parishes.", "Open Calendar & Birthdays", "event_calendar", "Calendar"),
     ]
     _render_responsive_quick_actions_grid(group_cards, dev_mode, "master_dash_grp")
 
@@ -2863,6 +2866,7 @@ def render_leaders_admin_dashboard(
         ("Church CRM: Visitors & Members", "Manage parish visitors, inquiries, and member follow-ups via Google Drive / Google Forms.", "Open Church CRM", "notion_crm", "CRM"),
         ("Certificate of Baptism", "Submit new parish baptisms and request or print certified baptismal copies.", "Open Baptismal Portal", "baptismal_portal", "Sacraments"),
         ("Parish Inbox & Action Hub", "Respond to prayer requests, church inquiries, and counselling assigned to your parish.", "Open Parish Inbox", "parish_inbox", "Tasks"),
+        ("Event Calendar & Birthdays", "View church-wide & parish events plus member birthdays with greetings.", "Open Calendar & Birthdays", "event_calendar", "Calendar"),
     ]
     _render_responsive_quick_actions_grid(permitted_cards, dev_mode, "ldr_dash_qa")
 
