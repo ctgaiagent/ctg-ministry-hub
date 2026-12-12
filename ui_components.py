@@ -892,165 +892,288 @@ def inject_enterprise_theme_css() -> None:
             -webkit-overflow-scrolling: touch !important;
         }}
 
-        /* 6b. PRO ENTERPRISE TYPOGRAPHY, ALIGNED BOXES, INPUTS, TEXTBOXES & BUTTONS */
+        /* 6b. PRO ENTERPRISE TYPOGRAPHY, HIGH-CONTRAST CONTRAST FIXES, ALIGNED LABELS, NORMAL BOXES & RESPONSIVE TABS */
+        html, body, [class*="css"] {{
+            font-size: 14px !important;
+            line-height: 1.45 !important;
+        }}
+        .block-container {{
+            max-width: 1400px !important;
+        }}
         section.main h1 {{
-            font-size: 1.38rem !important;
-            font-weight: 800 !important;
+            font-size: 1.45rem !important;
+            font-weight: 700 !important;
             line-height: 1.30 !important;
             letter-spacing: -0.01em !important;
             margin: 0.25rem 0 0.50rem 0 !important;
             color: {t["text"]} !important;
+            word-wrap: break-word !important;
+            overflow-wrap: break-word !important;
         }}
         section.main h2 {{
-            font-size: 1.16rem !important;
-            font-weight: 800 !important;
+            font-size: 1.20rem !important;
+            font-weight: 600 !important;
             line-height: 1.32 !important;
             margin: 0.35rem 0 0.45rem 0 !important;
             color: {t["text"]} !important;
+            word-wrap: break-word !important;
+            overflow-wrap: break-word !important;
         }}
         section.main h3 {{
-            font-size: 1.02rem !important;
-            font-weight: 700 !important;
+            font-size: 1.05rem !important;
+            font-weight: 600 !important;
             line-height: 1.35 !important;
             margin: 0.30rem 0 0.40rem 0 !important;
             color: {t["text"]} !important;
+            word-wrap: break-word !important;
+            overflow-wrap: break-word !important;
         }}
         section.main h4 {{
-            font-size: 0.94rem !important;
+            font-size: 0.95rem !important;
             font-weight: 700 !important;
             line-height: 1.35 !important;
             margin: 0.35rem 0 0.35rem 0 !important;
             color: {t["soft_gold"]} !important;
+            word-wrap: break-word !important;
+            overflow-wrap: break-word !important;
         }}
         section.main h5, section.main h6 {{
-            font-size: 0.87rem !important;
+            font-size: 0.88rem !important;
             font-weight: 700 !important;
             line-height: 1.35 !important;
             margin: 0.28rem 0 0.30rem 0 !important;
         }}
         section.main p, section.main li {{
-            font-size: 0.875rem !important;
+            font-size: 14px !important;
             line-height: 1.48 !important;
         }}
         section.main .stCaption, section.main [data-testid="stCaptionContainer"] p {{
-            font-size: 0.78rem !important;
+            font-size: 12.5px !important;
             line-height: 1.40 !important;
             color: {t["muted_text"]} !important;
         }}
-        /* Clean, Uniform Form Boxes, Textboxes, Selectboxes & Number Inputs */
+        /* Limit oversized icons/emojis inside buttons */
+        .stButton img {{
+            max-height: 20px !important;
+            width: auto !important;
+        }}
+        /* Clean, Uniform Form Cards, Normal Input Boxes & Aligned Label Heights (fixes 2-line labels like CANDLE HOLDER:) */
         [data-testid="stForm"] {{
-            background-color: {t["secondary"]} !important;
+            background-color: #131F30 !important;
             border: 1px solid {t["border"]} !important;
             border-radius: 10px !important;
             padding: 16px 18px !important;
             margin-bottom: 12px !important;
             box-shadow: 0 3px 12px rgba(0, 0, 0, 0.22) !important;
         }}
-        [data-testid="stWidgetLabel"] p,
-        .stTextInput label, .stTextArea label, .stSelectbox label,
-        .stMultiSelect label, .stNumberInput label, .stDateInput label,
-        .stFileUploader label, .stRadio label {{
-            font-size: 0.80rem !important;
+        div[data-testid="stTextInput"] label,
+        div[data-testid="stSelectbox"] label,
+        div[data-testid="stNumberInput"] label,
+        div[data-testid="stDateInput"] label {{
+            font-size: 12.5px !important;
             font-weight: 600 !important;
-            color: {t["text"]} !important;
+            color: #CBD5E1 !important;
+            min-height: 2.3rem !important;
+            display: flex !important;
+            align-items: flex-end !important;
+            margin-bottom: 3px !important;
+            line-height: 1.25 !important;
+        }}
+        div[data-testid="stTextArea"] label,
+        div[data-testid="stMultiSelect"] label,
+        div[data-testid="stFileUploader"] label,
+        div[data-testid="stRadio"] label {{
+            font-size: 12.5px !important;
+            font-weight: 600 !important;
+            color: #CBD5E1 !important;
             margin-bottom: 3px !important;
             line-height: 1.30 !important;
         }}
-        .stTextInput input, .stNumberInput input, .stDateInput input,
-        [data-baseweb="input"] input {{
-            font-size: 0.86rem !important;
+        div[data-baseweb="input"] input,
+        .stTextInput input, .stNumberInput input, .stDateInput input {{
+            font-size: 14px !important;
             min-height: 38px !important;
             height: 38px !important;
             padding: 6px 11px !important;
-            border-radius: 8px !important;
+            border-radius: 6px !important;
+            background-color: #0F1A2B !important;
+            color: #F1F5F9 !important;
+            -webkit-text-fill-color: #F1F5F9 !important;
         }}
         .stTextArea textarea, [data-baseweb="textarea"] textarea {{
-            font-size: 0.86rem !important;
+            font-size: 14px !important;
+            min-height: 75px !important;
             line-height: 1.45 !important;
             padding: 8px 11px !important;
-            border-radius: 8px !important;
+            border-radius: 6px !important;
+            background-color: #0F1A2B !important;
+            color: #F1F5F9 !important;
+            -webkit-text-fill-color: #F1F5F9 !important;
         }}
-        [data-baseweb="select"] > div {{
+        div[data-baseweb="select"] > div {{
             min-height: 38px !important;
-            font-size: 0.85rem !important;
-            border-radius: 8px !important;
+            font-size: 14px !important;
+            border-radius: 6px !important;
+            background-color: #0F1A2B !important;
+            color: #F1F5F9 !important;
         }}
         [data-baseweb="base-input"], [data-baseweb="select"] > div {{
-            border-radius: 8px !important;
+            border-radius: 6px !important;
+            border-color: {t["border"]} !important;
             transition: border-color 0.15s ease, box-shadow 0.15s ease !important;
         }}
         [data-baseweb="base-input"]:focus-within, [data-baseweb="select"] > div:focus-within {{
-            border-color: {t["accent_gold"]} !important;
-            box-shadow: 0 0 0 1px {t["accent_gold"]} !important;
+            border-color: #D4AF37 !important;
+            box-shadow: 0 0 0 1px #D4AF37 !important;
         }}
-        /* Uniform Buttons & Metric Cards */
-        section.main .stButton > button,
-        section.main .stDownloadButton > button,
+        /* High-Contrast Dark Navy & Gold Buttons, Popovers & Download Buttons (fixes white-on-white unreadable buttons) */
+        section.main div.stButton > button,
+        section.main div[data-testid="stPopover"] > button,
+        section.main div[data-testid="stPopover"] > div > button,
+        section.main div[data-testid="stDownloadButton"] > button,
         [data-testid="stFormSubmitButton"] > button {{
-            min-height: 38px !important;
-            font-size: 0.83rem !important;
-            font-weight: 600 !important;
+            background-color: #162436 !important;
+            color: #F8FAFC !important;
+            border: 1px solid #D4AF37 !important;
             border-radius: 8px !important;
-            padding: 6px 14px !important;
+            font-size: 13.5px !important;
+            font-weight: 600 !important;
+            padding: 0.4rem 0.9rem !important;
+            min-height: 40px !important;
             line-height: 1.25 !important;
+            transition: all 0.18s ease-in-out !important;
+        }}
+        section.main div.stButton > button p,
+        section.main div.stButton > button span,
+        section.main div[data-testid="stPopover"] > button p,
+        section.main div[data-testid="stPopover"] > div > button p,
+        section.main div[data-testid="stDownloadButton"] > button p,
+        [data-testid="stFormSubmitButton"] > button p {{
+            color: #F8FAFC !important;
+        }}
+        section.main div.stButton > button[kind="primary"],
+        section.main div[data-testid="stDownloadButton"] > button[kind="primary"],
+        [data-testid="stFormSubmitButton"] > button[kind="primary"] {{
+            background-color: #1D4ED8 !important;
+            border: 1px solid #D4AF37 !important;
+            color: #FFFFFF !important;
+            font-weight: 700 !important;
+        }}
+        section.main div.stButton > button:hover,
+        section.main div[data-testid="stPopover"] > button:hover,
+        section.main div[data-testid="stPopover"] > div > button:hover,
+        section.main div[data-testid="stDownloadButton"] > button:hover,
+        [data-testid="stFormSubmitButton"] > button:hover {{
+            background-color: #1E334D !important;
+            border-color: #FACC15 !important;
+            color: #FFFFFF !important;
+        }}
+        section.main div.stButton > button[kind="primary"]:hover,
+        [data-testid="stFormSubmitButton"] > button[kind="primary"]:hover {{
+            background-color: #2563EB !important;
+            border-color: #FACC15 !important;
+        }}
+        /* High-Contrast Alert Boxes (st.info / st.warning / st.success / st.error — fixes unreadable white-on-white alerts) */
+        div[data-testid="stAlert"] {{
+            background-color: #132238 !important;
+            border: 1px solid #3B82F6 !important;
+            border-left: 4px solid #3B82F6 !important;
+            border-radius: 8px !important;
+            padding: 0.75rem 1rem !important;
+            margin-bottom: 10px !important;
+        }}
+        div[data-testid="stAlert"] p,
+        div[data-testid="stAlert"] div,
+        div[data-testid="stAlert"] span,
+        div[data-testid="stAlert"] li {{
+            color: #F1F5F9 !important;
+            font-size: 13.5px !important;
+            line-height: 1.50 !important;
         }}
         [data-testid="stMetric"] {{
-            background-color: {t["secondary"]} !important;
+            background-color: #131F30 !important;
             border: 1px solid {t["border"]} !important;
-            border-top: 3px solid {t["accent_gold"]} !important;
+            border-top: 3px solid #D4AF37 !important;
             border-radius: 10px !important;
             padding: 11px 14px !important;
             min-height: 80px !important;
         }}
         [data-testid="stMetricLabel"] p {{
-            font-size: 0.72rem !important;
+            font-size: 11.5px !important;
             text-transform: uppercase !important;
             letter-spacing: 0.04em !important;
             color: {t["muted_text"]} !important;
         }}
         [data-testid="stMetricValue"] div {{
-            font-size: 1.32rem !important;
+            font-size: 1.30rem !important;
             font-weight: 800 !important;
             color: {t["text"]} !important;
             line-height: 1.20 !important;
-        }}
-        /* Clean Compact Alerts & File Uploaders */
-        [data-testid="stAlert"] {{
-            padding: 9px 13px !important;
-            border-radius: 8px !important;
-            margin-bottom: 10px !important;
-        }}
-        [data-testid="stAlert"] p {{
-            font-size: 0.84rem !important;
-            line-height: 1.42 !important;
         }}
         [data-testid="stFileUploaderDropzone"] {{
             padding: 10px 14px !important;
             border-radius: 8px !important;
             border: 1px dashed {t["border"]} !important;
-            background-color: {t["primary"]} !important;
+            background-color: #0F1A2B !important;
         }}
-        /* Clean Compact Tabs */
-        [data-baseweb="tab-list"] {{
+        /* Easy-to-Access Horizontally Scrollable Tabs */
+        div[data-baseweb="tab-list"] {{
+            display: flex !important;
+            overflow-x: auto !important;
+            white-space: nowrap !important;
+            flex-wrap: nowrap !important;
             gap: 6px !important;
             padding: 5px 7px !important;
-            border-radius: 9px !important;
-            overflow-x: auto !important;
-            flex-wrap: nowrap !important;
+            border-radius: 8px !important;
             scrollbar-width: thin !important;
+            -webkit-overflow-scrolling: touch !important;
         }}
         button[data-baseweb="tab"] {{
-            font-size: 0.81rem !important;
+            font-size: 13.5px !important;
             font-weight: 600 !important;
-            padding: 6px 12px !important;
+            padding: 8px 14px !important;
+            border-radius: 6px 6px 0 0 !important;
+            background-color: #131F30 !important;
+            color: #CBD5E1 !important;
             white-space: nowrap !important;
             flex-shrink: 0 !important;
-            border-radius: 7px !important;
+        }}
+        button[data-baseweb="tab"][aria-selected="true"] {{
+            background-color: #1E334D !important;
+            color: #FACC15 !important;
+            border-bottom: 2px solid #D4AF37 !important;
+        }}
+        button[data-baseweb="tab"][aria-selected="true"] p,
+        button[data-baseweb="tab"][aria-selected="true"] span {{
+            color: #FACC15 !important;
         }}
         hr {{
             margin: 0.75rem 0 !important;
             border-color: {t["border"]} !important;
             opacity: 0.55 !important;
+        }}
+        /* Responsive Tablet & Landscape Phone (<= 900px): Max 2 columns so 4-col forms never get cramped */
+        @media (max-width: 900px) {{
+            section.main div[data-testid="stHorizontalBlock"] {{
+                flex-wrap: wrap !important;
+                gap: 0.6rem !important;
+            }}
+            section.main div[data-testid="stHorizontalBlock"] > div[data-testid="column"] {{
+                min-width: 47% !important;
+                flex: 1 1 47% !important;
+            }}
+        }}
+        /* Portrait Mobile Phone (<= 600px): Full-width input boxes for easy typing */
+        @media (max-width: 600px) {{
+            section.main div[data-testid="stHorizontalBlock"] > div[data-testid="column"] {{
+                min-width: 100% !important;
+                flex: 1 1 100% !important;
+            }}
+            section.main > div.block-container,
+            .block-container {{
+                padding-left: 0.65rem !important;
+                padding-right: 0.65rem !important;
+            }}
         }}
 
         /* 7. Whole-App Simulated Device View CSS (when Tablet Preview or Mobile Phone Preview is selected) */
