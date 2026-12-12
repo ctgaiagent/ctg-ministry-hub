@@ -13,3 +13,6 @@ streamlit.log
 secrets.toml
 ctg_ministry_hub_*.zip
 *.zip
+.nicegui/
+nicegui_app/
+*.bak
