@@ -279,8 +279,11 @@ def _render_printable_certificate_or_image_modal(pdf_bytes: bytes = b"", image_b
 
 
 def _render_drive_file_embed_fallback(drive_file_id: str, filename: str, book_folder: str) -> None:
-    """Renders a live Google Drive image preview iframe + direct open link whenever raw byte download is unavailable."""
+    """Renders a live Google Drive image preview iframe + direct open link (Master Admin Exclusive)."""
     if not drive_file_id:
+        return
+    if st.session_state.get("user_role") != "Master Admin" or st.session_state.get("login_role", "Master Admin") != "Master Admin":
+        st.info("🔒 Ang direktang Google Drive preview ay para lamang sa Master Admin. Mangyaring mag-request ng certified printable copy sa Master Admin.")
         return
     preview_url = f"https://drive.google.com/file/d/{drive_file_id}/preview"
     view_url = f"https://drive.google.com/file/d/{drive_file_id}/view"
@@ -289,7 +292,7 @@ def _render_drive_file_embed_fallback(drive_file_id: str, filename: str, book_fo
         f"[🔗 Buksan at I-print sa Google Drive]({view_url})"
     )
     components.html(
-        f'<iframe src="{preview_url}" width="100%" height="520" style="border:2px solid #D4AF37;border-radius:10px;background:#0F2C59;" allow="autoplay"></iframe>',
+        f'<iframe src="{preview_url}" width="100%" height="520" style="border:1.5px solid #3B82F6;border-radius:10px;background:#0F2C59;" allow="autoplay"></iframe>',
         height=535,
     )
 
@@ -466,8 +469,8 @@ def _render_parish_leader_admin_dashboard(
     with ptab_new_bap:
         st.subheader(f"✍️ Direct New Baptism Registration — {assigned_parish}")
         st.info(
-            f"📌 **Para sa {assigned_parish} Leader Admin:** Punan ang bagong nabinyagan at i-upload ang Baptismal Image/File. "
-            "Mapupunta ito sa **Master Admin Confirmation Queue** upang i-confirm ng Master Admin, i-encode sa `OVERALL BAPTISMAL CERTIFICATE LIST.xlsx` sa Google Drive, at i-save ang image/file sa Google Drive."
+            f"📌 **Para sa {assigned_parish} Leader Admin (Submission Only):** Punan ang bagong nabinyagan at i-upload ang Baptismal Image/File. "
+            "Ipapasa ito sa **Master Admin Approval Queue** — tanging ang **Master Admin** ang mag-a-approve, magpapasok ng larawan (`BOOK 9`), at mag-e-encode sa opisyal na **2026 / 2027 Master Registry**."
         )
         avail_tpl_map_p = cert_svc.get_available_templates()
         tpl_keys_p = list(avail_tpl_map_p.keys())
@@ -475,7 +478,7 @@ def _render_parish_leader_admin_dashboard(
         sel_p_new_orient = "portrait"
         pt_c1, pt_c2 = st.columns([2.2, 1.2])
         with pt_c1:
-            st.caption("📜 **Official Baptismal Certificate Template:** Official Sacramental Baptismal Registry as of 2027 (A4 Portrait — Auto-Linked to Google Drive)")
+            st.caption("📜 **Official Baptismal Certificate Template:** Official Sacramental Baptismal Registry as of 2027 (A4 Portrait)")
         with pt_c2:
             blank_new_pdf_p = render_blank_baptismal_template_pdf()
             st.download_button(
@@ -491,12 +494,12 @@ def _render_parish_leader_admin_dashboard(
         with st.form("parish_new_baptism_form"):
             payload = _render_pdf_order_baptism_encoding_fields("p_reg", locked_parish=assigned_parish)
             up_imgs = st.file_uploader(
-                "📸 I-upload ang Baptismal Image(s) o File(s) — Auto-name kasunod ng BC_120261123_174501_0019 (→ 0020.JPG+) & Diretso Save sa Google Drive (BOOK 9):",
+                "📸 I-upload ang Baptismal Image(s) o File(s) (Ipapasa sa Master Admin para I-review at I-approve — JPG, PNG, WEBP, PDF):",
                 type=["jpg", "jpeg", "png", "webp", "pdf"],
                 accept_multiple_files=True,
             )
             if up_imgs:
-                st.caption("✨ *Auto-Image Fixer Aktibo: Awtomatikong inaayos ang rotation, linaw, at sukat bago i-upload sa Google Drive.*")
+                st.caption("✨ *Auto-Image Fixer Aktibo: Awtomatikong inaayos ang rotation, linaw, at sukat bago ipasa sa Master Admin.*")
             _pfs1, _pfs2 = st.columns(2)
             with _pfs1:
                 _p_form_sig_up = st.file_uploader(
@@ -562,22 +565,14 @@ def _render_parish_leader_admin_dashboard(
                             payload,
                             uploaded_images=img_list,
                             sync_to_drive_excel=False,
-                            upload_images_immediately_to_drive=True,
-                        )
-                        _p_img_fns = [x for x in (res.get("assigned_image_filenames") or []) if str(x).upper().startswith("BC_120261123_174501_")]
-                        _p_drv_cnt = len(res.get("uploaded_drive_file_ids") or [])
-                        _p_img_msg = (
-                            f" • Image(s): `{', '.join(_p_img_fns)}`"
-                            + (" (☁️ Direktang na-save sa Google Drive → BOOK 9!)" if _p_drv_cnt > 0 else " (Staged para sa Google Drive → BOOK 9)")
-                            if _p_img_fns
-                            else ""
+                            upload_images_immediately_to_drive=False,
                         )
                         st.session_state["_p_new_bap_live_preview_payload"] = {**payload, "Record ID": res["record_id"]}
                         st.session_state["_p_last_submit_notice"] = (
-                            f"✅ Naipasa na nang minsanan sa Master Admin ang record at populated Official 2027 Template! "
-                            f"Record ID: `{res['record_id']}` • Parish: `{res['parish']}`{_p_img_msg} • "
-                            f"Status: **Pending Master Admin Approval & Google Drive Encoding** "
-                            f"*(Hindi pa ito kabilang sa opisyal na Master Records hangga't hindi pa naa-approve at nae-encode sa Google Drive).* "
+                            f"✅ Naipasa na sa **Master Admin Approval Queue** ang iyong Baptismal record, image(s), at populated Official 2027 Template! "
+                            f"Record ID: `{res['record_id']}` • Parish: `{res['parish']}` • "
+                            f"Status: **Pending Master Admin Approval** "
+                            f"*(Kapag na-approve ng Master Admin, saka papasok ang larawan sa BOOK 9 at mae-encode ang record sa opisyal na 2026/2027 Master Registry).* "
                         )
                         st.rerun()
                     except Exception as ex:
@@ -1850,10 +1845,23 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
     with tab_confirm_queue:
         st.subheader("📥 Parish Leaders' New Baptism Queue — Verification & Drive Encoding")
         st.info(
-            "📌 Dito pumupunta ang lahat ng **New Baptized Members at Images/Files** na in-upload ng **9 Parish Leader Admins**. "
-            "Kapag pinindot mo ang **`✅ Confirm & I-encode sa Google Drive Master Excel + I-save ang Image/File sa Google Drive`**, "
-            "awtomatiko na itong ie-encode sa `OVERALL BAPTISMAL CERTIFICATE LIST.xlsx` (`NEW BAPTISMS - YYYY`) at ise-save ang uploaded images/files sa Google Drive!"
+            "📌 **Master Admin Exclusive Google Drive Encoding:** Dito pumupunta ang lahat ng **New Baptized Members at Images/Files** na ipinasa ng **9 Parish Leader Admins** (wala pang pumapasok sa Google Drive habang Pending). "
+            "Kapag pinindot mo ang **Approve**, saka pa lamang awtomatikong (1) papasok ang larawan sa **`BOOK 9`** (`BC_120261123_174501_0020.JPG+`) at (2) mae-encode ang record na may **Date & Time Encoded (PHT)** sa **`NEW BAPTISMS - 2026`** o **`NEW BAPTISMS - 2027`** ng `OVERALL BAPTISMAL CERTIFICATE LIST.xlsx`!"
         )
+        if st.button(
+            "📗 I-setup / I-update ang 2026 & 2027 Headers (may Date & Time) sa Google Drive OVERALL BAPTISMAL CERTIFICATE LIST.xlsx",
+            use_container_width=True,
+            key="btn_prepare_2026_2027_bap_headers_drive",
+        ):
+            try:
+                with st.spinner("Inihahanda ang NEW BAPTISMS - 2026 & NEW BAPTISMS - 2027 headers sa Google Drive..."):
+                    prep_res = reg_svc.prepare_2026_2027_workbook_headers_on_drive(account_id)
+                st.success(
+                    f"✅ Handa na ang mga worksheets **`{', '.join(prep_res.get('ensured_sheets', []))}`** sa Google Drive "
+                    f"`OVERALL BAPTISMAL CERTIFICATE LIST.xlsx` (kumpleto ang 27 columns + **Date & Time Encoded**, **Approved By**, **BOOK 9 Image Filename**, **Approval Status**) • `{prep_res.get('updated_at_ph')}`"
+                )
+            except Exception as ex_prep:
+                st.error(f"⚠️ {redact_sensitive_text(ex_prep)}")
         p_filter = st.selectbox("Filter by Parish:", ["ALL"] + OFFICIAL_NINE_PARISHES)
         all_subs = reg_svc.list_submissions_for_actor(account_id, parish_filter=p_filter)
         if not all_subs:
@@ -1924,8 +1932,11 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
                                             )
                                 except Exception:
                                     pass
+                                _c_fns = [x for x in (c_res.get("assigned_image_filenames") or []) if str(x).upper().startswith("BC_120261123_174501_")]
+                                _c_fn_txt = f" • BOOK 9 Image(s): `{', '.join(_c_fns)}`" if _c_fns else ""
+                                _c_ts_txt = f" • Encoded: `{c_res.get('encoded_at_ph', '')}`" if c_res.get("encoded_at_ph") else ""
                                 st.success(
-                                    f"✅ Approved at Na-encode na sa Google Drive ang `{sel_sub_id}`! "
+                                    f"✅ Approved at Na-encode na sa Google Drive (`OVERALL BAPTISMAL CERTIFICATE LIST.xlsx`) ang `{sel_sub_id}`!{_c_fn_txt}{_c_ts_txt} "
                                     f"Kabilang na ito ngayon sa Official Master Records. "
                                     f"(Uploaded Files: `{len(c_res.get('uploaded_drive_file_ids', []))}`)"
                                 )

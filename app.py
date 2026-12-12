@@ -1,5 +1,5 @@
 # pyright: reportUnusedVariable=false, reportUnusedImport=false, reportUnusedFunction=false, reportUnusedClass=false, reportUnreachable=false, reportGeneralTypeIssues=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportOptionalCall=false, reportOptionalIterable=false, reportOptionalContextManager=false, reportOptionalOperand=false, reportArgumentType=false, reportAssignmentType=false, reportReturnType=false, reportIndexIssue=false, reportOperatorIssue=false, reportCallIssue=false, reportAttributeAccessIssue=false, reportMissingImports=false, reportMissingModuleSource=false
-CTG_BUILD_RELEASE_VERSION = "v37_FINAL_2027_fix36"
+CTG_BUILD_RELEASE_VERSION = "v37_FINAL_2027_fix38"
 """
 ================================================================================
 ⛪ CHURCH OF THE TEMPLE OF GOD (CTG) — MINISTRY OPERATIONS & MONITORING HUB
@@ -3680,20 +3680,24 @@ def compress_profile_image_to_data_uri(file_bytes: bytes) -> str:
     except Exception:
         return ""
 
-def _build_profile_avatar_html(photo_b64: str, border_color: str = "#38BDF8", size_px: int = 86, icon_fallback: str = "⛪") -> str:
+def _build_profile_avatar_html(photo_b64: str, border_color: str = "#334155", size_px: int = 86, icon_fallback: str = "⛪") -> str:
     if photo_b64 and photo_b64.startswith("data:image"):
         return (
             f"<img src='{photo_b64}' style='width:{size_px}px;height:{size_px}px;border-radius:50%;"
-            f"object-fit:cover;border:3px solid {border_color};box-shadow:0 4px 12px rgba(0,0,0,0.35);margin-bottom:8px;'>"
+            f"object-fit:cover;border:2px solid {border_color};box-shadow:0 4px 12px rgba(0,0,0,0.35);margin-bottom:8px;'>"
         )
     if LOGO_B64:
         return (
-            f"<img src='data:image/png;base64,{LOGO_B64}' style='width:{size_px}px;height:{size_px}px;border-radius:50%;"
-            f"object-fit:cover;border:3px solid {border_color};opacity:0.88;box-shadow:0 4px 12px rgba(0,0,0,0.3);margin-bottom:8px;'>"
+            f"<div style='width:{size_px}px;height:{size_px}px;border-radius:50%;background-color:#0B1730;"
+            f"border:2px solid {border_color};box-shadow:0 4px 14px rgba(0,0,0,0.40);padding:4px;"
+            f"display:inline-flex;align-items:center;justify-content:center;margin-bottom:8px;overflow:hidden;'>"
+            f"<img src='data:image/png;base64,{LOGO_B64}' alt='CTG Logo' "
+            f"style='width:100%;height:100%;object-fit:contain;border-radius:50%;opacity:1;display:block;'>"
+            f"</div>"
         )
     return (
-        f"<div style='width:{size_px}px;height:{size_px}px;border-radius:50%;background:rgba(15,23,42,0.8);"
-        f"border:3px solid {border_color};display:inline-flex;align-items:center;justify-content:center;"
+        f"<div style='width:{size_px}px;height:{size_px}px;border-radius:50%;background:rgba(15,23,42,0.85);"
+        f"border:2px solid {border_color};display:inline-flex;align-items:center;justify-content:center;"
         f"font-size:{int(size_px*0.42)}px;margin-bottom:8px;'>{icon_fallback}</div>"
     )
 
@@ -3727,28 +3731,29 @@ def render_church_leadership_and_priests_directory(context_key: str = "home"):
     )
 
     _dev_mode_ldr = get_active_device_view_mode()
-    # TIER 1: SUPREME HEAD & SPOUSE
+    # TIER 1: SUPREME HEAD & SPOUSE (Refined Executive Navy & Soft Slate-Blue — Zero Eye Strain)
     sup1 = profiles["supreme_head"]
     sup2 = profiles["supreme_head_spouse"]
-    av1 = _build_profile_avatar_html(sup1.get("photo_b64", ""), "#F59E0B", 84, "👑")
+    av1 = _build_profile_avatar_html(sup1.get("photo_b64", ""), "#3B82F6", 86, "👑")
     sup1_html = (
-        f"<div style='background-color:#17243A;border:2px solid #F59E0B;border-radius:12px;padding:14px 12px;text-align:center;"
-        f"margin-bottom:8px;min-height:190px;'>"
+        f"<div style='background-color:#132036;border:1px solid #2A3F5F;border-top:3px solid #3B82F6;border-radius:12px;padding:16px 14px;text-align:center;"
+        f"margin-bottom:10px;min-height:208px;box-shadow:0 4px 14px rgba(0,0,0,0.22);'>"
         f"{av1}<br>"
-        f"<span style='background:#F59E0B;color:#0F172A;font-weight:800;font-size:0.71rem;padding:2px 10px;border-radius:12px;'>SUPREME HEAD</span>"
-        f"<div style='font-size:1.02rem;font-weight:800;color:#FEF3C7;margin-top:6px;'>{html_esc(sup1.get('name'))}</div>"
-        f"<div style='font-size:0.82rem;color:#FDE68A;font-weight:700;margin-top:3px;'>{html_esc(sup1.get('position'))}</div>"
-        f"<div style='font-size:0.74rem;color:#94A3B8;margin-top:2px;'>Church of the Temple of God</div>"
+        f"<span style='background:#1E3A5F;color:#DBEAFE;border:1px solid #60A5FA;font-weight:700;font-size:0.70rem;padding:2px 10px;border-radius:999px;letter-spacing:0.04em;'>SUPREME HEAD</span>"
+        f"<div style='font-size:1.02rem;font-weight:800;color:#F8FAFC;margin-top:8px;'>{html_esc(sup1.get('name'))}</div>"
+        f"<div style='font-size:0.82rem;color:#93C5FD;font-weight:600;margin-top:3px;'>{html_esc(sup1.get('position'))}</div>"
+        f"<div style='font-size:0.74rem;color:#94A3B8;margin-top:3px;'>Church of the Temple of God</div>"
         f"</div>"
     )
-    av2 = _build_profile_avatar_html(sup2.get("photo_b64", ""), "#F59E0B", 84, "🌟")
+    av2 = _build_profile_avatar_html(sup2.get("photo_b64", ""), "#3B82F6", 86, "🌟")
     sup2_html = (
-        f"<div style='background-color:#17243A;border:2px solid #F59E0B;border-radius:12px;padding:14px 12px;text-align:center;"
-        f"margin-bottom:8px;min-height:190px;'>"
+        f"<div style='background-color:#132036;border:1px solid #2A3F5F;border-top:3px solid #3B82F6;border-radius:12px;padding:16px 14px;text-align:center;"
+        f"margin-bottom:10px;min-height:208px;box-shadow:0 4px 14px rgba(0,0,0,0.22);'>"
         f"{av2}<br>"
-        f"<div style='font-size:1.02rem;font-weight:800;color:#FEF3C7;margin-top:8px;'>{html_esc(sup2.get('name'))}</div>"
-        f"<div style='font-size:0.82rem;color:#FDE68A;font-weight:700;margin-top:3px;'>{html_esc(sup2.get('position'))}</div>"
-        f"<div style='font-size:0.74rem;color:#94A3B8;margin-top:2px;'>Church of the Temple of God</div>"
+        f"<span style='background:#1E3A5F;color:#DBEAFE;border:1px solid #60A5FA;font-weight:700;font-size:0.70rem;padding:2px 10px;border-radius:999px;letter-spacing:0.04em;'>SUPREME SECRETARY</span>"
+        f"<div style='font-size:1.02rem;font-weight:800;color:#F8FAFC;margin-top:8px;'>{html_esc(sup2.get('name'))}</div>"
+        f"<div style='font-size:0.82rem;color:#93C5FD;font-weight:600;margin-top:3px;'>{html_esc(sup2.get('position'))}</div>"
+        f"<div style='font-size:0.74rem;color:#94A3B8;margin-top:3px;'>Church of the Temple of God</div>"
         f"</div>"
     )
     if _dev_mode_ldr == "Mobile Phone Preview":
@@ -3761,7 +3766,7 @@ def render_church_leadership_and_priests_directory(context_key: str = "home"):
         with col_sup2:
             st.markdown(sup2_html, unsafe_allow_html=True)
 
-    # TIER 2: DIOCESE HEADS
+    # TIER 2: DIOCESE HEADS (Refined Navy & Subtle Sky-Teal Accent)
     dio1 = profiles["diocese_head_1"]
     dio2 = profiles["diocese_head_2"]
     dio1_pos_clean = str(dio1.get("position", "") or "DIOCESE HEAD I - REGION 1").strip()
@@ -3777,23 +3782,23 @@ def render_church_leadership_and_priests_directory(context_key: str = "home"):
     d2_badge = _build_top_right_status_badge_html(is_online=d2_online) if (is_master or cur_d_scope == DIOCESE_2_KEY) else ""
 
     d1_card_html = (
-        f"<div style='position:relative;background-color:#17243A;border:1.5px solid #10B981;border-radius:12px;"
-        f"padding:14px 12px;text-align:center;margin-bottom:10px;min-height:185px;'>"
+        f"<div style='position:relative;background-color:#132036;border:1px solid #2A3F5F;border-top:3px solid #0EA5E9;border-radius:12px;"
+        f"padding:16px 14px;text-align:center;margin-bottom:10px;min-height:195px;box-shadow:0 4px 14px rgba(0,0,0,0.22);'>"
         f"{d1_badge}"
-        f"{_build_profile_avatar_html(dio1.get('photo_b64', ''), '#10B981', 78, '🏛️')}<br>"
-        f"<div style='font-size:0.98rem;font-weight:800;color:#ECFDF5;margin-top:5px;'>{html_esc(dio1.get('name'))}</div>"
-        f"<div style='font-size:0.80rem;color:#6EE7B7;font-weight:700;margin-top:4px;'>{html_esc(dio1_pos_clean)}</div>"
-        f"<div style='font-size:0.70rem;color:#94A3B8;margin-top:3px;'>Sakop: Region 1 Parishes, Manila & Hong Kong</div>"
+        f"{_build_profile_avatar_html(dio1.get('photo_b64', ''), '#334155', 82, '🏛️')}<br>"
+        f"<div style='font-size:0.98rem;font-weight:800;color:#F8FAFC;margin-top:6px;'>{html_esc(dio1.get('name'))}</div>"
+        f"<div style='font-size:0.80rem;color:#5EEAD4;font-weight:700;margin-top:4px;'>{html_esc(dio1_pos_clean)}</div>"
+        f"<div style='font-size:0.72rem;color:#94A3B8;margin-top:3px;'>Sakop: Region 1 Parishes, Manila &amp; Hong Kong</div>"
         f"</div>"
     )
     d2_card_html = (
-        f"<div style='position:relative;background-color:#17243A;border:1.5px solid #10B981;border-radius:12px;"
-        f"padding:14px 12px;text-align:center;margin-bottom:10px;min-height:185px;'>"
+        f"<div style='position:relative;background-color:#132036;border:1px solid #2A3F5F;border-top:3px solid #0EA5E9;border-radius:12px;"
+        f"padding:16px 14px;text-align:center;margin-bottom:10px;min-height:195px;box-shadow:0 4px 14px rgba(0,0,0,0.22);'>"
         f"{d2_badge}"
-        f"{_build_profile_avatar_html(dio2.get('photo_b64', ''), '#10B981', 78, '🏛️')}<br>"
-        f"<div style='font-size:0.98rem;font-weight:800;color:#ECFDF5;margin-top:5px;'>{html_esc(dio2.get('name'))}</div>"
-        f"<div style='font-size:0.80rem;color:#6EE7B7;font-weight:700;margin-top:4px;'>{html_esc(dio2_pos_clean)}</div>"
-        f"<div style='font-size:0.70rem;color:#94A3B8;margin-top:3px;'>Sakop: Region 2 Parishes (Andabuen & Apayao)</div>"
+        f"{_build_profile_avatar_html(dio2.get('photo_b64', ''), '#334155', 82, '🏛️')}<br>"
+        f"<div style='font-size:0.98rem;font-weight:800;color:#F8FAFC;margin-top:6px;'>{html_esc(dio2.get('name'))}</div>"
+        f"<div style='font-size:0.80rem;color:#5EEAD4;font-weight:700;margin-top:4px;'>{html_esc(dio2_pos_clean)}</div>"
+        f"<div style='font-size:0.72rem;color:#94A3B8;margin-top:3px;'>Sakop: Region 2 Parishes (Andabuen &amp; Apayao)</div>"
         f"</div>"
     )
 
@@ -3837,8 +3842,8 @@ def render_church_leadership_and_priests_directory(context_key: str = "home"):
                 parish_disp_name = "MALANAS HOUSE CHURCH" if p_name == "MALANAS PARISH" else p_name
                 is_p_online = is_parish_leader_currently_online(p_info, p_name)
                 top_right_badge = _build_top_right_status_badge_html(is_online=is_p_online)
-                border_col = "#10B981" if is_p_online else "rgba(239,68,68,0.55)"
-                av_border_col = "#10B981" if is_p_online else "#38BDF8"
+                border_col = "#10B981" if is_p_online else "#475569"
+                av_border_col = "#10B981" if is_p_online else "#334155"
                 last_act_str = str(p_info.get("last_active_ph", "") or "").strip()
                 last_seen_html = (
                     f"<div style='font-size:0.62rem;color:#94A3B8;margin-top:3px;'>🕒 Last Open: {last_act_str}</div>"
@@ -3848,7 +3853,7 @@ def render_church_leadership_and_priests_directory(context_key: str = "home"):
                     av_p = _build_profile_avatar_html(p_info.get("photo_b64", ""), av_border_col, 74, "🏠" if p_name == "MALANAS PARISH" else "⛪")
                     st.markdown(
                         f"<div style='position:relative;background:linear-gradient(160deg, rgba(30,41,59,0.94), rgba(15,23,42,0.94));"
-                        f"border:1.5px solid {border_col};border-radius:14px;padding:18px 8px 12px 8px;text-align:center;"
+                        f"border:1px solid #2A3F5F;border-top:3px solid {border_col};border-radius:12px;padding:18px 8px 12px 8px;text-align:center;"
                         f"margin-bottom:10px;min-height:215px;box-shadow:0 4px 14px rgba(0,0,0,0.22);'>"
                         f"{top_right_badge}"
                         f"{av_p}<br>"
@@ -10126,9 +10131,10 @@ def get_centered_logo_html(size_px: int = 118) -> str:
             mime = "image/png" if ext == "png" else "image/jpeg"
             return (
                 f"<div style='display:flex;justify-content:center;align-items:center;width:100%;margin-bottom:14px;'>"
-                f"<img src='data:{mime};base64,{b64_str}' style='width:{size_px}px;height:{size_px}px;object-fit:contain;"
-                f"border-radius:50%;border:2px solid #22c55e;box-shadow:0 4px 16px rgba(0,0,0,0.45);' />"
-                f"</div>"
+                f"<div style='width:{size_px}px;height:{size_px}px;border-radius:50%;background-color:#0B1730;"
+                f"border:2px solid #3B82F6;padding:4px;box-shadow:0 4px 16px rgba(0,0,0,0.45);display:inline-flex;align-items:center;justify-content:center;overflow:hidden;'>"
+                f"<img src='data:{mime};base64,{b64_str}' style='width:100%;height:100%;object-fit:contain;border-radius:50%;display:block;' />"
+                f"</div></div>"
             )
         except Exception:
             pass
@@ -10148,7 +10154,8 @@ if not st.session_state.authenticated:
             max-width: 460px !important;
             margin: 0 auto !important;
             background-color: #17243A !important;
-            border: 1.5px solid #D4A640 !important;
+            border: 1px solid #2A3F5F !important;
+            border-top: 3px solid #3B82F6 !important;
             border-radius: 12px !important;
             padding: 18px 20px !important;
         }
@@ -11015,6 +11022,8 @@ def retrieve_authorized_drive_documents(query_str: str = "") -> str:
     if not ok:
         return msg
     _, _, ctx = AIPermissionsGuard.verify_authenticated_user("retrieve_authorized_drive_documents")
+    if not ctx.get("is_master"):
+        return "🔒 **Access Restricted:** Tanging ang **Master Admin** lamang ang may pahintulot na mag-access sa mga Google Drive folders at spreadsheets ng Church of the Temple of God."
     docs = [
         f"### 📂 Authorized Google Drive Documents & Storage Scope ({ctx['assigned_parish']} — `{ctx['user_role']}`)",
         "- **1. Master Census Workbook (`CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx`):**",
@@ -23195,7 +23204,7 @@ with st.sidebar:
         user_role=st.session_state.user_role,
         login_role=st.session_state.get("login_role", ""),
         current_app_mode=st.session_state["current_nav_page"],
-        render_parish_report_drive_sync_fn=_sb_parish_report_drive_sync_body,
+        render_parish_report_drive_sync_fn=_sb_parish_report_drive_sync_body if (_is_master_sb and _is_true_master_sb) else None,
     )
 
     # C. SYSTEM TOOLS (Compact expandable panels below the 5 groups)
@@ -26945,11 +26954,11 @@ elif app_mode == "📥 Parish Inbox & Action Hub":
         f"📥 Parish Inbox & Action Hub — {st.session_state.assigned_parish}",
         "Auto-synced sa Google Drive / Google Forms para sa Prayer Requests, Church Questions, at Counselling."
     )
-    st.markdown(f"📝 **[Buksan ang Parish Inbox Google Form]({DEFAULT_GDRIVE_INBOX_FORM_URL})** &nbsp;|&nbsp; ☁️ *Auto-connected sa Google Drive Responses Sheet*")
     cur_inbox_url = _get_saved_gdrive_form_url("GDRIVE_INBOX_FORM_SHEET_URL", GDRIVE_INBOX_FORM_SHEET_URL)
-    is_master_inbox = (st.session_state.user_role == "Master Admin")
-    with st.expander("🔗 Google Drive / Google Form Sheet Connection (Form 2: Parish Inbox — Branching Sections)", expanded=(not cur_inbox_url and df_p_global.empty and df_q_global.empty and df_co_global.empty)):
-        if is_master_inbox:
+    is_master_inbox = (st.session_state.user_role == "Master Admin" and st.session_state.get("login_role", "Master Admin") == "Master Admin")
+    if is_master_inbox:
+        st.markdown(f"📝 **[Buksan ang Parish Inbox Google Form]({DEFAULT_GDRIVE_INBOX_FORM_URL})** &nbsp;|&nbsp; ☁️ *Auto-connected sa Google Drive Responses Sheet (Master Admin Only)*")
+        with st.expander("🔗 Google Drive / Google Form Sheet Connection (Master Admin Only — Form 2: Parish Inbox)", expanded=(not cur_inbox_url and df_p_global.empty and df_q_global.empty and df_co_global.empty)):
             c_in1, c_in2 = st.columns([3.2, 1.0])
             with c_in1:
                 new_inbox_url = st.text_input(
@@ -26967,15 +26976,10 @@ elif app_mode == "📥 Parish Inbox & Action Hub":
                     _ensure_notion_records_loaded(force_reload=True)
                     st.success("✅ Na-save at na-sync ang Parish Inbox Google Sheet!")
                     st.rerun()
-        else:
-            if cur_inbox_url:
-                st.success("✅ Naka-connect ang Parish Inbox sa opisyal na CTG Google Drive / Google Form Sheet.")
-            else:
-                st.info("ℹ️ Wala pang naka-link na Parish Inbox Google Form Sheet. Maaaring i-paste ng Master Admin ang Google Sheet link dito o sa App Settings.")
-        if st.button("🔄 Refresh from Google Drive", key="btn_refresh_inbox_gdrive"):
-            load_google_form_sheet_data.clear()
-            _ensure_notion_records_loaded(force_reload=True)
-            st.rerun()
+            if st.button("🔄 Refresh from Google Drive", key="btn_refresh_inbox_gdrive"):
+                load_google_form_sheet_data.clear()
+                _ensure_notion_records_loaded(force_reload=True)
+                st.rerun()
 
     df_crm, df_p, df_q, df_co = df_crm_global, df_p_global, df_q_global, df_co_global
     tp, tq, tc = st.tabs([
@@ -27292,12 +27296,10 @@ elif app_mode in ["🤝 Church CRM: Visitors & Members", "🤝 Notion CRM (Visit
         "Auto-synced sa Google Drive / Google Forms (First-Time Visitors, Returning Visitors, Active Members, Indoctrination)."
     )
     cur_crm_url = _get_saved_gdrive_form_url("GDRIVE_CRM_FORM_SHEET_URL", GDRIVE_CRM_FORM_SHEET_URL)
-    is_master_crm = (st.session_state.user_role == "Master Admin")
+    is_master_crm = (st.session_state.user_role == "Master Admin" and st.session_state.get("login_role", "Master Admin") == "Master Admin")
     if is_master_crm:
-        st.markdown(f"📝 **[Buksan ang Church CRM Google Form]({DEFAULT_GDRIVE_CRM_FORM_URL})** &nbsp;|&nbsp; ☁️ *Auto-connected sa Google Drive Responses Sheet*")
-
-    with st.expander("🔗 Google Drive / Google Form Sheet Connection (Form 1: Church CRM — Branching Sections)", expanded=(not cur_crm_url and df_crm_global.empty)):
-        if is_master_crm:
+        st.markdown(f"📝 **[Buksan ang Church CRM Google Form]({DEFAULT_GDRIVE_CRM_FORM_URL})** &nbsp;|&nbsp; ☁️ *Auto-connected sa Google Drive Responses Sheet (Master Admin Only)*")
+        with st.expander("🔗 Google Drive / Google Form Sheet Connection (Master Admin Only — Form 1: Church CRM)", expanded=(not cur_crm_url and df_crm_global.empty)):
             c_cm1, c_cm2 = st.columns([3.2, 1.0])
             with c_cm1:
                 in_crm = st.text_input(
@@ -27315,15 +27317,10 @@ elif app_mode in ["🤝 Church CRM: Visitors & Members", "🤝 Notion CRM (Visit
                     _ensure_notion_records_loaded(force_reload=True)
                     st.success("✅ Na-save at na-sync ang Church CRM Google Sheet!")
                     st.rerun()
-        else:
-            if cur_crm_url:
-                st.success("✅ Naka-connect ang Church CRM sa opisyal na CTG Google Drive / Google Form Sheet.")
-            else:
-                st.info("ℹ️ Wala pang naka-link na Church CRM Google Form Sheet. Maaaring i-paste ng Master Admin ang Google Sheet link dito o sa App Settings.")
-        if st.button("🔄 Refresh from Google Drive", key="btn_refresh_crm_gdrive"):
-            load_google_form_sheet_data.clear()
-            _ensure_notion_records_loaded(force_reload=True)
-            st.rerun()
+            if st.button("🔄 Refresh from Google Drive", key="btn_refresh_crm_gdrive"):
+                load_google_form_sheet_data.clear()
+                _ensure_notion_records_loaded(force_reload=True)
+                st.rerun()
 
     crm_cats = load_all_crm_category_DataFrames()
     df_ft = crm_cats.get("First-Time Visitor", pd.DataFrame())
@@ -27334,7 +27331,7 @@ elif app_mode in ["🤝 Church CRM: Visitors & Members", "🤝 Notion CRM (Visit
 
     def _render_crm_category_panel(df_cat: pd.DataFrame, cat_title: str, key_slug: str):
         if df_cat is None or df_cat.empty:
-            st.info(f"📋 Wala pang rekord para sa **{cat_title}**. I-paste ang nakalink na Google Sheet URL sa itaas o mag-submit sa Google Form.")
+            st.info(f"📋 Wala pang rekord para sa **{cat_title}**.")
             return
         disp = df_cat.drop(columns=["_page_id", "_last_edited", "_created_time", "Admin Status", "AI Draft Reply", "Approved By"], errors="ignore")
         parish_col_crm = next((c for c in ["Parish", "Assigned Parish", "Parokya"] if c in disp.columns), None)
@@ -28292,7 +28289,7 @@ if app_mode == "➕ Magdagdag ng Miyembro & Litrato":
         parish_folder_id_cur = CTG_MEMBERS_DB_PARISH_SUBFOLDER_IDS.get(def_p_auto, ALL_PARISH_DB_FOLDER_ID)
         parish_folder_url_cur = f"https://drive.google.com/drive/folders/{parish_folder_id_cur}" if parish_folder_id_cur else ""
         _add_drive_configured = is_census_drive_configured(ACTIVE_SPREADSHEET_URL)
-        _is_master_census_ui = (st.session_state.get("user_role") == "Master Admin")
+        _is_master_census_ui = (st.session_state.get("user_role") == "Master Admin" and st.session_state.get("login_role", "Master Admin") == "Master Admin")
         _drive_links_badge = (
             (
                 f"📂 <a href='{parish_folder_url_cur}' target='_blank'>Parish Drive Folder</a> • "

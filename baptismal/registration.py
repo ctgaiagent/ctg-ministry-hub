@@ -39,7 +39,13 @@ from .config import (
     normalize_official_nine_parish,
 )
 from .database import DatabaseManager
-from .excel_manager import append_new_baptism_to_workbook_bytes, get_yearly_worksheet_name
+from .excel_manager import (
+    DEFAULT_READY_BAPTISM_YEARS,
+    append_new_baptism_to_workbook_bytes,
+    ensure_yearly_baptism_sheets_in_workbook_bytes,
+    format_philippine_encoded_timestamp,
+    get_yearly_worksheet_name,
+)
 from .google_drive import GoogleDriveManager
 from .security_crypto import decrypt_sensitive_token_to_bytes, encrypt_sensitive_bytes_to_token
 from .validation import validate_uploaded_file
@@ -348,11 +354,21 @@ class RegistrationService:
             return uploaded_drive_ids, workbook_status
 
         now_iso = datetime.now(timezone.utc).isoformat()
+        encoded_ts_ph = format_philippine_encoded_timestamp()
+        uploaded_filenames: List[str] = []
+        approver_label = "Master Admin"
+        try:
+            _acc_r = self.db.fetch_one("SELECT full_name, username FROM baptismal_accounts WHERE account_id = %s", (actor_account_id,))
+            if _acc_r:
+                approver_label = str(_acc_r.get("full_name") or _acc_r.get("username") or "Master Admin").strip()
+        except Exception:
+            pass
+
         try:
             folder_tree = self.drive.ensure_baptismal_folder_tree()
             if validated_imgs:
                 named_imgs = self._assign_book9_sequential_filenames(validated_imgs)
-                uploaded_drive_ids, _ = self._upload_validated_images_to_book9_drive(
+                uploaded_drive_ids, uploaded_filenames = self._upload_validated_images_to_book9_drive(
                     actor_account_id, record_id, bap_year, clean_payload, named_imgs
                 )
 
@@ -373,8 +389,17 @@ class RegistrationService:
                     )
                     bk_drive_id = str(bk_res.get("id", ""))
 
+                book9_img_names = [fn for fn in uploaded_filenames if _is_image_filename_or_mime(fn)]
                 updated_wb_bytes, used_ws = append_new_baptism_to_workbook_bytes(
-                    wb_bytes, clean_payload, record_id, bap_year
+                    wb_bytes,
+                    clean_payload,
+                    record_id,
+                    bap_year,
+                    encoded_datetime_str=encoded_ts_ph,
+                    approved_by=approver_label,
+                    drive_image_filename=", ".join(book9_img_names),
+                    approval_status="Approved",
+                    ensure_years=DEFAULT_READY_BAPTISM_YEARS,
                 )
                 upd_res = self.drive.update_existing_file_bytes(
                     wb_file_id,
@@ -483,28 +508,22 @@ class RegistrationService:
                 "mime_type": img_item.get("mime_type") or "image/jpeg",
             })
 
-        # Assign sequential BOOK 9 scan filenames continuing from BC_120261123_174501_0019.JPG -> 0020.JPG, ...
-        validated_imgs = self._assign_book9_sequential_filenames(validated_imgs)
-        assigned_image_filenames = [v["filename"] for v in validated_imgs]
-
         is_master = self.authz.is_master_admin(actor_account_id)
+        # Strict Role Policy:
+        # - Parish Leader Admin: stages images & record locally ONLY for Master Admin review (ZERO Google Drive access/uploads).
+        #   Sequential BOOK 9 filenames (BC_120261123_174501_0020+) are assigned ONLY when Master Admin approves!
+        # - Master Admin: assigns sequential BOOK 9 filenames immediately and encodes directly to Google Drive.
+        if is_master:
+            validated_imgs = self._assign_book9_sequential_filenames(validated_imgs)
+        assigned_image_filenames = [v["filename"] for v in validated_imgs] if is_master else []
+
         ver_status = "Approved" if is_master else "Pending Verification"
         record_id = generate_stable_record_id(bap_year)
         now_iso = datetime.now(timezone.utc).isoformat()
 
-        # Optional direct-to-Drive image upload right upon submission (saves to BOOK 9 immediately while keeping Parish record Pending Verification)
+        # Parish Leaders NEVER upload directly to Google Drive; files wait in staged_registration_files until Master Admin approves.
         immediate_drive_ids: List[str] = []
         pushed_by_filename: Dict[str, str] = {}
-        if upload_images_immediately_to_drive and not is_master and self.drive is not None and validated_imgs:
-            try:
-                imm_ids, imm_fns = self._upload_validated_images_to_book9_drive(
-                    actor_account_id, record_id, bap_year, clean_payload, validated_imgs
-                )
-                immediate_drive_ids.extend(imm_ids)
-                for _fn_i, _id_i in zip(imm_fns, imm_ids):
-                    pushed_by_filename[_fn_i] = _id_i
-            except Exception:
-                pass
 
         # Store staged files in DB so Master Admin can preview & confirm (tracks whether already pushed directly to Google Drive BOOK 9)
         for v_img in validated_imgs:
@@ -721,12 +740,69 @@ class RegistrationService:
             related_record_id=record_id,
             metadata={"parish": row["parish"], "workbook_status": wb_status, "uploaded_files": len(uploaded_ids)},
         )
+        mapped_rows = self.db.fetch_all(
+            "SELECT original_filename FROM drive_file_mappings WHERE record_id = %s ORDER BY created_at ASC",
+            (record_id,),
+        )
+        pushed_fns = [str(mr.get("original_filename") or "") for mr in (mapped_rows or []) if str(mr.get("original_filename") or "").strip()]
         return {
             "record_id": record_id,
             "parish": row["parish"],
             "verification_status": final_ver_status,
             "uploaded_drive_file_ids": uploaded_ids,
+            "assigned_image_filenames": pushed_fns,
+            "encoded_at_ph": format_philippine_encoded_timestamp(),
             "workbook_update_status": wb_status,
+        }
+
+    def prepare_2026_2027_workbook_headers_on_drive(
+        self,
+        admin_account_id: str,
+        years: Tuple[str, ...] = DEFAULT_READY_BAPTISM_YEARS,
+    ) -> Dict[str, Any]:
+        """Master-Admin-only utility: ensures `NEW BAPTISMS - 2026` and `NEW BAPTISMS - 2027` worksheets
+        with complete formatted headers (including `Date & Time Encoded`, `Approved By`, `BOOK 9 Image Filename`,
+        and `Approval Status`) exist in Google Drive `OVERALL BAPTISMAL CERTIFICATE LIST.xlsx` without touching `Sheet1`."""
+        self.authz.require_master_admin(admin_account_id, action="prepare_2026_2027_workbook_headers_on_drive")
+        if self.drive is None:
+            raise RuntimeError("Google Drive manager is not configured.")
+        wb_file_id = str(self.drive.config.get("workbook_file_id") or "").strip()
+        if not wb_file_id:
+            raise RuntimeError("BAPTISMAL_WORKBOOK_FILE_ID is not configured.")
+        folder_tree = self.drive.ensure_baptismal_folder_tree()
+        meta = self.drive.verify_workbook_write_access(wb_file_id)
+        before_rev = str(meta.get("headRevisionId") or "")
+        wb_bytes = self.drive.download_file_bytes(wb_file_id)
+        self.backup.save_local_workbook_backup(wb_bytes, label="before_headers_2026_2027", actor_id=admin_account_id)
+        bk_folder_id = folder_tree.get("BACKUPS", "")
+        if bk_folder_id:
+            try:
+                self.drive.upload_private_file(
+                    wb_bytes,
+                    f"BACKUP_before_headers_2026_2027_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}.xlsx",
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    bk_folder_id,
+                )
+            except Exception:
+                pass
+        updated_bytes, ensured_sheets = ensure_yearly_baptism_sheets_in_workbook_bytes(wb_bytes, years=years)
+        upd_res = self.drive.update_existing_file_bytes(
+            wb_file_id,
+            updated_bytes,
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            expected_revision_id=before_rev,
+        )
+        self.audit.log_event(
+            admin_account_id,
+            "WORKBOOK_HEADERS_2026_2027_PREPARED",
+            "SUCCESS",
+            metadata={"sheets": ensured_sheets, "after_rev": str(upd_res.get("headRevisionId") or "")},
+        )
+        return {
+            "status": "SYNCED",
+            "ensured_sheets": ensured_sheets,
+            "after_revision_id": str(upd_res.get("headRevisionId") or ""),
+            "updated_at_ph": format_philippine_encoded_timestamp(),
         }
 
     def update_own_submission(

@@ -3,7 +3,7 @@ magicEnabled = false
 
 [theme]
 base = "dark"
-primaryColor = "#D4AF37"
+primaryColor = "#2563EB"
 backgroundColor = "#0B131E"
 secondaryBackgroundColor = "#131F30"
 textColor = "#F1F5F9"

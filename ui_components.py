@@ -752,16 +752,21 @@ def inject_enterprise_theme_css() -> None:
             text-align: left !important;
             justify-content: flex-start !important;
         }}
-        section[data-testid="stSidebar"] .stButton > button[kind="primary"] {{
-            background-color: {t["accent_gold"]} !important;
-            color: {t["primary"]} !important;
-            border: 1px solid {t["soft_gold"]} !important;
-            font-weight: 800 !important;
+        section[data-testid="stSidebar"] .stButton > button[kind="primary"],
+        section[data-testid="stSidebar"] .stButton > button[data-testid="stBaseButton-primary"],
+        section[data-testid="stSidebar"] .stButton > button[data-testid="baseButton-primary"] {{
+            background-color: #1D4ED8 !important;
+            color: #FFFFFF !important;
+            border: 1px solid #3B82F6 !important;
+            border-left: 3px solid #93C5FD !important;
+            font-weight: 700 !important;
         }}
         section[data-testid="stSidebar"] .stButton > button[kind="primary"] p,
-        section[data-testid="stSidebar"] .stButton > button[kind="primary"] span {{
-            color: {t["primary"]} !important;
-            font-weight: 800 !important;
+        section[data-testid="stSidebar"] .stButton > button[kind="primary"] span,
+        section[data-testid="stSidebar"] .stButton > button[data-testid="stBaseButton-primary"] p,
+        section[data-testid="stSidebar"] .stButton > button[data-testid="stBaseButton-primary"] span {{
+            color: #FFFFFF !important;
+            font-weight: 700 !important;
         }}
 
         /* 5. Solid, Opaque Global Top Navigation Bar (#10213D with Gold Border #D4A640 — Sticky on Scroll) */
@@ -780,7 +785,7 @@ def inject_enterprise_theme_css() -> None:
             z-index: 999990 !important;
             background-color: {t["topbar_navy"]} !important;
             background-image: none !important;
-            border: 1.5px solid {t["accent_gold"]} !important;
+            border: 1px solid #2A3F5F !important;
             border-radius: 10px !important;
             padding: 7px 10px !important;
             margin-bottom: 10px !important;
@@ -798,9 +803,9 @@ def inject_enterprise_theme_css() -> None:
         div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) [data-testid="stPopover"] > div > button {{
             background-color: {t["topbar_cell_bg"]} !important;
             color: {t["text"]} !important;
-            border: 1px solid {t["accent_gold"]} !important;
+            border: 1px solid #334155 !important;
             border-radius: 8px !important;
-            font-weight: 700 !important;
+            font-weight: 600 !important;
             font-size: 0.79rem !important;
             min-height: 38px !important;
             padding: 4px 8px !important;
@@ -808,9 +813,9 @@ def inject_enterprise_theme_css() -> None:
         }}
         div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) .stButton > button:hover,
         div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) [data-testid="stPopover"] > div > button:hover {{
-            background-color: {t["secondary"]} !important;
-            border-color: {t["soft_gold"]} !important;
-            color: {t["soft_gold"]} !important;
+            background-color: #1E334D !important;
+            border-color: #60A5FA !important;
+            color: #FFFFFF !important;
         }}
 
         /* 6. Enterprise Cards, Metrics, Module Headers & Responsive Tables */
@@ -1024,55 +1029,75 @@ def inject_enterprise_theme_css() -> None:
             transition: border-color 0.15s ease, box-shadow 0.15s ease !important;
         }}
         [data-baseweb="base-input"]:focus-within, [data-baseweb="select"] > div:focus-within {{
-            border-color: #D4AF37 !important;
-            box-shadow: 0 0 0 1px #D4AF37 !important;
+            border-color: #3B82F6 !important;
+            box-shadow: 0 0 0 1px #3B82F6 !important;
         }}
-        /* High-Contrast Dark Navy & Gold Buttons, Popovers & Download Buttons (fixes white-on-white unreadable buttons) */
+        /* Eye-Friendly Royal Navy & Slate Buttons, Popovers & Download Buttons (Zero Harsh Yellow Glare) */
         section.main div.stButton > button,
+        [data-testid="stMain"] div.stButton > button,
         section.main div[data-testid="stPopover"] > button,
         section.main div[data-testid="stPopover"] > div > button,
+        [data-testid="stMain"] div[data-testid="stPopover"] button,
         section.main div[data-testid="stDownloadButton"] > button,
+        [data-testid="stMain"] div[data-testid="stDownloadButton"] > button,
         [data-testid="stFormSubmitButton"] > button {{
-            background-color: #162436 !important;
+            background-color: #16253A !important;
             color: #F8FAFC !important;
-            border: 1px solid #D4AF37 !important;
+            border: 1px solid #334155 !important;
             border-radius: 8px !important;
             font-size: 13.5px !important;
             font-weight: 600 !important;
-            padding: 0.4rem 0.9rem !important;
+            padding: 0.45rem 0.95rem !important;
             min-height: 40px !important;
             line-height: 1.25 !important;
-            transition: all 0.18s ease-in-out !important;
+            transition: all 0.16s ease-in-out !important;
         }}
         section.main div.stButton > button p,
         section.main div.stButton > button span,
-        section.main div[data-testid="stPopover"] > button p,
-        section.main div[data-testid="stPopover"] > div > button p,
+        [data-testid="stMain"] div.stButton > button p,
+        [data-testid="stMain"] div.stButton > button span,
+        section.main div[data-testid="stPopover"] button p,
+        [data-testid="stMain"] div[data-testid="stPopover"] button p,
         section.main div[data-testid="stDownloadButton"] > button p,
+        [data-testid="stMain"] div[data-testid="stDownloadButton"] > button p,
         [data-testid="stFormSubmitButton"] > button p {{
             color: #F8FAFC !important;
         }}
         section.main div.stButton > button[kind="primary"],
+        [data-testid="stMain"] div.stButton > button[kind="primary"],
         section.main div[data-testid="stDownloadButton"] > button[kind="primary"],
-        [data-testid="stFormSubmitButton"] > button[kind="primary"] {{
+        [data-testid="stMain"] div[data-testid="stDownloadButton"] > button[kind="primary"],
+        [data-testid="stFormSubmitButton"] > button[kind="primary"],
+        button[data-testid="stBaseButton-primary"],
+        button[data-testid="baseButton-primary"],
+        div[data-testid="stDownloadButton"] button[data-testid="stBaseButton-primary"],
+        div[data-testid="stDownloadButton"] button[data-testid="baseButton-primary"] {{
             background-color: #1D4ED8 !important;
-            border: 1px solid #D4AF37 !important;
+            border: 1px solid #3B82F6 !important;
             color: #FFFFFF !important;
             font-weight: 700 !important;
         }}
         section.main div.stButton > button:hover,
-        section.main div[data-testid="stPopover"] > button:hover,
-        section.main div[data-testid="stPopover"] > div > button:hover,
+        [data-testid="stMain"] div.stButton > button:hover,
+        section.main div[data-testid="stPopover"] button:hover,
+        [data-testid="stMain"] div[data-testid="stPopover"] button:hover,
         section.main div[data-testid="stDownloadButton"] > button:hover,
+        [data-testid="stMain"] div[data-testid="stDownloadButton"] > button:hover,
         [data-testid="stFormSubmitButton"] > button:hover {{
-            background-color: #1E334D !important;
-            border-color: #FACC15 !important;
+            background-color: #1E3554 !important;
+            border-color: #60A5FA !important;
             color: #FFFFFF !important;
         }}
         section.main div.stButton > button[kind="primary"]:hover,
-        [data-testid="stFormSubmitButton"] > button[kind="primary"]:hover {{
+        [data-testid="stMain"] div.stButton > button[kind="primary"]:hover,
+        section.main div[data-testid="stDownloadButton"] > button[kind="primary"]:hover,
+        [data-testid="stMain"] div[data-testid="stDownloadButton"] > button[kind="primary"]:hover,
+        [data-testid="stFormSubmitButton"] > button[kind="primary"]:hover,
+        button[data-testid="stBaseButton-primary"]:hover,
+        button[data-testid="baseButton-primary"]:hover {{
             background-color: #2563EB !important;
-            border-color: #FACC15 !important;
+            border-color: #93C5FD !important;
+            color: #FFFFFF !important;
         }}
         /* High-Contrast Alert Boxes (st.info / st.warning / st.success / st.error — fixes unreadable white-on-white alerts) */
         div[data-testid="stAlert"] {{
@@ -1094,7 +1119,7 @@ def inject_enterprise_theme_css() -> None:
         [data-testid="stMetric"] {{
             background-color: #131F30 !important;
             border: 1px solid {t["border"]} !important;
-            border-top: 3px solid #D4AF37 !important;
+            border-top: 3px solid #3B82F6 !important;
             border-radius: 10px !important;
             padding: 11px 14px !important;
             min-height: 80px !important;
@@ -1140,13 +1165,13 @@ def inject_enterprise_theme_css() -> None:
             flex-shrink: 0 !important;
         }}
         button[data-baseweb="tab"][aria-selected="true"] {{
-            background-color: #1E334D !important;
-            color: #FACC15 !important;
-            border-bottom: 2px solid #D4AF37 !important;
+            background-color: #1E3554 !important;
+            color: #93C5FD !important;
+            border-bottom: 2px solid #3B82F6 !important;
         }}
         button[data-baseweb="tab"][aria-selected="true"] p,
         button[data-baseweb="tab"][aria-selected="true"] span {{
-            color: #FACC15 !important;
+            color: #93C5FD !important;
         }}
         hr {{
             margin: 0.75rem 0 !important;
@@ -1556,8 +1581,8 @@ def render_module_page_header(
     if logo_b64:
         logo_el = (
             f"<img class='ctg-mobile-hide-artwork' src='data:{logo_mime};base64,{logo_b64}' alt='CTG Logo' "
-            f"style='width:46px;height:46px;min-width:46px;object-fit:cover;border-radius:50%;"
-            f"border:2px solid {t['accent_gold']};flex-shrink:0;' />"
+            f"style='width:48px;height:48px;min-width:48px;object-fit:contain;background-color:#0B1730;padding:3px;border-radius:50%;"
+            f"border:1.5px solid #334155;box-shadow:0 2px 8px rgba(0,0,0,0.35);flex-shrink:0;' />"
         )
     else:
         logo_el = (
@@ -2134,8 +2159,8 @@ def render_global_topbar(
     if logo_b64:
         logo_html = (
             f"<img src='data:image/png;base64,{logo_b64}' alt='CTG Logo' "
-            f"style='width:32px;height:32px;border-radius:50%;object-fit:cover;"
-            f"border:1.5px solid {t['accent_gold']};flex-shrink:0;' />"
+            f"style='width:34px;height:34px;border-radius:50%;object-fit:contain;background-color:#0B1730;padding:2px;"
+            f"border:1.5px solid #334155;flex-shrink:0;' />"
         )
     else:
         logo_html = (
@@ -2150,7 +2175,7 @@ def render_global_topbar(
         if dev_mode == "Mobile Phone Preview":
             small_logo_html = (
                 f"<img src='data:image/png;base64,{logo_b64}' alt='CTG' "
-                f"style='width:24px;height:24px;border-radius:50%;object-fit:cover;border:1px solid {t['accent_gold']};flex-shrink:0;' />"
+                f"style='width:26px;height:26px;border-radius:50%;object-fit:contain;background-color:#0B1730;padding:1.5px;border:1px solid #334155;flex-shrink:0;' />"
                 if logo_b64
                 else f"<div style='width:24px;height:24px;border-radius:50%;background-color:{t['primary']};border:1px solid {t['accent_gold']};"
                      f"display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:900;color:{t['soft_gold']};flex-shrink:0;'>CTG</div>"
@@ -2358,8 +2383,8 @@ def render_user_profile_card(
         )
     elif logo_b64:
         avatar_html = (
-            f"<img src='data:image/png;base64,{logo_b64}' style='width:40px;height:40px;border-radius:50%;"
-            f"object-fit:cover;border:2px solid {t['accent_gold']};flex-shrink:0;'>"
+            f"<img src='data:image/png;base64,{logo_b64}' style='width:42px;height:42px;border-radius:50%;"
+            f"object-fit:contain;background-color:#0B1730;padding:2px;border:1.5px solid #334155;flex-shrink:0;'>"
         )
     else:
         avatar_html = (
@@ -2513,7 +2538,8 @@ def render_grouped_sidebar_navigation(
                     if target_mode != st.session_state.get("current_nav_page"):
                         st.session_state["current_nav_page"] = target_mode
                         st.rerun()
-            if grp["group_id"] == "group_parish_operations" and render_parish_report_drive_sync_fn is not None:
+            _is_master_nav_sb = (user_role in ("Master Admin", "Super Admin")) and (not login_role or login_role in ("Master Admin", "Super Admin"))
+            if _is_master_nav_sb and grp["group_id"] == "group_parish_operations" and render_parish_report_drive_sync_fn is not None:
                 with st.expander("☁️ Google Drive Sync & Data Controls", expanded=False):
                     render_parish_report_drive_sync_fn()
             if grp["group_id"] == "group_census_directory" and render_census_directory_tools_fn is not None:
@@ -2661,7 +2687,7 @@ def render_master_admin_dashboard(
 
     logo_html = (
         f"<img src='data:image/png;base64,{logo_b64}' alt='CTG Logo' "
-        f"style='width:54px;height:54px;border-radius:50%;object-fit:cover;border:2.5px solid {t['accent_gold']};flex-shrink:0;' />"
+        f"style='width:58px;height:58px;border-radius:50%;object-fit:contain;background-color:#0B1730;padding:3px;border:1.5px solid #334155;box-shadow:0 3px 10px rgba(0,0,0,0.35);flex-shrink:0;' />"
         if logo_b64
         else f"<div style='width:54px;height:54px;border-radius:50%;background-color:{t['primary']};"
              f"border:2.5px solid {t['accent_gold']};display:flex;align-items:center;justify-content:center;"
@@ -2810,7 +2836,7 @@ def render_leaders_admin_dashboard(
 
     logo_html = (
         f"<img src='data:image/png;base64,{logo_b64}' alt='CTG Logo' "
-        f"style='width:52px;height:52px;border-radius:50%;object-fit:cover;border:2px solid {t['accent_gold']};flex-shrink:0;' />"
+        f"style='width:56px;height:56px;border-radius:50%;object-fit:contain;background-color:#0B1730;padding:3px;border:1.5px solid #334155;box-shadow:0 3px 10px rgba(0,0,0,0.35);flex-shrink:0;' />"
         if logo_b64
         else f"<div style='width:52px;height:52px;border-radius:50%;background-color:{t['primary']};"
              f"border:2px solid {t['accent_gold']};display:flex;align-items:center;justify-content:center;"

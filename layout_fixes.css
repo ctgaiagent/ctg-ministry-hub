@@ -106,3 +106,24 @@ section.main div[data-testid="stHorizontalBlock"]:nth-of-type(2) div[data-testid
         max-width: 285px !important;
     }
 }
+
+/* 6. Eye-Friendly Royal Blue Primary Buttons (Overrides any bright yellow Streamlit primaryColor fallback) */
+button[kind="primary"],
+button[data-testid="stBaseButton-primary"],
+button[data-testid="baseButton-primary"],
+[data-testid="stDownloadButton"] button[kind="primary"],
+[data-testid="stDownloadButton"] button[data-testid="stBaseButton-primary"] {
+    background-color: #1D4ED8 !important;
+    border: 1px solid #3B82F6 !important;
+    color: #FFFFFF !important;
+    font-weight: 700 !important;
+}
+button[kind="primary"]:hover,
+button[data-testid="stBaseButton-primary"]:hover,
+button[data-testid="baseButton-primary"]:hover,
+[data-testid="stDownloadButton"] button[kind="primary"]:hover,
+[data-testid="stDownloadButton"] button[data-testid="stBaseButton-primary"]:hover {
+    background-color: #2563EB !important;
+    border-color: #93C5FD !important;
+    color: #FFFFFF !important;
+}
