@@ -24,9 +24,16 @@ from typing import Any, Dict, List, Optional, Tuple
 from .audit_logs import AuditLogger
 from .authorization import AuthorizationError, AuthorizationService
 from .backup_manager import BackupManager
+import re
 from .config import (
+    BOOK9_EPSON_SCAN_MAP,
+    BOOK9_SCAN_BASE_PAGE_OFFSET,
+    BOOK9_SCAN_FILENAME_PREFIX,
+    BOOK9_SCAN_LAST_EXISTING_SEQ,
+    DEFAULT_BAPTISMAL_BOOK9_FOLDER_ID,
     EDITABLE_REGISTRATION_STATUSES,
     HISTORICAL_27_COLUMNS,
+    KNOWN_BAPTISMAL_SUBFOLDER_IDS,
     REGISTRATION_VERIFICATION_STATUSES,
     is_excluded_parish,
     normalize_official_nine_parish,
@@ -52,6 +59,79 @@ def compute_registration_fingerprint(data: Dict[str, Any]) -> str:
         str(data.get("Name of the Mother", "")).strip().lower(),
     ]
     return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()
+
+_BOOK9_SEQ_REGEX = re.compile(rf"^{re.escape(BOOK9_SCAN_FILENAME_PREFIX)}(\d+)", flags=re.IGNORECASE)
+_IMAGE_EXT_SET = {".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff"}
+
+
+def _is_image_filename_or_mime(filename: str, mime_type: str = "") -> bool:
+    fn = str(filename or "").strip().lower()
+    mt = str(mime_type or "").strip().lower()
+    if mt.startswith("image/"):
+        return True
+    return any(fn.endswith(ext) for ext in _IMAGE_EXT_SET)
+
+
+def _extract_book9_seq_num(filename: str) -> int:
+    m = _BOOK9_SEQ_REGEX.match(str(filename or "").strip())
+    if m:
+        try:
+            return int(m.group(1))
+        except Exception:
+            return 0
+    return 0
+
+
+def get_next_book9_scan_sequence_start(
+    db: Optional[DatabaseManager] = None,
+    drive: Optional[GoogleDriveManager] = None,
+    target_folder_id: str = "",
+) -> int:
+    """Computes the next available sequence number continuing after BC_120261123_174501_0019.JPG (starts at 20+).
+    Checks BOOK9_EPSON_SCAN_MAP, local SQLite/Postgres tables, and live Google Drive BOOK 9 folder so filenames never collide."""
+    max_seq = int(BOOK9_SCAN_LAST_EXISTING_SEQ)
+    for k_fn in BOOK9_EPSON_SCAN_MAP.keys():
+        max_seq = max(max_seq, _extract_book9_seq_num(k_fn))
+
+    if db is not None:
+        for sql_q, col_n in (
+            ("SELECT original_filename FROM drive_file_mappings", "original_filename"),
+            ("SELECT filename FROM staged_registration_files", "filename"),
+            ("SELECT image_filename FROM historical_image_associations", "image_filename"),
+        ):
+            try:
+                for row in (db.fetch_all(sql_q) or []):
+                    max_seq = max(max_seq, _extract_book9_seq_num(str(row.get(col_n) or "")))
+            except Exception:
+                pass
+
+    if drive is not None:
+        fid = str(
+            target_folder_id
+            or drive.config.get("upload_folder_id")
+            or drive.config.get("book9_folder_id")
+            or DEFAULT_BAPTISMAL_BOOK9_FOLDER_ID
+        ).strip()
+        if fid:
+            try:
+                if hasattr(drive, "search_files_in_folder"):
+                    drv_files = drive.search_files_in_folder(fid, [BOOK9_SCAN_FILENAME_PREFIX], page_size=200) or []
+                else:
+                    drv_files = drive.list_files_in_folder(fid, page_size=1000) or []
+                for df_item in drv_files:
+                    max_seq = max(max_seq, _extract_book9_seq_num(str(df_item.get("name") or "")))
+            except Exception:
+                pass
+
+    return max_seq + 1
+
+
+def format_book9_scan_filename(seq_num: int, extension: str = ".JPG") -> str:
+    ext = str(extension or ".JPG").strip()
+    if not ext.startswith("."):
+        ext = "." + ext
+    return f"{BOOK9_SCAN_FILENAME_PREFIX}{int(seq_num):04d}{ext.upper()}"
+
 
 
 class RegistrationService:
@@ -108,6 +188,149 @@ class RegistrationService:
             missing.append("Parish (Hong Kong Parish is excluded)")
         return len(missing) == 0, missing
 
+    def _resolve_book9_upload_folder_id(self) -> str:
+        if self.drive is not None:
+            cfg_fid = str(self.drive.config.get("upload_folder_id") or self.drive.config.get("book9_folder_id") or "").strip()
+            if cfg_fid:
+                return cfg_fid
+        return DEFAULT_BAPTISMAL_BOOK9_FOLDER_ID
+
+    def _assign_book9_sequential_filenames(self, validated_imgs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Renames newly uploaded baptismal images sequentially continuing after BC_120261123_174501_0019.JPG
+        (e.g., BC_120261123_174501_0020.JPG, BC_120261123_174501_0021.JPG, ...)."""
+        if not validated_imgs:
+            return []
+        has_any_image_needing_name = any(
+            _is_image_filename_or_mime(v.get("filename", ""), v.get("mime_type", ""))
+            and not _BOOK9_SEQ_REGEX.match(str(v.get("filename") or ""))
+            for v in validated_imgs
+        )
+        next_seq = (
+            get_next_book9_scan_sequence_start(
+                db=self.db,
+                drive=self.drive,
+                target_folder_id=self._resolve_book9_upload_folder_id(),
+            )
+            if has_any_image_needing_name
+            else 0
+        )
+        out_list: List[Dict[str, Any]] = []
+        for v_img in validated_imgs:
+            item = dict(v_img)
+            fn_cur = str(item.get("filename") or "").strip()
+            mt_cur = str(item.get("mime_type") or "").strip()
+            if _is_image_filename_or_mime(fn_cur, mt_cur) and not _BOOK9_SEQ_REGEX.match(fn_cur):
+                ext_part = ".JPG"
+                if fn_cur.lower().endswith(".png"):
+                    ext_part = ".JPG"
+                    item["mime_type"] = "image/jpeg"
+                    try:
+                        import io as _io_conv
+                        from PIL import Image as _PIL_Image
+                        with _PIL_Image.open(_io_conv.BytesIO(item["bytes"])) as _im_c:
+                            _rgb = _im_c.convert("RGB")
+                            _jb = _io_conv.BytesIO()
+                            _rgb.save(_jb, format="JPEG", quality=92, optimize=True)
+                            item["bytes"] = _jb.getvalue()
+                    except Exception:
+                        ext_part = ".PNG"
+                        item["mime_type"] = "image/png"
+                item["original_upload_name"] = fn_cur
+                item["filename"] = format_book9_scan_filename(next_seq, ext_part)
+                item["book9_seq"] = next_seq
+                next_seq += 1
+            out_list.append(item)
+        return out_list
+
+    def _upload_validated_images_to_book9_drive(
+        self,
+        actor_account_id: str,
+        record_id: str,
+        bap_year: str,
+        clean_payload: Dict[str, str],
+        validated_imgs: List[Dict[str, Any]],
+    ) -> Tuple[List[str], List[str]]:
+        """Uploads validated baptismal images directly to Google Drive `CTG BAPTISMAL RECORDS > BOOK 9`
+        using sequential `BC_120261123_174501_XXXX.JPG` filenames and links them to the record."""
+        uploaded_drive_ids: List[str] = []
+        uploaded_filenames: List[str] = []
+        if self.drive is None or not validated_imgs:
+            return uploaded_drive_ids, uploaded_filenames
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        img_folder_id = self._resolve_book9_upload_folder_id()
+        if not img_folder_id:
+            folder_tree = self.drive.ensure_baptismal_folder_tree()
+            img_folder_id = folder_tree.get("BOOK 9") or folder_tree.get("NEW BAPTISM IMAGES", "")
+
+        for v_img in validated_imgs:
+            created_f = self.drive.upload_private_file(
+                v_img["bytes"],
+                v_img["filename"],
+                v_img["mime_type"],
+                img_folder_id,
+            )
+            d_fid = str(created_f["id"])
+            uploaded_drive_ids.append(d_fid)
+            uploaded_filenames.append(str(v_img["filename"]))
+            self.db.execute(
+                """
+                INSERT INTO drive_file_mappings (
+                    mapping_id, record_id, category, original_filename,
+                    drive_file_id, drive_folder_id, year_folder, mime_type,
+                    file_size_bytes, upload_status, uploaded_by, created_at
+                ) VALUES (%s, %s, 'NEW_BAPTISM_IMAGE', %s, %s, %s, %s, %s, %s, 'UPLOADED', %s, %s)
+                """,
+                (
+                    f"drv_{secrets.token_hex(6)}",
+                    record_id,
+                    v_img["filename"],
+                    d_fid,
+                    img_folder_id,
+                    "BOOK 9",
+                    v_img["mime_type"],
+                    len(v_img["bytes"]),
+                    actor_account_id,
+                    now_iso,
+                ),
+            )
+            # Also register confirmed BOOK 9 association so it appears immediately in BOOK 1-9 Archive & Search
+            if _is_image_filename_or_mime(v_img["filename"], v_img.get("mime_type", "")):
+                seq_n = _extract_book9_seq_num(v_img["filename"])
+                pg_hint = str(BOOK9_SCAN_BASE_PAGE_OFFSET + seq_n) if seq_n > 0 else str(clean_payload.get("Page Number") or "")
+                try:
+                    self.db.execute(
+                        """
+                        INSERT OR IGNORE INTO historical_image_associations (
+                            association_id, record_id, book_folder, image_filename, drive_file_id,
+                            extracted_page_hint, record_page_number, match_status, confirmed_by,
+                            confirmed_at, notes, created_at
+                        ) VALUES (%s, %s, 'BOOK 9', %s, %s, %s, %s, 'CONFIRMED', %s, %s, %s, %s)
+                        """,
+                        (
+                            f"img_assoc_{secrets.token_hex(6)}",
+                            record_id,
+                            v_img["filename"],
+                            d_fid,
+                            pg_hint,
+                            str(clean_payload.get("Page Number") or pg_hint),
+                            actor_account_id,
+                            now_iso,
+                            "Auto-uploaded directly to Google Drive BOOK 9 with sequential BC_120261123_174501_XXXX naming",
+                            now_iso,
+                        ),
+                    )
+                except Exception:
+                    pass
+            self.audit.log_event(
+                actor_account_id,
+                "IMAGE_UPLOADED",
+                "SUCCESS",
+                related_record_id=record_id,
+                metadata={"drive_file_id": d_fid, "folder": "BOOK 9", "filename": v_img["filename"], "year": bap_year},
+            )
+        return uploaded_drive_ids, uploaded_filenames
+
     def _push_images_and_encode_to_drive(
         self,
         actor_account_id: str,
@@ -117,7 +340,8 @@ class RegistrationService:
         clean_payload: Dict[str, str],
         validated_imgs: List[Dict[str, Any]],
     ) -> Tuple[List[str], str]:
-        """Uploads images/files to Google Drive `NEW BAPTISM IMAGES/<year>` and encodes the 27-col row into `OVERALL BAPTISMAL CERTIFICATE LIST.xlsx`."""
+        """Uploads images/files to Google Drive `CTG BAPTISMAL RECORDS > BOOK 9` using sequential `BC_120261123_174501_XXXX.JPG`
+        naming and encodes the 27-col row into `OVERALL BAPTISMAL CERTIFICATE LIST.xlsx`."""
         uploaded_drive_ids: List[str] = []
         workbook_status = "LOCAL_ONLY"
         if self.drive is None:
@@ -126,44 +350,10 @@ class RegistrationService:
         now_iso = datetime.now(timezone.utc).isoformat()
         try:
             folder_tree = self.drive.ensure_baptismal_folder_tree()
-            custom_up_fid = str(self.drive.config.get("upload_folder_id") or "").strip()
-            img_folder_id = custom_up_fid or folder_tree.get(f"NEW BAPTISM IMAGES/{bap_year}") or folder_tree.get("NEW BAPTISM IMAGES", "")
-            for v_img in validated_imgs:
-                created_f = self.drive.upload_private_file(
-                    v_img["bytes"],
-                    v_img["filename"],
-                    v_img["mime_type"],
-                    img_folder_id,
-                )
-                d_fid = str(created_f["id"])
-                uploaded_drive_ids.append(d_fid)
-                self.db.execute(
-                    """
-                    INSERT INTO drive_file_mappings (
-                        mapping_id, record_id, category, original_filename,
-                        drive_file_id, drive_folder_id, year_folder, mime_type,
-                        file_size_bytes, upload_status, uploaded_by, created_at
-                    ) VALUES (%s, %s, 'NEW_BAPTISM_IMAGE', %s, %s, %s, %s, %s, %s, 'UPLOADED', %s, %s)
-                    """,
-                    (
-                        f"drv_{secrets.token_hex(6)}",
-                        record_id,
-                        v_img["filename"],
-                        d_fid,
-                        img_folder_id,
-                        bap_year,
-                        v_img["mime_type"],
-                        len(v_img["bytes"]),
-                        actor_account_id,
-                        now_iso,
-                    ),
-                )
-                self.audit.log_event(
-                    actor_account_id,
-                    "IMAGE_UPLOADED",
-                    "SUCCESS",
-                    related_record_id=record_id,
-                    metadata={"drive_file_id": d_fid, "year": bap_year},
+            if validated_imgs:
+                named_imgs = self._assign_book9_sequential_filenames(validated_imgs)
+                uploaded_drive_ids, _ = self._upload_validated_images_to_book9_drive(
+                    actor_account_id, record_id, bap_year, clean_payload, named_imgs
                 )
 
             wb_file_id = str(self.drive.config.get("workbook_file_id") or "").strip()
@@ -255,6 +445,7 @@ class RegistrationService:
         payload: Dict[str, Any],
         uploaded_images: Optional[List[Dict[str, Any]]] = None,
         sync_to_drive_excel: bool = True,
+        upload_images_immediately_to_drive: bool = False,
     ) -> Dict[str, Any]:
         authoritative_parish = self._resolve_authoritative_parish(actor_account_id, str(payload.get("Parish", "")))
         clean_payload = {col: str(payload.get(col, "")).strip() for col in HISTORICAL_27_COLUMNS}
@@ -292,19 +483,38 @@ class RegistrationService:
                 "mime_type": img_item.get("mime_type") or "image/jpeg",
             })
 
+        # Assign sequential BOOK 9 scan filenames continuing from BC_120261123_174501_0019.JPG -> 0020.JPG, ...
+        validated_imgs = self._assign_book9_sequential_filenames(validated_imgs)
+        assigned_image_filenames = [v["filename"] for v in validated_imgs]
+
         is_master = self.authz.is_master_admin(actor_account_id)
         ver_status = "Approved" if is_master else "Pending Verification"
         record_id = generate_stable_record_id(bap_year)
         now_iso = datetime.now(timezone.utc).isoformat()
 
-        # Store staged files in DB so Master Admin can review & push them upon confirmation
+        # Optional direct-to-Drive image upload right upon submission (saves to BOOK 9 immediately while keeping Parish record Pending Verification)
+        immediate_drive_ids: List[str] = []
+        pushed_by_filename: Dict[str, str] = {}
+        if upload_images_immediately_to_drive and not is_master and self.drive is not None and validated_imgs:
+            try:
+                imm_ids, imm_fns = self._upload_validated_images_to_book9_drive(
+                    actor_account_id, record_id, bap_year, clean_payload, validated_imgs
+                )
+                immediate_drive_ids.extend(imm_ids)
+                for _fn_i, _id_i in zip(imm_fns, imm_ids):
+                    pushed_by_filename[_fn_i] = _id_i
+            except Exception:
+                pass
+
+        # Store staged files in DB so Master Admin can preview & confirm (tracks whether already pushed directly to Google Drive BOOK 9)
         for v_img in validated_imgs:
+            pushed_fid = pushed_by_filename.get(v_img["filename"], "")
             self.db.execute(
                 """
                 INSERT INTO staged_registration_files (
                     staged_id, record_id, filename, mime_type, file_b64,
                     file_size_bytes, uploaded_by, is_pushed_to_drive, drive_file_id, created_at
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, 0, NULL, %s)
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """,
                 (
                     f"stg_{secrets.token_hex(6)}",
@@ -314,11 +524,17 @@ class RegistrationService:
                     encrypt_sensitive_bytes_to_token(v_img["bytes"]),
                     len(v_img["bytes"]),
                     actor_account_id,
+                    1 if pushed_fid else 0,
+                    pushed_fid or None,
                     now_iso,
                 ),
             )
 
-        initial_up_status = "STAGED_FOR_ADMIN_CONFIRMATION" if (validated_imgs and not is_master) else ("PENDING" if validated_imgs else "NONE")
+        initial_up_status = (
+            "UPLOADED_TO_BOOK9_DRIVE"
+            if immediate_drive_ids
+            else ("STAGED_FOR_ADMIN_CONFIRMATION" if (validated_imgs and not is_master) else ("PENDING" if validated_imgs else "NONE"))
+        )
         initial_wb_status = "AWAITING_ADMIN_CONFIRMATION" if not is_master else ("PENDING" if sync_to_drive_excel else "LOCAL_ONLY")
 
         self.db.execute(
@@ -369,6 +585,18 @@ class RegistrationService:
         # Parish Leader Admin submissions wait for Master Admin confirmation.
         uploaded_drive_ids: List[str] = []
         workbook_status = initial_wb_status
+        if is_master and not sync_to_drive_excel and upload_images_immediately_to_drive and self.drive is not None and validated_imgs:
+            try:
+                uploaded_drive_ids, _ = self._upload_validated_images_to_book9_drive(
+                    actor_account_id, record_id, bap_year, clean_payload, validated_imgs
+                )
+                if uploaded_drive_ids:
+                    self.db.execute(
+                        "UPDATE new_baptism_registrations SET upload_status = 'UPLOADED_TO_BOOK9_DRIVE', updated_at = %s WHERE record_id = %s",
+                        (datetime.now(timezone.utc).isoformat(), record_id),
+                    )
+            except Exception:
+                pass
         if is_master and sync_to_drive_excel:
             # Note: new_baptism_registrations is queried directly by HistoricalRecordsService.search_records() and get_record_by_id().
             uploaded_drive_ids, workbook_status = self._push_images_and_encode_to_drive(
@@ -391,12 +619,14 @@ class RegistrationService:
                 ),
             )
 
+        all_uploaded_ids = list(immediate_drive_ids) + [x for x in uploaded_drive_ids if x not in immediate_drive_ids]
         return {
             "record_id": record_id,
             "parish": clean_payload["Parish"],
             "verification_status": ver_status,
             "worksheet_name": ws_name,
-            "uploaded_drive_file_ids": uploaded_drive_ids,
+            "uploaded_drive_file_ids": all_uploaded_ids,
+            "assigned_image_filenames": assigned_image_filenames,
             "workbook_update_status": workbook_status,
         }
 

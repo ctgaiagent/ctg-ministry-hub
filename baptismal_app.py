@@ -491,7 +491,7 @@ def _render_parish_leader_admin_dashboard(
         with st.form("parish_new_baptism_form"):
             payload = _render_pdf_order_baptism_encoding_fields("p_reg", locked_parish=assigned_parish)
             up_imgs = st.file_uploader(
-                "📸 I-upload ang Baptismal Image(s) o File(s) (JPG, PNG, WEBP, PDF):",
+                "📸 I-upload ang Baptismal Image(s) o File(s) — Auto-name kasunod ng BC_120261123_174501_0019 (→ 0020.JPG+) & Diretso Save sa Google Drive (BOOK 9):",
                 type=["jpg", "jpeg", "png", "webp", "pdf"],
                 accept_multiple_files=True,
             )
@@ -558,12 +558,24 @@ def _render_parish_leader_admin_dashboard(
                             pass
                     try:
                         res = reg_svc.register_new_baptism(
-                            account_id, payload, uploaded_images=img_list, sync_to_drive_excel=False
+                            account_id,
+                            payload,
+                            uploaded_images=img_list,
+                            sync_to_drive_excel=False,
+                            upload_images_immediately_to_drive=True,
+                        )
+                        _p_img_fns = [x for x in (res.get("assigned_image_filenames") or []) if str(x).upper().startswith("BC_120261123_174501_")]
+                        _p_drv_cnt = len(res.get("uploaded_drive_file_ids") or [])
+                        _p_img_msg = (
+                            f" • Image(s): `{', '.join(_p_img_fns)}`"
+                            + (" (☁️ Direktang na-save sa Google Drive → BOOK 9!)" if _p_drv_cnt > 0 else " (Staged para sa Google Drive → BOOK 9)")
+                            if _p_img_fns
+                            else ""
                         )
                         st.session_state["_p_new_bap_live_preview_payload"] = {**payload, "Record ID": res["record_id"]}
                         st.session_state["_p_last_submit_notice"] = (
                             f"✅ Naipasa na nang minsanan sa Master Admin ang record at populated Official 2027 Template! "
-                            f"Record ID: `{res['record_id']}` • Parish: `{res['parish']}` • "
+                            f"Record ID: `{res['record_id']}` • Parish: `{res['parish']}`{_p_img_msg} • "
                             f"Status: **Pending Master Admin Approval & Google Drive Encoding** "
                             f"*(Hindi pa ito kabilang sa opisyal na Master Records hangga't hindi pa naa-approve at nae-encode sa Google Drive).* "
                         )
@@ -2034,7 +2046,7 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
         _render_ai_new_baptism_auto_encoder("reg_f")
         with st.form("new_baptism_reg_form"):
             payload = _render_pdf_order_baptism_encoding_fields("reg_f", locked_parish=None)
-            up_imgs = st.file_uploader("Upload Baptismal Images (Private Drive Year Folder):", type=["jpg", "jpeg", "png", "webp"], accept_multiple_files=True)
+            up_imgs = st.file_uploader("📸 Upload Baptismal Images (Auto-name kasunod ng BC_120261123_174501_0019 → 0020.JPG+ & Diretso Save sa Google Drive → BOOK 9):", type=["jpg", "jpeg", "png", "webp", "pdf"], accept_multiple_files=True)
             if up_imgs:
                 st.caption("✨ *Auto-Image Fixer Aktibo: Awtomatikong inaayos ang rotation, linaw, at sukat bago i-upload sa Google Drive.*")
             _mfs1, _mfs2 = st.columns(2)
@@ -2096,7 +2108,7 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
                     except Exception:
                         pass
                 try:
-                    res = reg_svc.register_new_baptism(account_id, payload, uploaded_images=img_list, sync_to_drive_excel=sync_drive)
+                    res = reg_svc.register_new_baptism(account_id, payload, uploaded_images=img_list, sync_to_drive_excel=sync_drive, upload_images_immediately_to_drive=True)
                     _res_rid = str((res or {}).get("record_id") or "")
                     _res_parish = str((res or {}).get("parish") or payload.get("Parish") or "")
                     _res_ws = str((res or {}).get("worksheet_name") or "")
@@ -2159,9 +2171,11 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
                     _cert_id_msg = _safe_cert_meta.get("certificate_id", "")
                     _res_wb_st = str((res or {}).get("workbook_update_status") or "")
                     _res_ver_st = str((res or {}).get("verification_status") or "")
+                    _m_img_fns = [x for x in ((res or {}).get("assigned_image_filenames") or []) if str(x).upper().startswith("BC_120261123_174501_")]
+                    _m_img_note = f" • Google Drive BOOK 9 Image(s): `{', '.join(_m_img_fns)}`" if _m_img_fns else ""
                     if _res_ver_st == "Approved" and (_res_wb_st == "SYNCED" or not sync_drive):
                         st.success(
-                            f"✅ Registered & Encoded! Record ID: `{_res_rid}` • Parish: `{_res_parish}` • Worksheet: `{_res_ws}`"
+                            f"✅ Registered & Encoded! Record ID: `{_res_rid}` • Parish: `{_res_parish}` • Worksheet: `{_res_ws}`{_m_img_note}"
                             + (f" • Certificate ID: `{_cert_id_msg}`" if _cert_id_msg else "")
                         )
                     else:
@@ -2491,7 +2505,7 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
             st.markdown("##### B. Google Drive")
             st.markdown(
                 f"- **CTG Baptismal Records Drive Folder:** [https://drive.google.com/drive/folders/{act_bap_root}](https://drive.google.com/drive/folders/{act_bap_root})\n"
-                f"- **New Baptism Uploads Folder (Zero App Storage):** [https://drive.google.com/drive/folders/{act_bap_up}](https://drive.google.com/drive/folders/{act_bap_up})\n"
+                f"- **New Baptism Uploads Folder (`BOOK 9` — `BC_120261123_174501_XXXX.JPG`):** [https://drive.google.com/drive/folders/{act_bap_up}](https://drive.google.com/drive/folders/{act_bap_up})\n"
                 f"- **Generated Certificates Folder (Zero App Storage):** [https://drive.google.com/drive/folders/{act_bap_cert}](https://drive.google.com/drive/folders/{act_bap_cert})"
             )
             st.divider()

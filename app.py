@@ -1,5 +1,5 @@
 # pyright: reportUnusedVariable=false, reportUnusedImport=false, reportUnusedFunction=false, reportUnusedClass=false, reportUnreachable=false, reportGeneralTypeIssues=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportOptionalCall=false, reportOptionalIterable=false, reportOptionalContextManager=false, reportOptionalOperand=false, reportArgumentType=false, reportAssignmentType=false, reportReturnType=false, reportIndexIssue=false, reportOperatorIssue=false, reportCallIssue=false, reportAttributeAccessIssue=false, reportMissingImports=false, reportMissingModuleSource=false
-CTG_BUILD_RELEASE_VERSION = "v37_FINAL_2027_fix35"
+CTG_BUILD_RELEASE_VERSION = "v37_FINAL_2027_fix36"
 """
 ================================================================================
 ⛪ CHURCH OF THE TEMPLE OF GOD (CTG) — MINISTRY OPERATIONS & MONITORING HUB
@@ -30485,18 +30485,42 @@ elif app_mode == "🛠️ App Settings":
                                 ok_cnt_s = 0
                                 uploaded_links_s: Any = []
                                 last_err_s: Any = ""
+                                _is_bap_scan_up = ("Baptismal Uploaded Scans" in sac_target_type) and not sac_custom_link_override
+                                _next_b9_seq_direct = 0
+                                if _is_bap_scan_up:
+                                    try:
+                                        from baptismal.database import DatabaseManager as _BapDBDirect
+                                        from baptismal.google_drive import GoogleDriveManager as _BapDrvDirect
+                                        from baptismal.registration import (
+                                            format_book9_scan_filename as _fmt_b9_fn,
+                                            get_next_book9_scan_sequence_start as _get_b9_seq,
+                                            _is_image_filename_or_mime as _is_b9_img,
+                                        )
+                                        _next_b9_seq_direct = _get_b9_seq(db=_BapDBDirect(), drive=_BapDrvDirect(), target_folder_id=bap_up_id_s)
+                                    except Exception:
+                                        _next_b9_seq_direct = 20
                                 with st.spinner("Direktang ina-upload sa Google Drive nang hindi nagse-save sa local disk ng app..."):
                                     for uf_s in sac_uploaded_files:
                                         raw_b_s = uf_s.read()
+                                        out_fn_s = uf_s.name
+                                        out_mt_s = uf_s.type or "application/octet-stream"
+                                        if _is_bap_scan_up and _next_b9_seq_direct > 0:
+                                            try:
+                                                if _is_b9_img(out_fn_s, out_mt_s):
+                                                    out_fn_s = _fmt_b9_fn(_next_b9_seq_direct, ".JPG")
+                                                    out_mt_s = "image/jpeg"
+                                                    _next_b9_seq_direct += 1
+                                            except Exception:
+                                                pass
                                         d_lnk_s, d_msg_s = upload_file_to_google_drive(
                                             raw_b_s,
-                                            uf_s.name,
-                                            mime_type=uf_s.type or "application/octet-stream",
+                                            out_fn_s,
+                                            mime_type=out_mt_s,
                                             parent_folder_url=target_f_url,
                                         )
                                         if d_lnk_s:
                                             ok_cnt_s += 1
-                                            uploaded_links_s.append((uf_s.name, d_lnk_s))
+                                            uploaded_links_s.append((out_fn_s, d_lnk_s))
                                         else:
                                             last_err_s = d_msg_s
                                 if ok_cnt_s > 0:

@@ -26,6 +26,10 @@ def extract_page_hint_from_filename(filename: str) -> str:
     for k, v in BOOK9_EPSON_SCAN_MAP.items():
         if k.lower() == raw_fn.lower():
             return v["page_number"]
+    from .config import BOOK9_SCAN_BASE_PAGE_OFFSET, BOOK9_SCAN_FILENAME_PREFIX
+    m_b9_seq = re.match(rf"^{re.escape(BOOK9_SCAN_FILENAME_PREFIX)}(\d+)\.[A-Za-z0-9]+$", raw_fn, flags=re.I)
+    if m_b9_seq:
+        return str(BOOK9_SCAN_BASE_PAGE_OFFSET + int(m_b9_seq.group(1)))
     stem = raw_fn.rsplit(".", 1)[0]
     m = re.search(r"(?:bc[_\-\s]*|page[_\-\s]*|p[_\-\s]*)(\d{1,5})\b", stem, flags=re.I)
     if m:

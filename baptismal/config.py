@@ -67,6 +67,13 @@ OFFICIAL_2027_BAPTISMAL_DRIVE_TEMPLATES: Dict[str, Dict[str, str]] = {
 
 }
 
+# Sequential naming & destination for newly uploaded Baptismal images in Google Drive BOOK 9
+# Continues directly after BC_120261123_174501_0019.JPG -> BC_120261123_174501_0020.JPG, 0021.JPG, ...
+BOOK9_SCAN_FILENAME_PREFIX = "BC_120261123_174501_"
+BOOK9_SCAN_LAST_EXISTING_SEQ = 19
+BOOK9_SCAN_BASE_PAGE_OFFSET = 4145
+DEFAULT_BAPTISMAL_BOOK9_FOLDER_ID = KNOWN_BAPTISMAL_SUBFOLDER_IDS["BOOK 9"]
+
 # Verified 1-to-1 Epson Scan Mapping in BOOK 9 (1teyYxH4ZHC08u9WEYVzmXjcMw7EGzeSK)
 # Pre-verified Google Drive Scanned Book Image File IDs for instant 0ms lookup
 VERIFIED_RECORD_DRIVE_IMAGE_MAP: Dict[str, Dict[str, str]] = {
@@ -437,9 +444,10 @@ def get_google_drive_config() -> Dict[str, Any]:
             get_config_value("BAPTISMAL_WORKBOOK_FILE_ID", DEFAULT_BAPTISMAL_WORKBOOK_FILE_ID),
             DEFAULT_BAPTISMAL_WORKBOOK_FILE_ID,
         ),
+        "book9_folder_id": KNOWN_BAPTISMAL_SUBFOLDER_IDS.get("BOOK 9", ""),
         "upload_folder_id": extract_drive_id_from_url_or_id(
-            get_config_value("BAPTISMAL_UPLOAD_FOLDER_ID", KNOWN_BAPTISMAL_SUBFOLDER_IDS.get("NEW BAPTISM IMAGES", "")),
-            KNOWN_BAPTISMAL_SUBFOLDER_IDS.get("NEW BAPTISM IMAGES", ""),
+            get_config_value("BAPTISMAL_UPLOAD_FOLDER_ID", KNOWN_BAPTISMAL_SUBFOLDER_IDS.get("BOOK 9", "")),
+            KNOWN_BAPTISMAL_SUBFOLDER_IDS.get("BOOK 9", ""),
         ),
         "certificates_folder_id": extract_drive_id_from_url_or_id(
             get_config_value("BAPTISMAL_CERTIFICATES_FOLDER_ID", KNOWN_BAPTISMAL_SUBFOLDER_IDS.get("GENERATED CERTIFICATES", "")),
