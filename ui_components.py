@@ -133,6 +133,29 @@ def _esc(val: Any) -> str:
     return _html_esc(str(val or ""), quote=True)
 
 
+def _detect_device_view_mode_from_headers(headers: Optional[Dict[str, Any]]) -> str:
+    """Infer a sensible initial layout from request headers; CSS media queries remain authoritative."""
+    if not headers:
+        return "Desktop Preview"
+
+    normalized = {str(key).lower(): str(value or "").strip().lower() for key, value in headers.items()}
+    user_agent = normalized.get("user-agent", "")
+    mobile_hint = normalized.get("sec-ch-ua-mobile", "")
+    platform_hint = normalized.get("sec-ch-ua-platform", "").strip('" ')
+
+    if mobile_hint == "?1":
+        return "Mobile Phone Preview"
+    if any(token in user_agent for token in ("ipad", "tablet", "kindle", "silk")):
+        return "Tablet Preview"
+    if "android" in user_agent:
+        return "Mobile Phone Preview" if "mobile" in user_agent else "Tablet Preview"
+    if any(token in user_agent for token in ("iphone", "ipod", "windows phone", "mobile")):
+        return "Mobile Phone Preview"
+    if platform_hint in {"android", "chrome os"}:
+        return "Tablet Preview"
+    return "Desktop Preview"
+
+
 def get_active_device_view_mode() -> str:
     """Returns the current whole-app device view mode ('Desktop Preview', 'Tablet Preview', or 'Mobile Phone Preview')."""
     state = _get_state_dict()
@@ -142,15 +165,10 @@ def get_active_device_view_mode() -> str:
             try:
                 ctx = getattr(st, "context", None)
                 hdrs = getattr(ctx, "headers", None) if ctx is not None else None
-                ua = str(hdrs.get("User-Agent", "") or hdrs.get("user-agent", "") if hdrs else "")
-                if ua:
-                    ua_low = ua.lower()
-                    if "ipad" in ua_low or "tablet" in ua_low:
-                        detected_default = "Tablet Preview"
-                    elif any(k in ua_low for k in ("iphone", "ipod", "windows phone")) or ("android" in ua_low and "mobile" in ua_low):
-                        detected_default = "Mobile Phone Preview"
+                if hdrs:
+                    detected_default = _detect_device_view_mode_from_headers(dict(hdrs))
             except Exception:
-                pass
+                detected_default = "Desktop Preview"
         state["ctg_device_view_mode"] = detected_default
     mode = str(state.get("ctg_device_view_mode", "Desktop Preview") or "Desktop Preview")
     if mode not in DEVICE_PREVIEW_OPTIONS:
@@ -1512,6 +1530,180 @@ def inject_enterprise_theme_css() -> None:
                 font-size: 0.79rem !important;
             }}
         }}
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    # System-wide responsive hardening shared by every route and embedded module.
+    # Keep wide datasets readable through contained horizontal scrolling rather than
+    # shrinking column text or clipping editable cells on narrow screens.
+    st.markdown(
+        """
+        <style>
+        /* Global sizing and overflow safety */
+        *, *::before, *::after { box-sizing: border-box; }
+        html, body, .stApp, [data-testid="stAppViewContainer"] {
+            max-width: 100%;
+            overflow-x: hidden !important;
+        }
+        section.main, [data-testid="stMain"] { min-width: 0 !important; }
+        section.main [data-testid="stVerticalBlock"],
+        section.main [data-testid="stHorizontalBlock"],
+        section.main [data-testid="column"] { min-width: 0; }
+        section.main img, section.main video, section.main iframe,
+        section.main canvas, section.main svg { max-width: 100%; }
+        section.main pre, section.main code { overflow-wrap: anywhere; }
+        section.main p, section.main li, section.main label,
+        section.main [data-testid="stMarkdownContainer"] { overflow-wrap: anywhere; }
+
+        /* Data grids stay usable on phones and do not force the whole page wider. */
+        section.main [data-testid="stDataFrame"],
+        section.main [data-testid="stDataEditor"],
+        section.main [data-testid="stTable"],
+        section.main .stTable {
+            width: 100% !important;
+            max-width: 100% !important;
+            min-width: 0 !important;
+            overflow-x: auto !important;
+            overscroll-behavior-x: contain;
+            -webkit-overflow-scrolling: touch;
+        }
+        section.main [data-testid="stDataFrame"] > div,
+        section.main [data-testid="stDataEditor"] > div {
+            max-width: 100% !important;
+        }
+        section.main [data-testid="stTable"] table,
+        section.main .stMarkdown table {
+            max-width: 100% !important;
+            border-collapse: separate;
+            border-spacing: 0;
+        }
+        section.main [data-testid="stDataFrame"] canvas,
+        section.main [data-testid="stDataEditor"] canvas { max-width: none !important; }
+
+        /* Forms, alerts, popovers and dialog surfaces fit the available content width. */
+        section.main [data-testid="stForm"],
+        section.main [data-testid="stAlert"],
+        section.main [data-testid="stNotificationContent"],
+        section.main [data-testid="stPopover"] { max-width: 100%; }
+        [data-testid="stPopoverBody"], [role="dialog"] {
+            max-width: min(94vw, 720px) !important;
+            overflow-x: hidden;
+        }
+        section.main [data-baseweb="select"] > div,
+        section.main [data-baseweb="input"] > div,
+        section.main [data-baseweb="textarea"] > div { max-width: 100%; }
+
+        /* Tablet: avoid cramped four/five-column controls while retaining two-up cards. */
+        @media (min-width: 768px) and (max-width: 1023px) {
+            section.main [data-testid="stHorizontalBlock"] {
+                flex-wrap: wrap !important;
+                align-items: stretch !important;
+                gap: 0.65rem !important;
+            }
+            section.main [data-testid="stHorizontalBlock"] > [data-testid="column"] {
+                min-width: min(47%, 280px) !important;
+                flex: 1 1 47% !important;
+            }
+            section.main [data-testid="stDataFrame"],
+            section.main [data-testid="stDataEditor"] { max-width: 100% !important; }
+        }
+
+        /* Phone: stacked forms, comfortable controls, contained tables, and scrollable tabs. */
+        @media (max-width: 767px) {
+            section.main > div.block-container,
+            section.main [data-testid="stAppViewBlockContainer"],
+            section.main [data-testid="stMainBlockContainer"] {
+                width: 100% !important;
+                max-width: 100vw !important;
+                min-width: 0 !important;
+                padding-left: 0.55rem !important;
+                padding-right: 0.55rem !important;
+            }
+            section.main [data-testid="stHorizontalBlock"] {
+                width: 100% !important;
+                min-width: 0 !important;
+                flex-wrap: wrap !important;
+                gap: 0.55rem !important;
+            }
+            section.main [data-testid="stHorizontalBlock"] > [data-testid="column"] {
+                width: 100% !important;
+                min-width: 100% !important;
+                max-width: 100% !important;
+                flex: 1 1 100% !important;
+            }
+            section.main [data-testid="stForm"] {
+                padding: 0.75rem !important;
+                margin-left: 0 !important;
+                margin-right: 0 !important;
+            }
+            section.main input, section.main textarea,
+            section.main [data-baseweb="select"] > div,
+            section.main [data-testid="stDateInput"] input,
+            section.main [data-testid="stNumberInput"] input {
+                width: 100% !important;
+                max-width: 100% !important;
+                min-height: 44px !important;
+                font-size: 16px !important;
+            }
+            section.main textarea { min-height: 96px !important; }
+            section.main [data-testid="stDataFrame"],
+            section.main [data-testid="stDataEditor"],
+            section.main [data-testid="stTable"],
+            section.main .stTable {
+                width: 100% !important;
+                max-width: calc(100vw - 1.1rem) !important;
+                overflow-x: auto !important;
+                border-radius: 8px;
+            }
+            section.main [data-testid="stDataEditor"] { min-height: 180px; }
+            section.main [data-testid="stDataFrame"] canvas,
+            section.main [data-testid="stDataEditor"] canvas { max-width: none !important; }
+            section.main [data-testid="stMarkdownContainer"] table {
+                display: block !important;
+                width: 100% !important;
+                overflow-x: auto !important;
+                white-space: nowrap !important;
+                -webkit-overflow-scrolling: touch;
+            }
+            section.main [data-baseweb="tab-list"] {
+                display: flex !important;
+                flex-wrap: nowrap !important;
+                overflow-x: auto !important;
+                overflow-y: hidden !important;
+                max-width: 100% !important;
+                scroll-snap-type: x proximity;
+                scrollbar-width: thin;
+                -webkit-overflow-scrolling: touch;
+            }
+            section.main button[data-baseweb="tab"] {
+                flex: 0 0 auto !important;
+                scroll-snap-align: start;
+                min-height: 42px !important;
+            }
+            section.main .stButton > button,
+            section.main .stDownloadButton > button,
+            section.main [data-testid="stFormSubmitButton"] > button {
+                min-height: 44px !important;
+                white-space: normal !important;
+                overflow-wrap: anywhere !important;
+            }
+            [data-testid="stPopoverBody"], [role="dialog"] {
+                width: calc(100vw - 1rem) !important;
+                max-width: calc(100vw - 1rem) !important;
+            }
+        }
+
+        /* Respect users who prefer less motion. */
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after {
+                scroll-behavior: auto !important;
+                animation-duration: 0.01ms !important;
+                animation-iteration-count: 1 !important;
+                transition-duration: 0.01ms !important;
+            }
+        }
         </style>
         """,
         unsafe_allow_html=True,
@@ -2944,3 +3136,248 @@ def render_leaders_admin_dashboard(
                 d.get("recent_feed", []),
                 empty_text="No recent activities or notifications for your assigned parish scope.",
             )
+
+# ==============================================================================
+# WEEKLY REPORT & MONITORING — MOBILE-FIRST RESPONSIVE UI HELPERS (fix39)
+# ==============================================================================
+class _ResponsiveTabSlot:
+    """Context manager for a single section in Mobile dropdown mode (only executes active section body)."""
+
+    def __init__(self, active: bool):
+        self.active = bool(active)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        return False
+
+
+def build_responsive_weekly_tab_router(
+    desktop_labels: List[str],
+    mobile_short_labels: List[str],
+    dev_mode: str,
+    key_prefix: str = "pwr_mob_section_nav",
+) -> Tuple[List[Any], Optional[int]]:
+    """
+    Returns (tab_containers, active_mobile_index):
+    - Desktop Preview: returns native `st.tabs(desktop_labels)` and `None` (all tabs rendered normally).
+    - Mobile Phone Preview: renders a compact dropdown selectbox with short labels and returns
+      `(slots, active_idx)` so only the selected section is rendered without horizontal tab overflow.
+    - Tablet Preview: uses native `st.tabs(mobile_short_labels)` for compact, clean tablet tabs.
+    """
+    if st is None:
+        return ([_ResponsiveTabSlot(i == 0) for i in range(len(desktop_labels))], 0)
+
+    if dev_mode == "Mobile Phone Preview":
+        short_opts = list(mobile_short_labels) if len(mobile_short_labels) == len(desktop_labels) else list(desktop_labels)
+        state = _get_state_dict()
+        w_key = f"{key_prefix}_select"
+        if state.get(w_key) not in short_opts:
+            state[w_key] = short_opts[0]
+        picked_lbl = st.selectbox(
+            "📌 Pumili ng Weekly Report Section:",
+            short_opts,
+            key=w_key,
+        )
+        active_idx = short_opts.index(picked_lbl) if picked_lbl in short_opts else 0
+        slots = [_ResponsiveTabSlot(i == active_idx) for i in range(len(desktop_labels))]
+        return slots, active_idx
+
+    if dev_mode == "Tablet Preview":
+        tab_lbls = list(mobile_short_labels) if len(mobile_short_labels) == len(desktop_labels) else list(desktop_labels)
+        return list(st.tabs(tab_lbls)), None
+
+    return list(st.tabs(desktop_labels)), None
+
+
+def compute_weekly_monitoring_kpi_stats(
+    db_records: Dict[str, Any],
+    parishes: List[str],
+    month_name: str,
+    active_weeks: List[str],
+    is_completed_fn: Callable[[Any], bool],
+    is_no_report_fn: Callable[[Any], bool],
+    is_church_event_fn: Callable[[Any], bool],
+) -> Dict[str, int]:
+    """
+    Computes live Weekly Monitoring KPI counts strictly from real database records (zero hardcoded values):
+    - submitted: completed weekly report records
+    - pending: open/unsubmitted parish-week slots (excluding Church Events & No Report)
+    - verified: submitted reports that passed manual verification or have synced/verified status
+    - requiring_correction: reports marked No Report, needing correction, or flagged
+    """
+    submitted = 0
+    pending = 0
+    verified = 0
+    requiring_correction = 0
+    total_slots = 0
+
+    m_up = str(month_name or "").upper().strip()
+    for p in (parishes or []):
+        p_up = str(p or "").upper().strip()
+        for wk in (active_weeks or []):
+            rec = (db_records or {}).get(f"{p_up}__{m_up}__{wk}", {})
+            if is_church_event_fn(rec):
+                continue
+            total_slots += 1
+            if is_no_report_fn(rec):
+                requiring_correction += 1
+                continue
+            if is_completed_fn(rec):
+                submitted += 1
+                v_stat = str(rec.get("verification_status", "") or "").strip().lower()
+                is_ver = bool(rec.get("is_verified")) or bool(rec.get("verified_by")) or ("verif" in v_stat) or ("approv" in v_stat) or bool(rec.get("drive_synced")) or bool(rec.get("saved_by"))
+                needs_fix = ("correct" in v_stat) or ("reject" in v_stat) or ("flag" in v_stat) or bool(rec.get("needs_correction"))
+                if needs_fix:
+                    requiring_correction += 1
+                elif is_ver:
+                    verified += 1
+            else:
+                pending += 1
+
+    return {
+        "total_slots": total_slots,
+        "submitted": submitted,
+        "pending": pending,
+        "verified": verified,
+        "requiring_correction": requiring_correction,
+    }
+
+
+def render_weekly_monitoring_summary_cards(
+    stats: Dict[str, int],
+    dev_mode: str,
+    scope_label: str = "",
+) -> None:
+    """Renders responsive Weekly Monitoring KPI summary cards (1-col Mobile, 2x2 Tablet, 4-col Desktop)."""
+    if st is None:
+        return
+    tot = max(1, int(stats.get("total_slots", 0)))
+    sub = int(stats.get("submitted", 0))
+    pend = int(stats.get("pending", 0))
+    ver = int(stats.get("verified", 0))
+    corr = int(stats.get("requiring_correction", 0))
+
+    cards = [
+        ("Reports Submitted", f"{sub} / {tot}", f"{int(round((sub / tot) * 100))}% completion", "info"),
+        ("Pending Reports", f"{pend}", "Awaiting submission", "warning" if pend > 0 else "success"),
+        ("Reports Verified", f"{ver}", "Verified & synced", "success"),
+        ("Requiring Correction", f"{corr}", "No Report / flagged", "danger" if corr > 0 else "success"),
+    ]
+    if scope_label:
+        st.caption(f"📊 **Live Weekly Monitoring Summary** — `{scope_label}`")
+    if dev_mode == "Mobile Phone Preview":
+        for lbl, val, sub_t, tone in cards:
+            render_metric_card(lbl, val, sub_t, tone)
+    elif dev_mode == "Tablet Preview":
+        for i in range(0, len(cards), 2):
+            cols = st.columns(2)
+            for j, (lbl, val, sub_t, tone) in enumerate(cards[i:i + 2]):
+                with cols[j]:
+                    render_metric_card(lbl, val, sub_t, tone)
+    else:
+        cols = st.columns(4)
+        for j, (lbl, val, sub_t, tone) in enumerate(cards):
+            with cols[j]:
+                render_metric_card(lbl, val, sub_t, tone)
+
+
+def render_attendance_summary_cards(
+    adults_count: int,
+    youths_count: int,
+    kids_count: int,
+    visitors_count: int,
+    dev_mode: str,
+    is_hongkong: bool = False,
+) -> None:
+    """Renders responsive attendance breakdown cards (Adults, Youths, Kids, Visitors, Total Attendance)."""
+    if st is None:
+        return
+    a_v = max(0, int(adults_count or 0))
+    y_v = 0 if is_hongkong else max(0, int(youths_count or 0))
+    k_v = 0 if is_hongkong else max(0, int(kids_count or 0))
+    v_v = max(0, int(visitors_count or 0))
+    tot_v = a_v + y_v + k_v + v_v
+
+    items = (
+        [
+            ("🧑 Adults / OFW", a_v, "Active Mass Attendance", "info"),
+            ("👋 Visitors", v_v, "Guests & First-Timers", "warning"),
+            ("📊 Total Attendance", tot_v, "Combined Total", "success"),
+        ]
+        if is_hongkong
+        else [
+            ("🧑 Adults", a_v, "Mass Adults (A)", "info"),
+            ("👦 Youths", y_v, "Mass Youth (Y)", "info"),
+            ("🧒 Kids", k_v, "Kids Fellowship (K)", "info"),
+            ("👋 Visitors", v_v, "Guests / Visitors", "warning"),
+            ("📊 Total Attendance", tot_v, "Adults+Youth+Kids+Vis", "success"),
+        ]
+    )
+    if dev_mode == "Mobile Phone Preview":
+        for lbl, val, sub_t, tone in items:
+            render_metric_card(lbl, val, sub_t, tone)
+    elif dev_mode == "Tablet Preview":
+        for i in range(0, len(items), 2):
+            chunk = items[i:i + 2]
+            cols = st.columns(len(chunk))
+            for j, (lbl, val, sub_t, tone) in enumerate(chunk):
+                with cols[j]:
+                    render_metric_card(lbl, val, sub_t, tone)
+    else:
+        cols = st.columns(len(items))
+        for j, (lbl, val, sub_t, tone) in enumerate(items):
+            with cols[j]:
+                render_metric_card(lbl, val, sub_t, tone)
+
+
+def render_weekly_report_mobile_cards(
+    rows: List[Dict[str, Any]],
+    primary_key: str = "Parokya",
+    status_key: str = "Status",
+    empty_text: str = "Wala pang naitalang report para sa napiling filter.",
+) -> None:
+    """Renders tabular weekly monitoring/history rows as clean, overflow-free mobile cards."""
+    if st is None:
+        return
+    if not rows:
+        st.info(empty_text)
+        return
+    t = DESIGN_TOKENS
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        title_val = str(row.get(primary_key) or row.get("Parish") or row.get("Ministry Area") or "Record").strip()
+        status_val = str(row.get(status_key) or "").strip()
+        st_low = status_val.lower()
+        tone = "success" if any(k in st_low for k in ("done", "complete", "verif", "pass", "✅", "🟢")) else (
+            "danger" if any(k in st_low for k in ("no report", "fail", "miss", "❌", "🔴")) else (
+                "warning" if any(k in st_low for k in ("pending", "⏳", "correct")) else "info"
+            )
+        )
+        badge_html = render_status_badge(status_val, tone) if status_val else ""
+        details_html = ""
+        for k, v in row.items():
+            if k in (primary_key, status_key):
+                continue
+            v_str = str(v if v is not None else "").strip()
+            if not v_str:
+                continue
+            details_html += (
+                f"<div style='display:flex;justify-content:space-between;gap:8px;padding:3px 0;"
+                f"border-bottom:1px solid rgba(51,65,85,0.45);font-size:0.80rem;'>"
+                f"<span style='color:{t['muted_text']};font-weight:600;'>{_esc(k)}</span>"
+                f"<span style='color:{t['text']};font-weight:700;text-align:right;'>{_esc(v_str)}</span>"
+                f"</div>"
+            )
+        st.markdown(
+            f"<div class='ctg-ui-card' style='margin-bottom:8px;border-left:3px solid #3B82F6;'>"
+            f"<div style='display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;'>"
+            f"<strong style='color:{t['text']};font-size:0.90rem;'>{_esc(title_val)}</strong>"
+            f"{badge_html}"
+            f"</div>"
+            f"{details_html}"
+            f"</div>",
+            unsafe_allow_html=True,
+        )

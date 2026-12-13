@@ -199,6 +199,31 @@ class TestUINavigationRedesign(unittest.TestCase):
         self.assertIn("1. Select Module:", ui_src)
         self.assertIn("2. Select Page:", ui_src)
 
+    def test_device_mode_detection_from_browser_headers(self) -> None:
+        detect = ui_components._detect_device_view_mode_from_headers
+        self.assertEqual(
+            detect({"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Mobile"}),
+            "Mobile Phone Preview",
+        )
+        self.assertEqual(
+            detect({"User-Agent": "Mozilla/5.0 (Linux; Android 14; SM-X700) AppleWebKit/537.36"}),
+            "Tablet Preview",
+        )
+        self.assertEqual(
+            detect({"sec-ch-ua-mobile": "?1", "User-Agent": "Mozilla/5.0"}),
+            "Mobile Phone Preview",
+        )
+        self.assertEqual(detect({"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}), "Desktop Preview")
+        self.assertEqual(detect(None), "Desktop Preview")
+
+    def test_system_wide_responsive_hardening_is_shared(self) -> None:
+        css_src = inspect.getsource(ui_components.inject_enterprise_theme_css)
+        self.assertIn('[data-testid="stDataEditor"]', css_src)
+        self.assertIn('[data-testid="stDataFrame"]', css_src)
+        self.assertIn('max-width: calc(100vw - 1.1rem)', css_src)
+        self.assertIn('prefers-reduced-motion: reduce', css_src)
+        self.assertIn('overflow-wrap: anywhere', css_src)
+
     def test_mobile_typography_and_tablet_desktop_breakpoints(self) -> None:
         with open("ui_components.py", "r", encoding="utf-8") as f:
             ui_src = f.read()

@@ -1,5 +1,5 @@
 # pyright: reportUnusedVariable=false, reportUnusedImport=false, reportUnusedFunction=false, reportUnusedClass=false, reportUnreachable=false, reportGeneralTypeIssues=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportOptionalCall=false, reportOptionalIterable=false, reportOptionalContextManager=false, reportOptionalOperand=false, reportArgumentType=false, reportAssignmentType=false, reportReturnType=false, reportIndexIssue=false, reportOperatorIssue=false, reportCallIssue=false, reportAttributeAccessIssue=false, reportMissingImports=false, reportMissingModuleSource=false
-CTG_BUILD_RELEASE_VERSION = "v37_FINAL_2027_fix38"
+CTG_BUILD_RELEASE_VERSION = "v37_FINAL_2027_fix40"
 """
 ================================================================================
 ⛪ CHURCH OF THE TEMPLE OF GOD (CTG) — MINISTRY OPERATIONS & MONITORING HUB
@@ -126,6 +126,11 @@ from ui_components import (
     render_breadcrumbs,
     render_master_admin_dashboard,
     render_leaders_admin_dashboard,
+    build_responsive_weekly_tab_router,
+    compute_weekly_monitoring_kpi_stats,
+    render_weekly_monitoring_summary_cards,
+    render_attendance_summary_cards,
+    render_weekly_report_mobile_cards,
 )
 import pandas as pd
 import streamlit as st
@@ -19391,46 +19396,107 @@ def render_weekly_report_page():
                 else int(cur_rec.get("total_members_k", 0) or 0)
             ) if (has_submitted_cur and not is_hk_weekly) else 0
 
+            _ed_dev_mode = get_active_device_view_mode()
             if v_parish == "HONGKONG PARISH":
                 st.caption("🇭🇰 **Hongkong Parish (OFW Members):** Tanging **Adults / OFW Attendance** lamang ang nire-report (Walang Youth Fellowship at Kids Fellowship).")
                 v_tot_say = st.number_input("Total Members (Adults / OFW):", min_value=0, value=int(_cur_say_val), key=f"vtsay_{f_rev}")
                 v_tot_y = 0
                 v_tot_k = 0
-                hk_a1, hk_a2, hk_a3, hk_a4 = st.columns(4)
-                with hk_a1:
+                if _ed_dev_mode == "Mobile Phone Preview":
                     m_a = st.number_input("Mass (Adults / OFW):", min_value=0, value=int(cur_rec.get("mass_a", 0)) if has_submitted_cur else 0, key=f"vma_{f_rev}")
-                with hk_a2:
                     p_a = st.number_input("Pampamilya (Adults / OFW):", min_value=0, value=int(cur_rec.get("pampamilya_a", 0)) if has_submitted_cur else 0, key=f"vpa_{f_rev}")
-                with hk_a3:
                     o_a = st.number_input("Online Ministry (Adults / OFW):", min_value=0, value=int(cur_rec.get("online_a", 0)) if has_submitted_cur else 0, key=f"voa_{f_rev}")
-                with hk_a4:
                     ad_a = st.number_input("Adal ti Evangelio (Adults / OFW):", min_value=0, value=int(cur_rec.get("adal_a", 0)) if has_submitted_cur else 0, key=f"vada_{f_rev}")
+                elif _ed_dev_mode == "Tablet Preview":
+                    hk_t1, hk_t2 = st.columns(2)
+                    with hk_t1:
+                        m_a = st.number_input("Mass (Adults / OFW):", min_value=0, value=int(cur_rec.get("mass_a", 0)) if has_submitted_cur else 0, key=f"vma_{f_rev}")
+                        o_a = st.number_input("Online Ministry (Adults / OFW):", min_value=0, value=int(cur_rec.get("online_a", 0)) if has_submitted_cur else 0, key=f"voa_{f_rev}")
+                    with hk_t2:
+                        p_a = st.number_input("Pampamilya (Adults / OFW):", min_value=0, value=int(cur_rec.get("pampamilya_a", 0)) if has_submitted_cur else 0, key=f"vpa_{f_rev}")
+                        ad_a = st.number_input("Adal ti Evangelio (Adults / OFW):", min_value=0, value=int(cur_rec.get("adal_a", 0)) if has_submitted_cur else 0, key=f"vada_{f_rev}")
+                else:
+                    hk_a1, hk_a2, hk_a3, hk_a4 = st.columns(4)
+                    with hk_a1:
+                        m_a = st.number_input("Mass (Adults / OFW):", min_value=0, value=int(cur_rec.get("mass_a", 0)) if has_submitted_cur else 0, key=f"vma_{f_rev}")
+                    with hk_a2:
+                        p_a = st.number_input("Pampamilya (Adults / OFW):", min_value=0, value=int(cur_rec.get("pampamilya_a", 0)) if has_submitted_cur else 0, key=f"vpa_{f_rev}")
+                    with hk_a3:
+                        o_a = st.number_input("Online Ministry (Adults / OFW):", min_value=0, value=int(cur_rec.get("online_a", 0)) if has_submitted_cur else 0, key=f"voa_{f_rev}")
+                    with hk_a4:
+                        ad_a = st.number_input("Adal ti Evangelio (Adults / OFW):", min_value=0, value=int(cur_rec.get("adal_a", 0)) if has_submitted_cur else 0, key=f"vada_{f_rev}")
                 m_y, p_y, o_y, y_y, k_k, ad_y = 0, 0, 0, 0, 0, 0
             else:
-                tm1, tm2, tm3 = st.columns(3)
-                with tm1:
-                    v_tot_say = st.number_input("Total Members (Adults+Youths):", min_value=0, value=int(_cur_say_val), key=f"vtsay_{f_rev}")
-                with tm2:
-                    v_tot_y = st.number_input("Total Youth Members:", min_value=0, value=int(_cur_y_val), key=f"vty_{f_rev}")
-                with tm3:
-                    v_tot_k = st.number_input("Total Kids Members:", min_value=0, value=int(_cur_k_val), key=f"vtk_{f_rev}")
+                with st.expander("📊 Attendance Totals & Category Breakdown (Adults, Youths, Kids)", expanded=True):
+                    if _ed_dev_mode == "Mobile Phone Preview":
+                        v_tot_say = st.number_input("Total Members (Adults+Youths):", min_value=0, value=int(_cur_say_val), key=f"vtsay_{f_rev}")
+                        v_tot_y = st.number_input("Total Youth Members:", min_value=0, value=int(_cur_y_val), key=f"vty_{f_rev}")
+                        v_tot_k = st.number_input("Total Kids Members:", min_value=0, value=int(_cur_k_val), key=f"vtk_{f_rev}")
+                        st.markdown("**🧑 Adults Attendance**")
+                        m_a = st.number_input("Mass (Adults A):", min_value=0, value=int(cur_rec.get("mass_a", 0)) if has_submitted_cur else 0, key=f"vma_{f_rev}")
+                        p_a = st.number_input("Pampamilya (A):", min_value=0, value=int(cur_rec.get("pampamilya_a", 0)) if has_submitted_cur else 0, key=f"vpa_{f_rev}")
+                        o_a = st.number_input("Online Min. (A):", min_value=0, value=int(cur_rec.get("online_a", 0)) if has_submitted_cur else 0, key=f"voa_{f_rev}")
+                        ad_a = st.number_input("Adal ti Evang. (A):", min_value=0, value=int(cur_rec.get("adal_a", 0)) if has_submitted_cur else 0, key=f"vada_{f_rev}")
+                        st.markdown("**👦 Youths & 🧒 Kids Attendance**")
+                        m_y = st.number_input("Mass (Youth Y):", min_value=0, value=int(cur_rec.get("mass_y", 0)) if has_submitted_cur else 0, key=f"vmy_{f_rev}")
+                        p_y = st.number_input("Pampamilya (Y):", min_value=0, value=int(cur_rec.get("pampamilya_y", 0)) if has_submitted_cur else 0, key=f"vpy_{f_rev}")
+                        o_y = st.number_input("Online Min. (Y):", min_value=0, value=int(cur_rec.get("online_y", 0)) if has_submitted_cur else 0, key=f"voy_{f_rev}")
+                        y_y = st.number_input("Youth Fell. (Y):", min_value=0, value=int(cur_rec.get("youth_y", 0)) if has_submitted_cur else 0, key=f"vyy_{f_rev}")
+                        k_k = st.number_input("Kids Fell. (K):", min_value=0, value=int(cur_rec.get("kids_k", 0)) if has_submitted_cur else 0, key=f"vkk_{f_rev}")
+                        ad_y = st.number_input("Adal ti Evang. (Y):", min_value=0, value=int(cur_rec.get("adal_y", 0)) if has_submitted_cur else 0, key=f"vady_{f_rev}")
+                    elif _ed_dev_mode == "Tablet Preview":
+                        tm_t1, tm_t2 = st.columns(2)
+                        with tm_t1:
+                            v_tot_say = st.number_input("Total Members (Adults+Youths):", min_value=0, value=int(_cur_say_val), key=f"vtsay_{f_rev}")
+                            v_tot_k = st.number_input("Total Kids Members:", min_value=0, value=int(_cur_k_val), key=f"vtk_{f_rev}")
+                        with tm_t2:
+                            v_tot_y = st.number_input("Total Youth Members:", min_value=0, value=int(_cur_y_val), key=f"vty_{f_rev}")
+                        ta1, ta2 = st.columns(2)
+                        with ta1:
+                            m_a = st.number_input("Mass (Adults A):", min_value=0, value=int(cur_rec.get("mass_a", 0)) if has_submitted_cur else 0, key=f"vma_{f_rev}")
+                            p_a = st.number_input("Pampamilya (A):", min_value=0, value=int(cur_rec.get("pampamilya_a", 0)) if has_submitted_cur else 0, key=f"vpa_{f_rev}")
+                            o_a = st.number_input("Online Min. (A):", min_value=0, value=int(cur_rec.get("online_a", 0)) if has_submitted_cur else 0, key=f"voa_{f_rev}")
+                            y_y = st.number_input("Youth Fell. (Y):", min_value=0, value=int(cur_rec.get("youth_y", 0)) if has_submitted_cur else 0, key=f"vyy_{f_rev}")
+                            ad_a = st.number_input("Adal ti Evang. (A):", min_value=0, value=int(cur_rec.get("adal_a", 0)) if has_submitted_cur else 0, key=f"vada_{f_rev}")
+                        with ta2:
+                            m_y = st.number_input("Mass (Youth Y):", min_value=0, value=int(cur_rec.get("mass_y", 0)) if has_submitted_cur else 0, key=f"vmy_{f_rev}")
+                            p_y = st.number_input("Pampamilya (Y):", min_value=0, value=int(cur_rec.get("pampamilya_y", 0)) if has_submitted_cur else 0, key=f"vpy_{f_rev}")
+                            o_y = st.number_input("Online Min. (Y):", min_value=0, value=int(cur_rec.get("online_y", 0)) if has_submitted_cur else 0, key=f"voy_{f_rev}")
+                            k_k = st.number_input("Kids Fell. (K):", min_value=0, value=int(cur_rec.get("kids_k", 0)) if has_submitted_cur else 0, key=f"vkk_{f_rev}")
+                            ad_y = st.number_input("Adal ti Evang. (Y):", min_value=0, value=int(cur_rec.get("adal_y", 0)) if has_submitted_cur else 0, key=f"vady_{f_rev}")
+                    else:
+                        tm1, tm2, tm3 = st.columns(3)
+                        with tm1:
+                            v_tot_say = st.number_input("Total Members (Adults+Youths):", min_value=0, value=int(_cur_say_val), key=f"vtsay_{f_rev}")
+                        with tm2:
+                            v_tot_y = st.number_input("Total Youth Members:", min_value=0, value=int(_cur_y_val), key=f"vty_{f_rev}")
+                        with tm3:
+                            v_tot_k = st.number_input("Total Kids Members:", min_value=0, value=int(_cur_k_val), key=f"vtk_{f_rev}")
 
-                a1, a2, a3, a4, a5 = st.columns(5)
-                with a1:
-                    m_a = st.number_input("Mass (Adults A):", min_value=0, value=int(cur_rec.get("mass_a", 0)) if has_submitted_cur else 0, key=f"vma_{f_rev}")
-                    m_y = st.number_input("Mass (Youth Y):", min_value=0, value=int(cur_rec.get("mass_y", 0)) if has_submitted_cur else 0, key=f"vmy_{f_rev}")
-                with a2:
-                    p_a = st.number_input("Pampamilya (A):", min_value=0, value=int(cur_rec.get("pampamilya_a", 0)) if has_submitted_cur else 0, key=f"vpa_{f_rev}")
-                    p_y = st.number_input("Pampamilya (Y):", min_value=0, value=int(cur_rec.get("pampamilya_y", 0)) if has_submitted_cur else 0, key=f"vpy_{f_rev}")
-                with a3:
-                    o_a = st.number_input("Online Min. (A):", min_value=0, value=int(cur_rec.get("online_a", 0)) if has_submitted_cur else 0, key=f"voa_{f_rev}")
-                    o_y = st.number_input("Online Min. (Y):", min_value=0, value=int(cur_rec.get("online_y", 0)) if has_submitted_cur else 0, key=f"voy_{f_rev}")
-                with a4:
-                    y_y = st.number_input("Youth Fell. (Y):", min_value=0, value=int(cur_rec.get("youth_y", 0)) if has_submitted_cur else 0, key=f"vyy_{f_rev}")
-                    k_k = st.number_input("Kids Fell. (K):", min_value=0, value=int(cur_rec.get("kids_k", 0)) if has_submitted_cur else 0, key=f"vkk_{f_rev}")
-                with a5:
-                    ad_a = st.number_input("Adal ti Evang. (A):", min_value=0, value=int(cur_rec.get("adal_a", 0)) if has_submitted_cur else 0, key=f"vada_{f_rev}")
-                    ad_y = st.number_input("Adal ti Evang. (Y):", min_value=0, value=int(cur_rec.get("adal_y", 0)) if has_submitted_cur else 0, key=f"vady_{f_rev}")
+                        a1, a2, a3, a4, a5 = st.columns(5)
+                        with a1:
+                            m_a = st.number_input("Mass (Adults A):", min_value=0, value=int(cur_rec.get("mass_a", 0)) if has_submitted_cur else 0, key=f"vma_{f_rev}")
+                            m_y = st.number_input("Mass (Youth Y):", min_value=0, value=int(cur_rec.get("mass_y", 0)) if has_submitted_cur else 0, key=f"vmy_{f_rev}")
+                        with a2:
+                            p_a = st.number_input("Pampamilya (A):", min_value=0, value=int(cur_rec.get("pampamilya_a", 0)) if has_submitted_cur else 0, key=f"vpa_{f_rev}")
+                            p_y = st.number_input("Pampamilya (Y):", min_value=0, value=int(cur_rec.get("pampamilya_y", 0)) if has_submitted_cur else 0, key=f"vpy_{f_rev}")
+                        with a3:
+                            o_a = st.number_input("Online Min. (A):", min_value=0, value=int(cur_rec.get("online_a", 0)) if has_submitted_cur else 0, key=f"voa_{f_rev}")
+                            o_y = st.number_input("Online Min. (Y):", min_value=0, value=int(cur_rec.get("online_y", 0)) if has_submitted_cur else 0, key=f"voy_{f_rev}")
+                        with a4:
+                            y_y = st.number_input("Youth Fell. (Y):", min_value=0, value=int(cur_rec.get("youth_y", 0)) if has_submitted_cur else 0, key=f"vyy_{f_rev}")
+                            k_k = st.number_input("Kids Fell. (K):", min_value=0, value=int(cur_rec.get("kids_k", 0)) if has_submitted_cur else 0, key=f"vkk_{f_rev}")
+                        with a5:
+                            ad_a = st.number_input("Adal ti Evang. (A):", min_value=0, value=int(cur_rec.get("adal_a", 0)) if has_submitted_cur else 0, key=f"vada_{f_rev}")
+                            ad_y = st.number_input("Adal ti Evang. (Y):", min_value=0, value=int(cur_rec.get("adal_y", 0)) if has_submitted_cur else 0, key=f"vady_{f_rev}")
+            render_attendance_summary_cards(
+                adults_count=int(m_a),
+                youths_count=int(m_y),
+                kids_count=int(k_k),
+                visitors_count=len(saved_vis_recs),
+                dev_mode=_ed_dev_mode,
+                is_hongkong=(v_parish == "HONGKONG PARISH"),
+            )
 
             parsed_cur_ro = parse_remarks_into_mass_and_outreach(str(cur_rec.get("remarks", "")))
             v_date = st.text_input("Petsa ng Pagsamba / Sabado (MM/DD/YY):", value=default_wk_date, key=f"vdt_{f_rev}")
@@ -19711,60 +19777,100 @@ def render_weekly_report_page():
         unsafe_allow_html=True
     )
 
-    # 🎛️ TOP MASTER CONTROL BAR (BUWAN, LINGGO/ALL WEEKS, PAROKYA, YEAR)
+    # 🎛️ TOP MASTER CONTROL BAR — RESPONSIVE (Mobile: Expandable Vertical Stack | Tablet: 2x2 | Desktop: 4-Col)
+    _pwr_dev_mode = get_active_device_view_mode()
+    _is_mob_or_tab = _pwr_dev_mode in ("Mobile Phone Preview", "Tablet Preview")
     top_month_options = MONTHS_2027 + ["Lahat ng Buwan (Jan–Dec)"]
-    top_f1, top_f2, top_f3, top_f4 = st.columns([1.15, 1.35, 1.65, 0.85])
-    with top_f1:
-        view_month_sel = st.selectbox(
-            "📅 Buwan:",
-            top_month_options,
-            key="mon_view_month",
-            on_change=_sync_from_top_bar
-        )
-        view_month = view_month_sel if view_month_sel in MONTHS_2027 else st.session_state.get("editor_sel_month", "January")
-        show_all_months = (view_month_sel not in MONTHS_2027)
-    with top_f4:
-        selected_year = st.selectbox(
-            "📆 Year:",
-            YEARS_SUPPORTED,
-            key="mon_view_year"
-        )
-    active_month_weeks = get_weeks_for_month_year(view_month, int(selected_year))
-    dynamic_top_week_opts = active_month_weeks + [f"Lahat ng Weeks sa Buwan (1st–{active_month_weeks[-1]})"]
-    if st.session_state.get("mon_view_week") not in dynamic_top_week_opts:
-        st.session_state["mon_view_week"] = active_month_weeks[0]
-    with top_f2:
-        view_week_selection = st.selectbox(
-            f"🗓️ Linggo ({len(active_month_weeks)} Weeks sa {view_month}):",
-            dynamic_top_week_opts,
-            key="mon_view_week",
-            on_change=_sync_from_top_bar
-        )
-        view_week = view_week_selection if view_week_selection in active_month_weeks else active_month_weeks[0]
-        show_all_weeks_of_month = (view_week_selection not in active_month_weeks)
-    with top_f3:
+
+    def _render_parish_filter_widget():
         if is_master:
             master_parish_opts = PARISH_ORDER + ["Lahat ng Parokya (Master Admin Full View)"]
             if "mon_view_parish" not in st.session_state or st.session_state["mon_view_parish"] not in master_parish_opts:
                 st.session_state["mon_view_parish"] = PARISH_ORDER[0]
-            view_parish_scope = st.selectbox(
-                "🏛️ Lahat ng Parokya (Master Admin Full View):",
+            vp = st.selectbox(
+                "🏛️ Parokya (Parish Scope):",
                 master_parish_opts,
                 key="mon_view_parish",
-                on_change=_sync_from_top_bar
+                on_change=_sync_from_top_bar,
             )
-            effective_parish_filter = "Lahat ng Parokya" if "Lahat ng Parokya" in view_parish_scope else view_parish_scope
-            focused_parish_for_sheets = effective_parish_filter if effective_parish_filter in PARISH_ORDER else st.session_state.get("editor_sel_parish", PARISH_ORDER[0])
-        else:
-            st.info(f"📍 Parish View: **{my_parish}**")
-            effective_parish_filter = my_parish
-            focused_parish_for_sheets = my_parish
+            eff_p = "Lahat ng Parokya" if "Lahat ng Parokya" in vp else vp
+            foc_p = eff_p if eff_p in PARISH_ORDER else st.session_state.get("editor_sel_parish", PARISH_ORDER[0])
+            return eff_p, foc_p
+        st.info(f"📍 Parish View: **{my_parish}**")
+        return my_parish, my_parish
+
+    if _pwr_dev_mode == "Mobile Phone Preview":
+        _cur_m_lbl = st.session_state.get("mon_view_month", "January")
+        _cur_y_lbl = st.session_state.get("mon_view_year", "2027")
+        _cur_w_lbl = st.session_state.get("mon_view_week", "1st Week")
+        _cur_p_lbl = st.session_state.get("mon_view_parish", my_parish) if is_master else my_parish
+        with st.expander(f"🎛️ Filters: {_cur_p_lbl} • {_cur_m_lbl} {_cur_y_lbl} • {_cur_w_lbl}", expanded=False):
+            view_month_sel = st.selectbox("📅 Buwan:", top_month_options, key="mon_view_month", on_change=_sync_from_top_bar)
+            view_month = view_month_sel if view_month_sel in MONTHS_2027 else st.session_state.get("editor_sel_month", "January")
+            show_all_months = (view_month_sel not in MONTHS_2027)
+            selected_year = st.selectbox("📆 Year:", YEARS_SUPPORTED, key="mon_view_year")
+            active_month_weeks = get_weeks_for_month_year(view_month, int(selected_year))
+            dynamic_top_week_opts = active_month_weeks + [f"Lahat ng Weeks sa Buwan (1st–{active_month_weeks[-1]})"]
+            if st.session_state.get("mon_view_week") not in dynamic_top_week_opts:
+                st.session_state["mon_view_week"] = active_month_weeks[0]
+            view_week_selection = st.selectbox(
+                f"🗓️ Linggo ({len(active_month_weeks)} Weeks sa {view_month}):",
+                dynamic_top_week_opts,
+                key="mon_view_week",
+                on_change=_sync_from_top_bar,
+            )
+            view_week = view_week_selection if view_week_selection in active_month_weeks else active_month_weeks[0]
+            show_all_weeks_of_month = (view_week_selection not in active_month_weeks)
+            effective_parish_filter, focused_parish_for_sheets = _render_parish_filter_widget()
+    elif _pwr_dev_mode == "Tablet Preview":
+        tf_r1c1, tf_r1c2 = st.columns(2)
+        with tf_r1c1:
+            view_month_sel = st.selectbox("📅 Buwan:", top_month_options, key="mon_view_month", on_change=_sync_from_top_bar)
+            view_month = view_month_sel if view_month_sel in MONTHS_2027 else st.session_state.get("editor_sel_month", "January")
+            show_all_months = (view_month_sel not in MONTHS_2027)
+        with tf_r1c2:
+            selected_year = st.selectbox("📆 Year:", YEARS_SUPPORTED, key="mon_view_year")
+        active_month_weeks = get_weeks_for_month_year(view_month, int(selected_year))
+        dynamic_top_week_opts = active_month_weeks + [f"Lahat ng Weeks sa Buwan (1st–{active_month_weeks[-1]})"]
+        if st.session_state.get("mon_view_week") not in dynamic_top_week_opts:
+            st.session_state["mon_view_week"] = active_month_weeks[0]
+        tf_r2c1, tf_r2c2 = st.columns(2)
+        with tf_r2c1:
+            view_week_selection = st.selectbox(
+                f"🗓️ Linggo ({len(active_month_weeks)} Weeks sa {view_month}):",
+                dynamic_top_week_opts,
+                key="mon_view_week",
+                on_change=_sync_from_top_bar,
+            )
+            view_week = view_week_selection if view_week_selection in active_month_weeks else active_month_weeks[0]
+            show_all_weeks_of_month = (view_week_selection not in active_month_weeks)
+        with tf_r2c2:
+            effective_parish_filter, focused_parish_for_sheets = _render_parish_filter_widget()
+    else:
+        top_f1, top_f2, top_f3, top_f4 = st.columns([1.15, 1.35, 1.65, 0.85])
+        with top_f1:
+            view_month_sel = st.selectbox("📅 Buwan:", top_month_options, key="mon_view_month", on_change=_sync_from_top_bar)
+            view_month = view_month_sel if view_month_sel in MONTHS_2027 else st.session_state.get("editor_sel_month", "January")
+            show_all_months = (view_month_sel not in MONTHS_2027)
+        with top_f4:
+            selected_year = st.selectbox("📆 Year:", YEARS_SUPPORTED, key="mon_view_year")
+        active_month_weeks = get_weeks_for_month_year(view_month, int(selected_year))
+        dynamic_top_week_opts = active_month_weeks + [f"Lahat ng Weeks sa Buwan (1st–{active_month_weeks[-1]})"]
+        if st.session_state.get("mon_view_week") not in dynamic_top_week_opts:
+            st.session_state["mon_view_week"] = active_month_weeks[0]
+        with top_f2:
+            view_week_selection = st.selectbox(
+                f"🗓️ Linggo ({len(active_month_weeks)} Weeks sa {view_month}):",
+                dynamic_top_week_opts,
+                key="mon_view_week",
+                on_change=_sync_from_top_bar,
+            )
+            view_week = view_week_selection if view_week_selection in active_month_weeks else active_month_weeks[0]
+            show_all_weeks_of_month = (view_week_selection not in active_month_weeks)
+        with top_f3:
+            effective_parish_filter, focused_parish_for_sheets = _render_parish_filter_widget()
 
     db_all_init = load_weekly_monitoring_records()
-
-    # DYNAMIC QUICK WEEK SELECTOR (Desktop: Multi-Column Quick Week Buttons | Mobile & Tablet: Clean Week Dropdown)
-    _pwr_dev_mode = get_active_device_view_mode()
-    _is_mob_or_tab = _pwr_dev_mode in ("Mobile Phone Preview", "Tablet Preview")
     parishes_for_badge = PARISH_ORDER if effective_parish_filter == "Lahat ng Parokya" else [p for p in PARISH_ORDER if normalize_parish_match(p, effective_parish_filter)]
     if _is_mob_or_tab:
         _qwk_label_map: Any = {}
@@ -19835,8 +19941,24 @@ def render_weekly_report_page():
                 st.rerun()
 
 
+    # LIVE WEEKLY MONITORING DASHBOARD SUMMARY CARDS (100% Real Data — Submitted, Pending, Verified, Requiring Correction)
+    _wk_kpi_stats = compute_weekly_monitoring_kpi_stats(
+        db_records=db_all_init,
+        parishes=parishes_for_badge,
+        month_name=view_month,
+        active_weeks=active_month_weeks,
+        is_completed_fn=is_week_record_completed,
+        is_no_report_fn=is_record_marked_no_report,
+        is_church_event_fn=is_record_marked_church_event,
+    )
+    render_weekly_monitoring_summary_cards(
+        stats=_wk_kpi_stats,
+        dev_mode=_pwr_dev_mode,
+        scope_label=f"{effective_parish_filter} • {view_month} {selected_year}",
+    )
+
     if is_master:
-        pwr_tabs_list = st.tabs([
+        _pwr_desktop_tabs = [
             f"🏛️ Control & Monitoring Hub ({focused_parish_for_sheets})",
             f"⛪ Liturgical Officers & Preachers ({len(active_month_weeks)} Weeks)",
             "📝 Remarks (Mass / Adal / House Church / Visitors)",
@@ -19844,572 +19966,605 @@ def render_weekly_report_page():
             f"📅 Buong Buwan ng {view_month.upper()} {selected_year} — Monitoring & Summary",
             "🏅 Passing Ministry Areas (≥75% Passing)",
             f"📊 Monthly & Whole-Year Consolidation (Jan–Dec {selected_year})",
-            "🏆 Parish Ministry Performance Report"
-        ])
+            "🏆 Parish Ministry Performance Report",
+        ]
+        _pwr_mobile_tabs = [
+            "🏛️ Control & Monitoring",
+            "⛪ Liturgical Officers",
+            "📝 Remarks",
+            "📊 Attendance Data",
+            "📅 Monthly Summary",
+            "🏅 Passing Areas (≥75%)",
+            "📊 Yearly Consolidation",
+            "🏆 Performance Report",
+        ]
+        pwr_tabs_list, _pwr_mob_active_idx = build_responsive_weekly_tab_router(
+            _pwr_desktop_tabs, _pwr_mobile_tabs, _pwr_dev_mode, key_prefix="pwr_master_sec"
+        )
     else:
-        pwr_tabs_list = st.tabs([
+        _pwr_desktop_tabs = [
             f"📤 Upload & Verification Editor ({my_parish})",
             f"⛪ Liturgical Officers & Preachers ({len(active_month_weeks)} Weeks)",
             "📝 Remarks (Mass / Adal / House Church / Visitors)",
             "📊 Parish Weekly Report Data (Attendance)",
             f"📅 Buong Buwan ng {view_month.upper()} {selected_year} — Monitoring & Summary",
-            "🏅 Passing Ministry Areas (≥75% Passing)"
-        ])
+            "🏅 Passing Ministry Areas (≥75% Passing)",
+        ]
+        _pwr_mobile_tabs = [
+            "📤 Upload & Verify",
+            "⛪ Liturgical Officers",
+            "📝 Remarks",
+            "📊 Attendance Data",
+            "📅 Monthly Summary",
+            "🏅 Passing Areas (≥75%)",
+        ]
+        pwr_tabs_list, _pwr_mob_active_idx = build_responsive_weekly_tab_router(
+            _pwr_desktop_tabs, _pwr_mobile_tabs, _pwr_dev_mode, key_prefix="pwr_parish_sec"
+        )
 
-    with pwr_tabs_list[0]:
-        if is_master:
-            st.info(
-                "🏛️ **Master Admin Monitoring Dashboard:** Ang pag-upload ng Weekly Reports ay para sa mga **Parish Admins (Lipay Norte hanggang Hongkong)**. "
-                "Bilang **Master Admin**, dito mo mamo-monitor ang **Performance Report** at lahat ng **Records** ng bawat Parokya mula sa Google Drive files."
-            )
-            with st.expander("🧹 Master Admin: I-reset Lahat ng Uploaded Records sa 1. Parish Operations & Reports (Walang Galaw sa Census & Sacramental)", expanded=False):
-                st.caption(
-                    "Iki-clear nito ang lahat ng uploaded test records sa **Weekly Report & Monitoring**, **House Visitation / Missionary / Indoctrination**, "
-                    "**Visitors Attendance**, **Inactive Attendance**, at **Devotional Dashboard** pabalik sa malinis na Blanko para sa 2027. "
-                    "**Hindi gagalawin** ang `2. Parish Census & Member Directory`, `3. Sacramental Records & Certificates`, o ang iyong mga Google Drive Links."
+    if _pwr_mob_active_idx is None or _pwr_mob_active_idx == 0:
+        with pwr_tabs_list[0]:
+            if is_master:
+                st.info(
+                    "🏛️ **Master Admin Monitoring Dashboard:** Ang pag-upload ng Weekly Reports ay para sa mga **Parish Admins (Lipay Norte hanggang Hongkong)**. "
+                    "Bilang **Master Admin**, dito mo mamo-monitor ang **Performance Report** at lahat ng **Records** ng bawat Parokya mula sa Google Drive files."
                 )
-                confirm_ops_rst = st.checkbox("Kumpirmahin ang pag-reset ng lahat ng records sa 1. Parish Operations & Reports lamang", key="chk_confirm_reset_all_parish_ops")
-                if st.button(
-                    "🔄 I-reset Ngayon Lahat ng Uploaded Records sa 1. Parish Operations & Reports",
-                    type="primary",
-                    use_container_width=True,
-                    disabled=not confirm_ops_rst,
-                    key="btn_master_reset_all_parish_ops",
-                ):
-                    _, rst_msg = reset_all_parish_operations_and_reports_records(mark_config_flag=True)
-                    st.success(f"✅ {rst_msg}")
-                    time.sleep(0.1)
-                    st.rerun()
-
-        # 🛡️ MASTER ADMIN SUBMISSION SCHEDULE & DEADLINE / OVERRIDE CONTROLLER (SA ITAAS PARA KAY MASTER ADMIN)
-        if is_master:
-            with st.container():
-                with st.expander("🛡️ Master Admin Submission Schedule & Deadline Controller (Auto Sat–Mon Unlock/Lock & No Report Control)", expanded=False):
-                    cur_auto_sched = is_auto_schedule_lock_enabled()
-                    cur_dl_enabled = is_deadline_enforcement_enabled()
-                    st.session_state["master_deadline_lock_toggle"] = cur_dl_enabled
-                    st.session_state["master_auto_sched_toggle"] = cur_auto_sched
-
-                    dl_col_a, dl_col_b = st.columns([1.45, 1.35])
-                    with dl_col_a:
-                        lock_submission_on = st.toggle(
-                            "🔒 Manual Lock / Unlock ng Pasahan (ON = Naka-LOCK ang Upload | OFF = UNLOCKED / Maaaring Mag-upload ang mga Leaders)",
-                            key="master_deadline_lock_toggle",
-                            on_change=_on_master_lock_toggle_clicked
-                        )
-                    with dl_col_b:
-                        _ = st.toggle(
-                            "⏰ Auto Unlock/Lock Schedule (Sabado 12:00 AM Auto-Unlock hanggang Lunes 11:59 PM Midnight Auto-Lock)",
-                            key="master_auto_sched_toggle",
-                            on_change=_on_master_auto_sched_clicked
-                        )
-
-                    if lock_submission_on:
-                        p_ov_currently_allowed = is_parish_week_allowed_by_admin(focused_parish_for_sheets, view_month, view_week)
-                        ov_btn_lbl = (
-                            f"🔒 I-lock Muli ang Upload ({focused_parish_for_sheets})"
-                            if p_ov_currently_allowed
-                            else f"🔓 I-unlock Lang para sa {focused_parish_for_sheets}"
-                        )
-                        if st.button(ov_btn_lbl, use_container_width=True, key="btn_parish_wk_override"):
-                            set_admin_allowed_submission_override(focused_parish_for_sheets, view_month, view_week, not p_ov_currently_allowed)
-                            st.rerun()
-                        st.caption("🔒 **Status: NAKA-LOCK ANG PASAHAN** — Hindi makakapag-upload ang mga Parish Leaders sa `Upload the Image / Excel File Here!` (Auto-unlock tuwing Sabado o kapag in-OFF mo ang Lock).")
-                    else:
-                        st.caption("🔓 **Status: UNLOCKED (Bukas ang Pasahan)** — Maaaring mag-upload ang mga Parish Leaders sa `Upload the Image / Excel File Here!` (Auto-lock pagsapit ng Lunes 11:59 PM Midnight).")
-
-                    st.markdown("---")
-                    st.markdown("##### 📌 Master Admin `(No Report)` Controller (Piliin kung aling Parokya, Buwan, at Linggo ang Lalagyan ng `No Report`)")
-                    nr_c1, nr_c2, nr_c3 = st.columns([1.35, 1.0, 1.0])
-                    nr_parish_opts = PARISH_ORDER + ["LAHAT NG PAROKYA NA WALANG PASA (All Unsubmitted)"]
-                    if "nr_ctrl_parish" not in st.session_state or st.session_state["nr_ctrl_parish"] not in nr_parish_opts:
-                        st.session_state["nr_ctrl_parish"] = focused_parish_for_sheets if focused_parish_for_sheets in PARISH_ORDER else PARISH_ORDER[0]
-                    if "nr_ctrl_month" not in st.session_state or st.session_state["nr_ctrl_month"] not in MONTHS_2027:
-                        st.session_state["nr_ctrl_month"] = view_month
-                    with nr_c1:
-                        nr_target_parish = st.selectbox("🏛️ Parokya na Lalagyan ng No Report:", nr_parish_opts, key="nr_ctrl_parish")
-                    with nr_c2:
-                        nr_target_month = st.selectbox("📅 Buwan:", MONTHS_2027, key="nr_ctrl_month")
-                    nr_valid_weeks = get_weeks_for_month_year(nr_target_month, int(selected_year))
-                    if "nr_ctrl_week" not in st.session_state or st.session_state["nr_ctrl_week"] not in nr_valid_weeks:
-                        st.session_state["nr_ctrl_week"] = view_week if view_week in nr_valid_weeks else nr_valid_weeks[0]
-                    with nr_c3:
-                        nr_target_week = st.selectbox("🗓️ Linggo (Week):", nr_valid_weeks, key="nr_ctrl_week")
-
-                    nr_btn_1, nr_btn_2 = st.columns(2)
-                    with nr_btn_1:
-                        if st.button(f"❌ Lagyan ng '(No Report)' ({nr_target_parish} • {nr_target_month} {nr_target_week})", type="primary", use_container_width=True, key="btn_apply_no_report"):
-                            if "LAHAT NG PAROKYA" in nr_target_parish:
-                                for p_item_nr in PARISH_ORDER:
-                                    set_parish_no_report_status(p_item_nr, nr_target_month, nr_target_week, int(selected_year), mark_no_report=True, force_overwrite=False)
-                            else:
-                                set_parish_no_report_status(nr_target_parish, nr_target_month, nr_target_week, int(selected_year), mark_no_report=True, force_overwrite=True)
-                                st.session_state["_next_editor_parish"] = nr_target_parish
-                            st.session_state["_next_mon_view_month"] = nr_target_month
-                            st.session_state["_next_mon_view_week"] = nr_target_week
-                            st.success(f"✅ Nalagyan na ng '(No Report)' ang {nr_target_parish} para sa {nr_target_month} {selected_year} ({nr_target_week})!")
-                            time.sleep(0.1)
-                            st.rerun()
-                    with nr_btn_2:
-                        if st.button(f"♻️ Alisin ang '(No Report)' ({nr_target_parish} • {nr_target_month} {nr_target_week})", use_container_width=True, key="btn_clear_no_report"):
-                            if "LAHAT NG PAROKYA" in nr_target_parish:
-                                for p_item_nr in PARISH_ORDER:
-                                    set_parish_no_report_status(p_item_nr, nr_target_month, nr_target_week, int(selected_year), mark_no_report=False)
-                            else:
-                                set_parish_no_report_status(nr_target_parish, nr_target_month, nr_target_week, int(selected_year), mark_no_report=False)
-                                st.session_state["_next_editor_parish"] = nr_target_parish
-                            st.session_state["_next_mon_view_month"] = nr_target_month
-                            st.session_state["_next_mon_view_week"] = nr_target_week
-                            st.success(f"♻️ Inalis na ang '(No Report)' sa {nr_target_parish} para sa {nr_target_month} {selected_year} ({nr_target_week})!")
-                            time.sleep(0.1)
-                            st.rerun()
-
-                    marked_nr_parishes = [
-                        p_m.replace("PARISH", "").strip()
-                        for p_m in PARISH_ORDER
-                        if is_record_marked_no_report(db_all_init.get(f"{p_m.upper()}__{nr_target_month.upper()}__{nr_target_week}", {}))
-                    ]
-                    if marked_nr_parishes:
-                        joined_nr_p = ", ".join(marked_nr_parishes)
-                        st.caption(f"📋 **Kasalukuyang may `(No Report)` sa {nr_target_month} ({nr_target_week}):** `{joined_nr_p}`")
-
-                    st.markdown("---")
-                    st.markdown("##### 🏛️ Master Admin `(Church Event)` Controller (Awtomatikong Binabawasan ng `-1 Week` ang `# OF WEEKS` sa Report Computation)")
-                    st.caption("Kapag may **Church Event** sa isang Parokya (o sa Lahat ng Parokya) sa partikular na Buwan at Linggo, lagyan ito ng **`(Church Event)`** dito. Awtomatikong hindi na ito isasama sa required report at **babawasan ng 1 week (`-1 Week`)** ang `# OF WEEKS` sa buwang iyon.")
-                    ev_c1, ev_c2, ev_c3, ev_c4 = st.columns([1.3, 0.9, 0.9, 1.2])
-                    ev_parish_opts = PARISH_ORDER + ["LAHAT NG PAROKYA (All 10 Parishes)"]
-                    if "ev_ctrl_parish" not in st.session_state or st.session_state["ev_ctrl_parish"] not in ev_parish_opts:
-                        st.session_state["ev_ctrl_parish"] = focused_parish_for_sheets if focused_parish_for_sheets in PARISH_ORDER else "LAHAT NG PAROKYA (All 10 Parishes)"
-                    if "ev_ctrl_month" not in st.session_state or st.session_state["ev_ctrl_month"] not in MONTHS_2027:
-                        st.session_state["ev_ctrl_month"] = view_month
-                    with ev_c1:
-                        ev_target_parish = st.selectbox("🏛️ Parokya na May Church Event:", ev_parish_opts, key="ev_ctrl_parish")
-                    with ev_c2:
-                        ev_target_month = st.selectbox("📅 Buwan ng Event:", MONTHS_2027, key="ev_ctrl_month")
-                    ev_valid_weeks = get_weeks_for_month_year(ev_target_month, int(selected_year))
-                    if "ev_ctrl_week" not in st.session_state or st.session_state["ev_ctrl_week"] not in ev_valid_weeks:
-                        st.session_state["ev_ctrl_week"] = view_week if view_week in ev_valid_weeks else ev_valid_weeks[0]
-                    with ev_c3:
-                        ev_target_week = st.selectbox("🗓️ Linggo ng Event:", ev_valid_weeks, key="ev_ctrl_week")
-                    with ev_c4:
-                        ev_title_input = st.text_input("🏷️ Pangalan ng Church Event:", value="Church Event", key="ev_ctrl_title")
-
-                    ev_btn_1, ev_btn_2 = st.columns(2)
-                    with ev_btn_1:
-                        if st.button(f"🏛️ Lagyan ng '(Church Event)' & Bawasan ng 1 Week ({ev_target_parish} • {ev_target_month} {ev_target_week})", type="primary", use_container_width=True, key="btn_apply_church_event"):
-                            if "LAHAT NG PAROKYA" in ev_target_parish:
-                                for p_item_ev in PARISH_ORDER:
-                                    set_parish_church_event_status(p_item_ev, ev_target_month, ev_target_week, int(selected_year), mark_church_event=True, event_title=ev_title_input)
-                            else:
-                                set_parish_church_event_status(ev_target_parish, ev_target_month, ev_target_week, int(selected_year), mark_church_event=True, event_title=ev_title_input)
-                                st.session_state["_next_editor_parish"] = ev_target_parish
-                            st.session_state["_next_mon_view_month"] = ev_target_month
-                            st.session_state["_next_mon_view_week"] = ev_target_week
-                            st.success(f"🏛️ Nalagyan na ng '(Church Event: {ev_title_input})' ang {ev_target_parish} para sa {ev_target_month} {selected_year} ({ev_target_week}) at awtomatikong binawasan ng 1 week ang # OF WEEKS!")
-                            time.sleep(0.1)
-                            st.rerun()
-                    with ev_btn_2:
-                        if st.button(f"♻️ Alisin ang '(Church Event)' & Ibalik ang Week Count ({ev_target_parish} • {ev_target_month} {ev_target_week})", use_container_width=True, key="btn_clear_church_event"):
-                            if "LAHAT NG PAROKYA" in ev_target_parish:
-                                for p_item_ev in PARISH_ORDER:
-                                    set_parish_church_event_status(p_item_ev, ev_target_month, ev_target_week, int(selected_year), mark_church_event=False)
-                            else:
-                                set_parish_church_event_status(ev_target_parish, ev_target_month, ev_target_week, int(selected_year), mark_church_event=False)
-                                st.session_state["_next_editor_parish"] = ev_target_parish
-                            st.session_state["_next_mon_view_month"] = ev_target_month
-                            st.session_state["_next_mon_view_week"] = ev_target_week
-                            st.success(f"♻️ Inalis na ang '(Church Event)' sa {ev_target_parish} para sa {ev_target_month} {selected_year} ({ev_target_week}) at naibalik na ang # OF WEEKS!")
-                            time.sleep(0.1)
-                            st.rerun()
-
-                    marked_ev_parishes = [
-                        f"{p_m.replace('PARISH', '').strip()} (# OF WEEKS: {get_effective_reporting_weeks_count_for_parish_month(p_m, ev_target_month, int(selected_year), db_all_init)}/{len(ev_valid_weeks)})"
-                        for p_m in PARISH_ORDER
-                        if is_record_marked_church_event(db_all_init.get(f"{p_m.upper()}__{ev_target_month.upper()}__{ev_target_week}", {}))
-                    ]
-                    if marked_ev_parishes:
-                        st.info(f"🏛️ **Kasalukuyang may `(Church Event)` sa {ev_target_month} ({ev_target_week}):** `{', '.join(marked_ev_parishes)}`")
-
-                with st.expander("🔗 Master Admin: I-update ang mga Google Drive File Links para sa Weekly Report & Consolidation Excel", expanded=False):
-                    st.caption("Habang inaayos mo ang mga Excel files sa Google Drive, dito mo maaaring palitan o i-update ang mga Google Drive links para sa **Master Consolidation Excel (`CTG_PWR_2027_CONSOLIDATION.xlsx`)**, **Weekly Report Master Folder**, **Parish Upload Folder**, o partikular na **Weekly Report Excel File**. Kapag nag-adjust ka sa Google Drive, pindutin ang **Pull & Sync** upang agad na makita ng bawat Parish Leader.")
-                    lnk_u1, lnk_u2, lnk_u3 = st.columns(3)
-                    with lnk_u1:
-                        in_pwr_cons_url = st.text_input(
-                            "📊 Master Consolidation Excel Link (Jan–Dec 2027):",
-                            value=load_saved_pwr_consolidation_url(),
-                            key="adm_upd_pwr_cons_url"
-                        ).strip()
-                    with lnk_u2:
-                        in_wk_folder_url = st.text_input(
-                            "📁 2027 Weekly Report Master Folder Link:",
-                            value=st.session_state.custom_secrets.get("WEEKLY_REPORT_FOLDER_URL", ACTIVE_WEEKLY_FOLDER_URL),
-                            key="adm_upd_wk_folder_url"
-                        ).strip()
-                    with lnk_u3:
-                        in_up_folder_url = st.text_input(
-                            "📤 Parish Upload Folder Link (Upload Here!):",
-                            value=st.session_state.custom_secrets.get("PARISH_UPLOAD_FOLDER_URL", ACTIVE_PARISH_UPLOAD_URL),
-                            key="adm_upd_parish_up_url"
-                        ).strip()
-
-                    lu_b1, lu_b2 = st.columns(2)
-                    with lu_b1:
-                        if st.button("💾 I-save ang mga Bagong Google Drive Links & I-update ang App", type="primary", use_container_width=True, key="btn_save_adm_wk_links"):
-                            st.session_state.custom_secrets["PWR_2027_CONSOLIDATION_URL"] = in_pwr_cons_url
-                            st.session_state.custom_secrets["WEEKLY_REPORT_FOLDER_URL"] = in_wk_folder_url
-                            st.session_state.custom_secrets["PARISH_UPLOAD_FOLDER_URL"] = in_up_folder_url
-                            save_cloud_url_config(
-                                weekly_folder_url=in_wk_folder_url,
-                                parish_upload_url=in_up_folder_url,
-                                pwr_consolidation_url=in_pwr_cons_url
-                            )
-                            if in_pwr_cons_url:
-                                add_link_to_drive_registry(
-                                    "CTG_PWR_2027_CONSOLIDATION.xlsx (Active Master Consolidation)",
-                                    "Master Weekly Report Excel (PWR)",
-                                    "All Months",
-                                    "All Weeks",
-                                    "Lahat ng Parokya (Master)",
-                                    in_pwr_cons_url
-                                )
-                            st.cache_data.clear()
-                            st.success("✅ Matagumpay na na-update ang mga Google Drive Links para sa Weekly Report at Consolidation!")
-                            time.sleep(0.1)
-                            st.rerun()
-                    with lu_b2:
-                        if st.button("🔄 I-pull at I-sync sa App ang mga In-adjust na Data Mula sa Google Drive", use_container_width=True, key="btn_pull_adm_wk_drive"):
-                            with st.spinner("Binabasa ang pinakabagong datos mula sa Google Drive Excel..."):
-                                _, msg_p = pull_and_sync_pwr_2027_consolidation_from_drive_to_app(int(selected_year))
-                                _, msg_f = sync_weekly_reports_from_google_drive_folder(in_wk_folder_url or ACTIVE_WEEKLY_FOLDER_URL, view_month, view_week)
-                                st.cache_data.clear()
-                                st.success(f"✅ {msg_p} | {msg_f}")
-                                time.sleep(0.1)
-                                st.rerun()
-
-                    # Edit or replace any saved Weekly Report link in-place
-                    reg_all_wk = load_saved_drive_links_registry()
-                    if reg_all_wk:
-                        st.markdown("###### ✏️ I-edit o Palitan ang Naka-save na Google Drive File Link sa Registry")
-                        reg_labels = [f"#{i+1}: {it.get('label')} ({it.get('month', 'All')} - {it.get('week', 'All')})" for i, it in enumerate(reg_all_wk)]
-                        sel_reg_idx = st.selectbox("Piliin ang Link na I-a-update:", range(len(reg_all_wk)), format_func=lambda idx: reg_labels[idx], key="adm_edit_reg_idx")
-                        sel_reg_item = reg_all_wk[sel_reg_idx]
-                        er_c1, er_c2, er_c3 = st.columns([1.3, 1.9, 0.8])
-                        with er_c1:
-                            new_reg_lbl = st.text_input("Label ng File:", value=str(sel_reg_item.get("label", "")), key="adm_edit_reg_lbl").strip()
-                        with er_c2:
-                            new_reg_url = st.text_input("Bagong Google Drive Link URL:", value=str(sel_reg_item.get("url", "")), key="adm_edit_reg_url").strip()
-                        with er_c3:
-                            st.write("")
-                            if st.button("💾 Update Link", use_container_width=True, key="btn_adm_upd_reg_item"):
-                                reg_all_wk[sel_reg_idx]["label"] = new_reg_lbl or sel_reg_item.get("label", "")
-                                reg_all_wk[sel_reg_idx]["url"] = new_reg_url
-                                reg_all_wk[sel_reg_idx]["added_at"] = get_philippine_datetime_str()
-                                save_drive_links_registry(reg_all_wk)
-                                st.cache_data.clear()
-                                st.success("✅ Na-update na ang Google Drive link sa listahan!")
-                                time.sleep(0.1)
-                                st.rerun()
-        if not is_master:
-            col_up_left, col_up_right = st.columns([1.15, 1.55])
-            with col_up_left:
-                st.markdown("### 📤 1. Upload the Image / Excel File Here!")
-                st.caption("I-upload ang larawan (screenshot/picture) o Excel file ng inyong Weekly Report. Ang deadline ng submission ay tuwing **Monday Midnight (11:59 PM PH Time)**.")
-
-                c_m, c_w = st.columns(2)
-                with c_m:
-                    sel_month = st.selectbox(
-                        "Buwan ng Report (2027):",
-                        MONTHS_2027,
-                        key="up_sel_month",
-                        on_change=_sync_from_upload_bar
+                with st.expander("🧹 Master Admin: I-reset Lahat ng Uploaded Records sa 1. Parish Operations & Reports (Walang Galaw sa Census & Sacramental)", expanded=False):
+                    st.caption(
+                        "Iki-clear nito ang lahat ng uploaded test records sa **Weekly Report & Monitoring**, **House Visitation / Missionary / Indoctrination**, "
+                        "**Visitors Attendance**, **Inactive Attendance**, at **Devotional Dashboard** pabalik sa malinis na Blanko para sa 2027. "
+                        "**Hindi gagalawin** ang `2. Parish Census & Member Directory`, `3. Sacramental Records & Certificates`, o ang iyong mga Google Drive Links."
                     )
-                up_month_weeks = get_weeks_for_month_year(sel_month, int(selected_year))
-                if st.session_state.get("up_sel_week") not in up_month_weeks:
-                    st.session_state["up_sel_week"] = up_month_weeks[0]
-                with c_w:
-                    sel_week = st.selectbox(
-                        f"Linggo ng Report ({len(up_month_weeks)} Weeks sa {sel_month}):",
-                        up_month_weeks,
-                        key="up_sel_week",
-                        on_change=_sync_from_upload_bar
-                    )
-
-                parish_opts_up = [my_parish]
-                if st.session_state.get("up_sel_parish") not in parish_opts_up:
-                    st.session_state["up_sel_parish"] = parish_opts_up[0]
-                target_parish = st.selectbox(
-                    "Parokya na Nag-report:",
-                    parish_opts_up,
-                    key="up_sel_parish",
-                    on_change=_sync_from_upload_bar
-                )
-
-                up_dl_info = evaluate_reporting_deadline(sel_month, sel_week, int(selected_year), parish_name=target_parish)
-                existing_up_rec = db_all_init.get(f"{target_parish.upper()}__{sel_month.upper()}__{sel_week}", {})
-                _ = is_week_record_completed(existing_up_rec)
-                is_marked_nr_up = is_record_marked_no_report(existing_up_rec)
-                is_marked_ev_up = is_record_marked_church_event(existing_up_rec)
-                is_up_locked = bool(up_dl_info["is_past_deadline"]) or is_marked_ev_up
-                if is_marked_ev_up:
-                    ev_t_up = str(existing_up_rec.get("church_event_title") or "Church Event")
-                    eff_w_up = get_effective_reporting_weeks_count_for_parish_month(target_parish, sel_month, int(selected_year), db_all_init)
-                    st.info(
-                        f"🏛️ **(Church Event: {ev_t_up}) — Ang {target_parish} para sa {sel_month} {selected_year} ({sel_week}, Sabado: `{up_dl_info['saturday_date_str']}`) ay nakatala bilang Church Event.** "
-                        f"Hindi na ito kasama sa regular na Weekly Report at awtomatikong binawasan na ng 1 week ang `# OF WEEKS` (`{eff_w_up} Weeks` para sa {sel_month})."
-                    )
-                elif is_marked_nr_up:
-                    st.error(
-                        f"⛔ **(No Report) — Ang {target_parish} para sa {sel_month} {selected_year} ({sel_week}, Petsa ng Sabado: `{up_dl_info['saturday_date_str']}`) ay naka-marka bilang `(No Report)`.** "
-                        f"Ang opisyal na araw ng pasahan ay tuwing **Sabado (Saturday)** hanggang **Lunes ng Hatinggabi (`{up_dl_info['monday_deadline_str']}`)**."
-                    )
-                else:
-                    st.info(
-                        f"📅 **Paalala sa Araw ng Pasahan at Deadline ng Weekly Report ({target_parish} — {sel_month} {selected_year}, {sel_week} | Sabado: `{up_dl_info['saturday_date_str']}`):** "
-                        f"Ang pasahan ng Weekly Report ay nagbubukas tuwing **Sabado (Saturday)** at nagtatapos tuwing **Lunes ng Hatinggabi (Monday Midnight — `{up_dl_info['monday_deadline_str']}`)**. "
-                        f"Mangyaring mag-submit sa araw ng pasahan bago sumapit ang deadline."
-                    )
-
-                auto_up_date = get_week_date_for_month_year(sel_month, sel_week, int(selected_year))
-                with st.form("weekly_report_upload_form"):
-                    rep_date_input = st.text_input("Petsa ng Sabado / Pagsamba (MM/DD/YY):", value=auto_up_date, disabled=is_up_locked, key=f"up_rep_date_{target_parish}_{sel_month}_{sel_week}")
-                    uploaded_rep = st.file_uploader(
-                        "📸 Pumili ng Weekly Report Image (.jpg, .png) o Excel (.xlsx):",
-                        type=["jpg", "jpeg", "png", "xlsx"],
-                        disabled=is_up_locked
-                    )
-                    up_hv = str(existing_up_rec.get("house_visitation", "0"))
-                    up_mw = str(existing_up_rec.get("missionary_work", "0"))
-                    up_ind = str(existing_up_rec.get("indoctrination", "0"))
-                    extra_remarks: Any = ""
-
-                    submit_up = st.form_submit_button(
-                        "🔒 Sarado ang Pasahan (Naka-ON ang Deadline Lock)" if is_up_locked else "🚀 I-upload sa Google Drive & I-type sa Parish Weekly Report",
+                    confirm_ops_rst = st.checkbox("Kumpirmahin ang pag-reset ng lahat ng records sa 1. Parish Operations & Reports lamang", key="chk_confirm_reset_all_parish_ops")
+                    if st.button(
+                        "🔄 I-reset Ngayon Lahat ng Uploaded Records sa 1. Parish Operations & Reports",
                         type="primary",
                         use_container_width=True,
-                        disabled=is_up_locked
+                        disabled=not confirm_ops_rst,
+                        key="btn_master_reset_all_parish_ops",
+                    ):
+                        _, rst_msg = reset_all_parish_operations_and_reports_records(mark_config_flag=True)
+                        st.success(f"✅ {rst_msg}")
+                        time.sleep(0.1)
+                        st.rerun()
+
+            # 🛡️ MASTER ADMIN SUBMISSION SCHEDULE & DEADLINE / OVERRIDE CONTROLLER (SA ITAAS PARA KAY MASTER ADMIN)
+            if is_master:
+                with st.container():
+                    with st.expander("🛡️ Master Admin Submission Schedule & Deadline Controller (Auto Sat–Mon Unlock/Lock & No Report Control)", expanded=False):
+                        cur_auto_sched = is_auto_schedule_lock_enabled()
+                        cur_dl_enabled = is_deadline_enforcement_enabled()
+                        st.session_state["master_deadline_lock_toggle"] = cur_dl_enabled
+                        st.session_state["master_auto_sched_toggle"] = cur_auto_sched
+
+                        dl_col_a, dl_col_b = st.columns([1.45, 1.35])
+                        with dl_col_a:
+                            lock_submission_on = st.toggle(
+                                "🔒 Manual Lock / Unlock ng Pasahan (ON = Naka-LOCK ang Upload | OFF = UNLOCKED / Maaaring Mag-upload ang mga Leaders)",
+                                key="master_deadline_lock_toggle",
+                                on_change=_on_master_lock_toggle_clicked
+                            )
+                        with dl_col_b:
+                            _ = st.toggle(
+                                "⏰ Auto Unlock/Lock Schedule (Sabado 12:00 AM Auto-Unlock hanggang Lunes 11:59 PM Midnight Auto-Lock)",
+                                key="master_auto_sched_toggle",
+                                on_change=_on_master_auto_sched_clicked
+                            )
+
+                        if lock_submission_on:
+                            p_ov_currently_allowed = is_parish_week_allowed_by_admin(focused_parish_for_sheets, view_month, view_week)
+                            ov_btn_lbl = (
+                                f"🔒 I-lock Muli ang Upload ({focused_parish_for_sheets})"
+                                if p_ov_currently_allowed
+                                else f"🔓 I-unlock Lang para sa {focused_parish_for_sheets}"
+                            )
+                            if st.button(ov_btn_lbl, use_container_width=True, key="btn_parish_wk_override"):
+                                set_admin_allowed_submission_override(focused_parish_for_sheets, view_month, view_week, not p_ov_currently_allowed)
+                                st.rerun()
+                            st.caption("🔒 **Status: NAKA-LOCK ANG PASAHAN** — Hindi makakapag-upload ang mga Parish Leaders sa `Upload the Image / Excel File Here!` (Auto-unlock tuwing Sabado o kapag in-OFF mo ang Lock).")
+                        else:
+                            st.caption("🔓 **Status: UNLOCKED (Bukas ang Pasahan)** — Maaaring mag-upload ang mga Parish Leaders sa `Upload the Image / Excel File Here!` (Auto-lock pagsapit ng Lunes 11:59 PM Midnight).")
+
+                        st.markdown("---")
+                        st.markdown("##### 📌 Master Admin `(No Report)` Controller (Piliin kung aling Parokya, Buwan, at Linggo ang Lalagyan ng `No Report`)")
+                        nr_c1, nr_c2, nr_c3 = st.columns([1.35, 1.0, 1.0])
+                        nr_parish_opts = PARISH_ORDER + ["LAHAT NG PAROKYA NA WALANG PASA (All Unsubmitted)"]
+                        if "nr_ctrl_parish" not in st.session_state or st.session_state["nr_ctrl_parish"] not in nr_parish_opts:
+                            st.session_state["nr_ctrl_parish"] = focused_parish_for_sheets if focused_parish_for_sheets in PARISH_ORDER else PARISH_ORDER[0]
+                        if "nr_ctrl_month" not in st.session_state or st.session_state["nr_ctrl_month"] not in MONTHS_2027:
+                            st.session_state["nr_ctrl_month"] = view_month
+                        with nr_c1:
+                            nr_target_parish = st.selectbox("🏛️ Parokya na Lalagyan ng No Report:", nr_parish_opts, key="nr_ctrl_parish")
+                        with nr_c2:
+                            nr_target_month = st.selectbox("📅 Buwan:", MONTHS_2027, key="nr_ctrl_month")
+                        nr_valid_weeks = get_weeks_for_month_year(nr_target_month, int(selected_year))
+                        if "nr_ctrl_week" not in st.session_state or st.session_state["nr_ctrl_week"] not in nr_valid_weeks:
+                            st.session_state["nr_ctrl_week"] = view_week if view_week in nr_valid_weeks else nr_valid_weeks[0]
+                        with nr_c3:
+                            nr_target_week = st.selectbox("🗓️ Linggo (Week):", nr_valid_weeks, key="nr_ctrl_week")
+
+                        nr_btn_1, nr_btn_2 = st.columns(2)
+                        with nr_btn_1:
+                            if st.button(f"❌ Lagyan ng '(No Report)' ({nr_target_parish} • {nr_target_month} {nr_target_week})", type="primary", use_container_width=True, key="btn_apply_no_report"):
+                                if "LAHAT NG PAROKYA" in nr_target_parish:
+                                    for p_item_nr in PARISH_ORDER:
+                                        set_parish_no_report_status(p_item_nr, nr_target_month, nr_target_week, int(selected_year), mark_no_report=True, force_overwrite=False)
+                                else:
+                                    set_parish_no_report_status(nr_target_parish, nr_target_month, nr_target_week, int(selected_year), mark_no_report=True, force_overwrite=True)
+                                    st.session_state["_next_editor_parish"] = nr_target_parish
+                                st.session_state["_next_mon_view_month"] = nr_target_month
+                                st.session_state["_next_mon_view_week"] = nr_target_week
+                                st.success(f"✅ Nalagyan na ng '(No Report)' ang {nr_target_parish} para sa {nr_target_month} {selected_year} ({nr_target_week})!")
+                                time.sleep(0.1)
+                                st.rerun()
+                        with nr_btn_2:
+                            if st.button(f"♻️ Alisin ang '(No Report)' ({nr_target_parish} • {nr_target_month} {nr_target_week})", use_container_width=True, key="btn_clear_no_report"):
+                                if "LAHAT NG PAROKYA" in nr_target_parish:
+                                    for p_item_nr in PARISH_ORDER:
+                                        set_parish_no_report_status(p_item_nr, nr_target_month, nr_target_week, int(selected_year), mark_no_report=False)
+                                else:
+                                    set_parish_no_report_status(nr_target_parish, nr_target_month, nr_target_week, int(selected_year), mark_no_report=False)
+                                    st.session_state["_next_editor_parish"] = nr_target_parish
+                                st.session_state["_next_mon_view_month"] = nr_target_month
+                                st.session_state["_next_mon_view_week"] = nr_target_week
+                                st.success(f"♻️ Inalis na ang '(No Report)' sa {nr_target_parish} para sa {nr_target_month} {selected_year} ({nr_target_week})!")
+                                time.sleep(0.1)
+                                st.rerun()
+
+                        marked_nr_parishes = [
+                            p_m.replace("PARISH", "").strip()
+                            for p_m in PARISH_ORDER
+                            if is_record_marked_no_report(db_all_init.get(f"{p_m.upper()}__{nr_target_month.upper()}__{nr_target_week}", {}))
+                        ]
+                        if marked_nr_parishes:
+                            joined_nr_p = ", ".join(marked_nr_parishes)
+                            st.caption(f"📋 **Kasalukuyang may `(No Report)` sa {nr_target_month} ({nr_target_week}):** `{joined_nr_p}`")
+
+                        st.markdown("---")
+                        st.markdown("##### 🏛️ Master Admin `(Church Event)` Controller (Awtomatikong Binabawasan ng `-1 Week` ang `# OF WEEKS` sa Report Computation)")
+                        st.caption("Kapag may **Church Event** sa isang Parokya (o sa Lahat ng Parokya) sa partikular na Buwan at Linggo, lagyan ito ng **`(Church Event)`** dito. Awtomatikong hindi na ito isasama sa required report at **babawasan ng 1 week (`-1 Week`)** ang `# OF WEEKS` sa buwang iyon.")
+                        ev_c1, ev_c2, ev_c3, ev_c4 = st.columns([1.3, 0.9, 0.9, 1.2])
+                        ev_parish_opts = PARISH_ORDER + ["LAHAT NG PAROKYA (All 10 Parishes)"]
+                        if "ev_ctrl_parish" not in st.session_state or st.session_state["ev_ctrl_parish"] not in ev_parish_opts:
+                            st.session_state["ev_ctrl_parish"] = focused_parish_for_sheets if focused_parish_for_sheets in PARISH_ORDER else "LAHAT NG PAROKYA (All 10 Parishes)"
+                        if "ev_ctrl_month" not in st.session_state or st.session_state["ev_ctrl_month"] not in MONTHS_2027:
+                            st.session_state["ev_ctrl_month"] = view_month
+                        with ev_c1:
+                            ev_target_parish = st.selectbox("🏛️ Parokya na May Church Event:", ev_parish_opts, key="ev_ctrl_parish")
+                        with ev_c2:
+                            ev_target_month = st.selectbox("📅 Buwan ng Event:", MONTHS_2027, key="ev_ctrl_month")
+                        ev_valid_weeks = get_weeks_for_month_year(ev_target_month, int(selected_year))
+                        if "ev_ctrl_week" not in st.session_state or st.session_state["ev_ctrl_week"] not in ev_valid_weeks:
+                            st.session_state["ev_ctrl_week"] = view_week if view_week in ev_valid_weeks else ev_valid_weeks[0]
+                        with ev_c3:
+                            ev_target_week = st.selectbox("🗓️ Linggo ng Event:", ev_valid_weeks, key="ev_ctrl_week")
+                        with ev_c4:
+                            ev_title_input = st.text_input("🏷️ Pangalan ng Church Event:", value="Church Event", key="ev_ctrl_title")
+
+                        ev_btn_1, ev_btn_2 = st.columns(2)
+                        with ev_btn_1:
+                            if st.button(f"🏛️ Lagyan ng '(Church Event)' & Bawasan ng 1 Week ({ev_target_parish} • {ev_target_month} {ev_target_week})", type="primary", use_container_width=True, key="btn_apply_church_event"):
+                                if "LAHAT NG PAROKYA" in ev_target_parish:
+                                    for p_item_ev in PARISH_ORDER:
+                                        set_parish_church_event_status(p_item_ev, ev_target_month, ev_target_week, int(selected_year), mark_church_event=True, event_title=ev_title_input)
+                                else:
+                                    set_parish_church_event_status(ev_target_parish, ev_target_month, ev_target_week, int(selected_year), mark_church_event=True, event_title=ev_title_input)
+                                    st.session_state["_next_editor_parish"] = ev_target_parish
+                                st.session_state["_next_mon_view_month"] = ev_target_month
+                                st.session_state["_next_mon_view_week"] = ev_target_week
+                                st.success(f"🏛️ Nalagyan na ng '(Church Event: {ev_title_input})' ang {ev_target_parish} para sa {ev_target_month} {selected_year} ({ev_target_week}) at awtomatikong binawasan ng 1 week ang # OF WEEKS!")
+                                time.sleep(0.1)
+                                st.rerun()
+                        with ev_btn_2:
+                            if st.button(f"♻️ Alisin ang '(Church Event)' & Ibalik ang Week Count ({ev_target_parish} • {ev_target_month} {ev_target_week})", use_container_width=True, key="btn_clear_church_event"):
+                                if "LAHAT NG PAROKYA" in ev_target_parish:
+                                    for p_item_ev in PARISH_ORDER:
+                                        set_parish_church_event_status(p_item_ev, ev_target_month, ev_target_week, int(selected_year), mark_church_event=False)
+                                else:
+                                    set_parish_church_event_status(ev_target_parish, ev_target_month, ev_target_week, int(selected_year), mark_church_event=False)
+                                    st.session_state["_next_editor_parish"] = ev_target_parish
+                                st.session_state["_next_mon_view_month"] = ev_target_month
+                                st.session_state["_next_mon_view_week"] = ev_target_week
+                                st.success(f"♻️ Inalis na ang '(Church Event)' sa {ev_target_parish} para sa {ev_target_month} {selected_year} ({ev_target_week}) at naibalik na ang # OF WEEKS!")
+                                time.sleep(0.1)
+                                st.rerun()
+
+                        marked_ev_parishes = [
+                            f"{p_m.replace('PARISH', '').strip()} (# OF WEEKS: {get_effective_reporting_weeks_count_for_parish_month(p_m, ev_target_month, int(selected_year), db_all_init)}/{len(ev_valid_weeks)})"
+                            for p_m in PARISH_ORDER
+                            if is_record_marked_church_event(db_all_init.get(f"{p_m.upper()}__{ev_target_month.upper()}__{ev_target_week}", {}))
+                        ]
+                        if marked_ev_parishes:
+                            st.info(f"🏛️ **Kasalukuyang may `(Church Event)` sa {ev_target_month} ({ev_target_week}):** `{', '.join(marked_ev_parishes)}`")
+
+                    with st.expander("🔗 Master Admin: I-update ang mga Google Drive File Links para sa Weekly Report & Consolidation Excel", expanded=False):
+                        st.caption("Habang inaayos mo ang mga Excel files sa Google Drive, dito mo maaaring palitan o i-update ang mga Google Drive links para sa **Master Consolidation Excel (`CTG_PWR_2027_CONSOLIDATION.xlsx`)**, **Weekly Report Master Folder**, **Parish Upload Folder**, o partikular na **Weekly Report Excel File**. Kapag nag-adjust ka sa Google Drive, pindutin ang **Pull & Sync** upang agad na makita ng bawat Parish Leader.")
+                        lnk_u1, lnk_u2, lnk_u3 = st.columns(3)
+                        with lnk_u1:
+                            in_pwr_cons_url = st.text_input(
+                                "📊 Master Consolidation Excel Link (Jan–Dec 2027):",
+                                value=load_saved_pwr_consolidation_url(),
+                                key="adm_upd_pwr_cons_url"
+                            ).strip()
+                        with lnk_u2:
+                            in_wk_folder_url = st.text_input(
+                                "📁 2027 Weekly Report Master Folder Link:",
+                                value=st.session_state.custom_secrets.get("WEEKLY_REPORT_FOLDER_URL", ACTIVE_WEEKLY_FOLDER_URL),
+                                key="adm_upd_wk_folder_url"
+                            ).strip()
+                        with lnk_u3:
+                            in_up_folder_url = st.text_input(
+                                "📤 Parish Upload Folder Link (Upload Here!):",
+                                value=st.session_state.custom_secrets.get("PARISH_UPLOAD_FOLDER_URL", ACTIVE_PARISH_UPLOAD_URL),
+                                key="adm_upd_parish_up_url"
+                            ).strip()
+
+                        lu_b1, lu_b2 = st.columns(2)
+                        with lu_b1:
+                            if st.button("💾 I-save ang mga Bagong Google Drive Links & I-update ang App", type="primary", use_container_width=True, key="btn_save_adm_wk_links"):
+                                st.session_state.custom_secrets["PWR_2027_CONSOLIDATION_URL"] = in_pwr_cons_url
+                                st.session_state.custom_secrets["WEEKLY_REPORT_FOLDER_URL"] = in_wk_folder_url
+                                st.session_state.custom_secrets["PARISH_UPLOAD_FOLDER_URL"] = in_up_folder_url
+                                save_cloud_url_config(
+                                    weekly_folder_url=in_wk_folder_url,
+                                    parish_upload_url=in_up_folder_url,
+                                    pwr_consolidation_url=in_pwr_cons_url
+                                )
+                                if in_pwr_cons_url:
+                                    add_link_to_drive_registry(
+                                        "CTG_PWR_2027_CONSOLIDATION.xlsx (Active Master Consolidation)",
+                                        "Master Weekly Report Excel (PWR)",
+                                        "All Months",
+                                        "All Weeks",
+                                        "Lahat ng Parokya (Master)",
+                                        in_pwr_cons_url
+                                    )
+                                st.cache_data.clear()
+                                st.success("✅ Matagumpay na na-update ang mga Google Drive Links para sa Weekly Report at Consolidation!")
+                                time.sleep(0.1)
+                                st.rerun()
+                        with lu_b2:
+                            if st.button("🔄 I-pull at I-sync sa App ang mga In-adjust na Data Mula sa Google Drive", use_container_width=True, key="btn_pull_adm_wk_drive"):
+                                with st.spinner("Binabasa ang pinakabagong datos mula sa Google Drive Excel..."):
+                                    _, msg_p = pull_and_sync_pwr_2027_consolidation_from_drive_to_app(int(selected_year))
+                                    _, msg_f = sync_weekly_reports_from_google_drive_folder(in_wk_folder_url or ACTIVE_WEEKLY_FOLDER_URL, view_month, view_week)
+                                    st.cache_data.clear()
+                                    st.success(f"✅ {msg_p} | {msg_f}")
+                                    time.sleep(0.1)
+                                    st.rerun()
+
+                        # Edit or replace any saved Weekly Report link in-place
+                        reg_all_wk = load_saved_drive_links_registry()
+                        if reg_all_wk:
+                            st.markdown("###### ✏️ I-edit o Palitan ang Naka-save na Google Drive File Link sa Registry")
+                            reg_labels = [f"#{i+1}: {it.get('label')} ({it.get('month', 'All')} - {it.get('week', 'All')})" for i, it in enumerate(reg_all_wk)]
+                            sel_reg_idx = st.selectbox("Piliin ang Link na I-a-update:", range(len(reg_all_wk)), format_func=lambda idx: reg_labels[idx], key="adm_edit_reg_idx")
+                            sel_reg_item = reg_all_wk[sel_reg_idx]
+                            er_c1, er_c2, er_c3 = st.columns([1.3, 1.9, 0.8])
+                            with er_c1:
+                                new_reg_lbl = st.text_input("Label ng File:", value=str(sel_reg_item.get("label", "")), key="adm_edit_reg_lbl").strip()
+                            with er_c2:
+                                new_reg_url = st.text_input("Bagong Google Drive Link URL:", value=str(sel_reg_item.get("url", "")), key="adm_edit_reg_url").strip()
+                            with er_c3:
+                                st.write("")
+                                if st.button("💾 Update Link", use_container_width=True, key="btn_adm_upd_reg_item"):
+                                    reg_all_wk[sel_reg_idx]["label"] = new_reg_lbl or sel_reg_item.get("label", "")
+                                    reg_all_wk[sel_reg_idx]["url"] = new_reg_url
+                                    reg_all_wk[sel_reg_idx]["added_at"] = get_philippine_datetime_str()
+                                    save_drive_links_registry(reg_all_wk)
+                                    st.cache_data.clear()
+                                    st.success("✅ Na-update na ang Google Drive link sa listahan!")
+                                    time.sleep(0.1)
+                                    st.rerun()
+            if not is_master:
+                if _pwr_dev_mode == "Mobile Phone Preview":
+                    col_up_left = st.container()
+                    col_up_right = st.container()
+                else:
+                    col_up_left, col_up_right = st.columns([1.15, 1.55])
+                with col_up_left:
+                    st.markdown("### 📤 1. Upload the Image / Excel File Here!")
+                    st.caption("I-upload ang larawan (screenshot/picture) o Excel file ng inyong Weekly Report. Ang deadline ng submission ay tuwing **Monday Midnight (11:59 PM PH Time)**.")
+
+                    c_m, c_w = st.columns(2)
+                    with c_m:
+                        sel_month = st.selectbox(
+                            "Buwan ng Report (2027):",
+                            MONTHS_2027,
+                            key="up_sel_month",
+                            on_change=_sync_from_upload_bar
+                        )
+                    up_month_weeks = get_weeks_for_month_year(sel_month, int(selected_year))
+                    if st.session_state.get("up_sel_week") not in up_month_weeks:
+                        st.session_state["up_sel_week"] = up_month_weeks[0]
+                    with c_w:
+                        sel_week = st.selectbox(
+                            f"Linggo ng Report ({len(up_month_weeks)} Weeks sa {sel_month}):",
+                            up_month_weeks,
+                            key="up_sel_week",
+                            on_change=_sync_from_upload_bar
+                        )
+
+                    parish_opts_up = [my_parish]
+                    if st.session_state.get("up_sel_parish") not in parish_opts_up:
+                        st.session_state["up_sel_parish"] = parish_opts_up[0]
+                    target_parish = st.selectbox(
+                        "Parokya na Nag-report:",
+                        parish_opts_up,
+                        key="up_sel_parish",
+                        on_change=_sync_from_upload_bar
                     )
 
-                    if submit_up:
-                        if is_up_locked:
-                            mark_unsubmitted_parish_as_no_report_in_excel_and_db(target_parish, sel_month, sel_week, int(selected_year))
-                            dispatch_app_notification_and_messenger_alert(
-                                sender_id=my_chat_identity,
-                                recipient_id="MASTER ADMIN",
-                                title=f"Blocked Late Report Upload ({target_parish} — {sel_month} {sel_week})",
-                                details=f"Sinubukang mag-upload ni {my_chat_identity} para sa {sel_month} {sel_week} (Petsa: {rep_date_input}) ngunit Martes–Biyernes / lagpas na sa Monday Midnight deadline ({up_dl_info['monday_deadline_str']}). Naka-marka na bilang '(No Report)'.",
-                                is_error=True
-                            )
-                            st.error(f"{t_ui('deadline_closed')} (Susunod na Sabado: {up_dl_info['next_saturday_str']})")
-                        elif uploaded_rep is None:
-                            st.warning("Mag-upload muna ng Image o Excel file ng Weekly Report.")
-                        else:
-                            t_start_up = time.time()
-                            up_status_box = st.status("⏳ Nagpo-process at nag-a-upload ng Weekly Report sa Google Drive...", expanded=True)
-                            up_status_box.write("📥 Step 1/4: Binabasa at ine-extract ang datos mula sa in-upload na file...")
-                            prog_bar = st.progress(10, text="⏱️ 0.1s — Inihahanda at binabasa ang file para sa pag-upload...")
-                            timer_placeholder = st.empty()
-                            try:
-                                file_bytes = uploaded_rep.read()
-                                f_ext = uploaded_rep.name.split(".")[-1].lower()
-                                clean_p_name = target_parish.replace("PARISH", "").strip()
-                                ph_now_stamp = get_philippine_datetime_str()
+                    up_dl_info = evaluate_reporting_deadline(sel_month, sel_week, int(selected_year), parish_name=target_parish)
+                    existing_up_rec = db_all_init.get(f"{target_parish.upper()}__{sel_month.upper()}__{sel_week}", {})
+                    _ = is_week_record_completed(existing_up_rec)
+                    is_marked_nr_up = is_record_marked_no_report(existing_up_rec)
+                    is_marked_ev_up = is_record_marked_church_event(existing_up_rec)
+                    is_up_locked = bool(up_dl_info["is_past_deadline"]) or is_marked_ev_up
+                    if is_marked_ev_up:
+                        ev_t_up = str(existing_up_rec.get("church_event_title") or "Church Event")
+                        eff_w_up = get_effective_reporting_weeks_count_for_parish_month(target_parish, sel_month, int(selected_year), db_all_init)
+                        st.info(
+                            f"🏛️ **(Church Event: {ev_t_up}) — Ang {target_parish} para sa {sel_month} {selected_year} ({sel_week}, Sabado: `{up_dl_info['saturday_date_str']}`) ay nakatala bilang Church Event.** "
+                            f"Hindi na ito kasama sa regular na Weekly Report at awtomatikong binawasan na ng 1 week ang `# OF WEEKS` (`{eff_w_up} Weeks` para sa {sel_month})."
+                        )
+                    elif is_marked_nr_up:
+                        st.error(
+                            f"⛔ **(No Report) — Ang {target_parish} para sa {sel_month} {selected_year} ({sel_week}, Petsa ng Sabado: `{up_dl_info['saturday_date_str']}`) ay naka-marka bilang `(No Report)`.** "
+                            f"Ang opisyal na araw ng pasahan ay tuwing **Sabado (Saturday)** hanggang **Lunes ng Hatinggabi (`{up_dl_info['monday_deadline_str']}`)**."
+                        )
+                    else:
+                        st.info(
+                            f"📅 **Paalala sa Araw ng Pasahan at Deadline ng Weekly Report ({target_parish} — {sel_month} {selected_year}, {sel_week} | Sabado: `{up_dl_info['saturday_date_str']}`):** "
+                            f"Ang pasahan ng Weekly Report ay nagbubukas tuwing **Sabado (Saturday)** at nagtatapos tuwing **Lunes ng Hatinggabi (Monday Midnight — `{up_dl_info['monday_deadline_str']}`)**. "
+                            f"Mangyaring mag-submit sa araw ng pasahan bago sumapit ang deadline."
+                        )
 
-                                elapsed_1 = time.time() - t_start_up
-                                prog_bar.progress(30, text=f"⏱️ {elapsed_1:.1f}s — Binabasa ang datos para lamang sa {sel_month} ({sel_week})...")
+                    auto_up_date = get_week_date_for_month_year(sel_month, sel_week, int(selected_year))
+                    with st.form("weekly_report_upload_form"):
+                        rep_date_input = st.text_input("Petsa ng Sabado / Pagsamba (MM/DD/YY):", value=auto_up_date, disabled=is_up_locked, key=f"up_rep_date_{target_parish}_{sel_month}_{sel_week}")
+                        uploaded_rep = st.file_uploader(
+                            "📸 Pumili ng Weekly Report Image (.jpg, .png) o Excel (.xlsx):",
+                            type=["jpg", "jpeg", "png", "xlsx"],
+                            disabled=is_up_locked
+                        )
+                        if uploaded_rep is not None:
+                            _up_sz_kb = round(len(uploaded_rep.getvalue()) / 1024.0, 1)
+                            _up_kind = "Excel Workbook" if uploaded_rep.name.lower().endswith(".xlsx") else "Image (AI Extraction Ready)"
+                            st.caption(f"📎 **Selected File:** `{uploaded_rep.name}` ({_up_sz_kb} KB • {_up_kind}) — Handa na para i-upload at i-extract.")
+                        up_hv = str(existing_up_rec.get("house_visitation", "0"))
+                        up_mw = str(existing_up_rec.get("missionary_work", "0"))
+                        up_ind = str(existing_up_rec.get("indoctrination", "0"))
+                        extra_remarks: Any = ""
 
-                                # 1. Kunin LAMANG ang datos para sa eksaktong napiling Buwan (sel_month), Linggo (sel_week), at Parokya (target_parish)
-                                if f_ext == "xlsx":
-                                    extracted = extract_weekly_report_from_excel_bytes(
-                                        file_bytes,
-                                        target_parish=target_parish,
-                                        target_month=sel_month,
-                                        target_week=sel_week
-                                    )
-                                    # Save the uploaded Per-Parish 12-Month Workbook locally so it is preserved verbatim
-                                    try:
-                                        wb_up_chk = openpyxl.load_workbook(io.BytesIO(file_bytes), read_only=True)
-                                        if "PARISH WEEKLY REPORT" not in wb_up_chk.sheetnames:
-                                            with open(get_local_parish_workbook_path(target_parish), "wb") as _f_pp:
-                                                _f_pp.write(file_bytes)
-                                    except Exception:
-                                        pass
-                                else:
-                                    extracted = extract_weekly_report_via_ai_vision(
-                                        file_bytes,
-                                        uploaded_rep.type,
-                                        selected_model,
-                                        target_parish=target_parish
-                                    )
+                        submit_up = st.form_submit_button(
+                            "🔒 Sarado ang Pasahan (Naka-ON ang Deadline Lock)" if is_up_locked else "🚀 I-upload sa Google Drive & I-type sa Parish Weekly Report",
+                            type="primary",
+                            use_container_width=True,
+                            disabled=is_up_locked
+                        )
 
-                                exact_date_clean = str(extracted.get("report_date") or "").strip() or rep_date_input.strip() or auto_up_date
-                                drive_filename = f"{clean_p_name} (PWR. {exact_date_clean.replace('/', '-')} {sel_month} {sel_week}).{f_ext}"
-
-                                elapsed_2 = time.time() - t_start_up
-                                prog_bar.progress(60, text=f"⏱️ {elapsed_2:.1f}s — Ina-upload ang Parish File sa '{target_parish}' ('Upload the Image/Excel File here!')...")
-
-                                up_folder_url = st.session_state.custom_secrets.get("PARISH_UPLOAD_FOLDER_URL", ACTIVE_PARISH_UPLOAD_URL) or st.session_state.custom_secrets.get("WEEKLY_REPORT_FOLDER_URL", ACTIVE_WEEKLY_FOLDER_URL)
-                                # I-save ang eksaktong in-upload na Parish Excel/Image file sa loob mismo ng Parish Subfolder sa 'Upload the Image/Excel File here!'
-                                drive_link, drive_msg = upload_file_to_google_drive(
-                                    file_bytes,
-                                    drive_filename,
-                                    mime_type=uploaded_rep.type,
-                                    parent_folder_url=up_folder_url,
-                                    parish_name=target_parish,
-                                    month_name=""
-                                )
-
-                                if not drive_link and drive_msg:
-                                    dispatch_app_notification_and_messenger_alert(
-                                        sender_id=my_chat_identity,
-                                        recipient_id="MASTER ADMIN",
-                                        title=f"Google Drive Upload Issue ({target_parish})",
-                                        details=f"File: {uploaded_rep.name} | Buwan/Linggo: {sel_month} {sel_week} | Issue: {drive_msg}",
-                                        is_error=True
-                                    )
-
-                                extracted["parish"] = target_parish
-                                extracted["month"] = sel_month
-                                extracted["week"] = sel_week
-                                extracted["report_date"] = exact_date_clean
-                                extracted["submitted_at_ph"] = ph_now_stamp
-                                if f_ext == "xlsx":
-                                    extracted["_per_parish_already_uploaded"] = True
-
-                                denoms = get_parish_member_denominators(target_parish)
-                                if int(extracted.get("total_members_say", 0)) <= 0:
-                                    extracted["total_members_say"] = denoms["say"]
-                                    extracted["total_members_y"] = 0 if target_parish == "HONGKONG PARISH" else denoms["youth"]
-                                    extracted["total_members_k"] = 0 if target_parish == "HONGKONG PARISH" else denoms["kids"]
-                                if target_parish == "HONGKONG PARISH":
-                                    for _hk_z in ["total_members_y", "total_members_k", "mass_y", "pampamilya_y", "online_y", "youth_y", "kids_k", "adal_y"]:
-                                        extracted[_hk_z] = 0
-                                    extracted["youths_records"] = []
-                                    extracted["kids_records"] = []
-
-                                if up_hv.strip() and up_hv.strip() != "0":
-                                    extracted["house_visitation"] = up_hv.strip()
-                                if up_mw.strip() and up_mw.strip() != "0":
-                                    extracted["missionary_work"] = up_mw.strip()
-                                if up_ind.strip() and up_ind.strip() != "0":
-                                    extracted["indoctrination"] = up_ind.strip()
-                                if extra_remarks:
-                                    extracted["remarks"] = extra_remarks
-
-                                elapsed_3 = time.time() - t_start_up
-                                prog_bar.progress(88, text=f"⏱️ {elapsed_3:.1f}s — Tinatype sa App at sa Google Drive Excel ({sel_month} - {sel_week})...")
-
-                                _, m_sync_msg = save_weekly_monitoring_record(
-                                    target_parish, sel_month, sel_week,
-                                    exact_date_clean,
-                                    extracted,
-                                    drive_link=drive_link or ""
-                                )
-
-                                tot_extracted_att = (
-                                    int(extracted.get("mass_a", 0)) + int(extracted.get("mass_y", 0)) +
-                                    int(extracted.get("pampamilya_a", 0)) + int(extracted.get("pampamilya_y", 0)) +
-                                    int(extracted.get("online_a", 0)) + int(extracted.get("online_y", 0)) +
-                                    int(extracted.get("youth_y", 0)) + int(extracted.get("kids_k", 0)) +
-                                    int(extracted.get("adal_a", 0)) + int(extracted.get("adal_y", 0))
-                                )
-                                has_any_officer = any(
-                                    str(extracted.get(k, "")).strip()
-                                    for k in ["priest", "sakristan", "epistula", "evangelio", "tema_misa", "adal_evangelio", "tema_pampamilya"]
-                                )
-                                is_blank_up = (tot_extracted_att == 0 and not has_any_officer)
-                                total_elapsed = round(time.time() - t_start_up, 2)
-                                prog_bar.progress(100, text=f"✅ Matagumpay na na-upload at na-sync sa loob ng ⏱️ {total_elapsed:.1f} seconds!")
-                                up_status_box.write(f"✅ Step 4/4: Matagumpay na na-type sa Parish Weekly Report, Monitoring Report, at Consolidation ({total_elapsed:.1f}s)!")
-                                up_status_box.update(label=f"✅ Matagumpay na na-upload ang Weekly Report ({target_parish} — {sel_month} {sel_week}) sa loob ng {total_elapsed:.1f}s!", state="complete", expanded=False)
-
-                                if is_blank_up:
-                                    dispatch_app_notification_and_messenger_alert(
-                                        sender_id=my_chat_identity,
-                                        recipient_id="MASTER ADMIN",
-                                        title=f"Blank / Unreadable Report File Uploaded ({target_parish})",
-                                        details=f"Nag-upload si {my_chat_identity} ng '{uploaded_rep.name}' para sa {sel_month} {sel_week} ({exact_date_clean}) sa loob ng {total_elapsed}s ngunit 0 attendance at walang officers na nabasa.",
-                                        is_error=True
-                                    )
-                                else:
-                                    dispatch_app_notification_and_messenger_alert(
-                                        sender_id=my_chat_identity,
-                                        recipient_id="MASTER ADMIN",
-                                        title=f"Bagong Weekly Report Na-submit ({target_parish})",
-                                        details=f"Matagumpay na nakapag-submit ang {target_parish} para sa {sel_month} {selected_year} ({sel_week}, Petsa: {exact_date_clean}) sa loob ng {total_elapsed}s — Mass: {int(extracted.get('mass_a',0))+int(extracted.get('mass_y',0))}.",
-                                        is_error=False
-                                    )
-
-                                st.session_state["_next_mon_view_month"] = sel_month
-                                st.session_state["_next_mon_view_week"] = sel_week
-                                st.session_state["_next_editor_parish"] = target_parish
-                                st.session_state["_next_editor_month"] = sel_month
-                                st.session_state["_next_editor_week"] = sel_week
-                                st.session_state["pwr_form_rev"] = st.session_state.get("pwr_form_rev", 0) + 1
-                                st.session_state["last_extracted_pwr"] = {
-                                    "parish": target_parish,
-                                    "month": sel_month,
-                                    "week": sel_week,
-                                    "date": exact_date_clean,
-                                    "elapsed_sec": total_elapsed,
-                                    "data": extracted,
-                                    "drive_link": drive_link,
-                                    "drive_msg": drive_msg,
-                                    "sync_msg": m_sync_msg,
-                                    "is_blank_source": is_blank_up
-                                }
-                                st.rerun()
-                            except Exception as ex_up:
-                                elapsed_err = round(time.time() - t_start_up, 2)
-                                timer_placeholder.caption(f"⏱️ Oras bago nag-error: {elapsed_err}s")
+                        if submit_up:
+                            if is_up_locked:
+                                mark_unsubmitted_parish_as_no_report_in_excel_and_db(target_parish, sel_month, sel_week, int(selected_year))
                                 dispatch_app_notification_and_messenger_alert(
                                     sender_id=my_chat_identity,
                                     recipient_id="MASTER ADMIN",
-                                    title=f"Report Submission Error ({target_parish})",
-                                    details=f"Sinubukan ni {my_chat_identity} na mag-upload ng '{getattr(uploaded_rep, 'name', 'file')}' para sa {sel_month} {sel_week}. Error: {str(ex_up)}",
+                                    title=f"Blocked Late Report Upload ({target_parish} — {sel_month} {sel_week})",
+                                    details=f"Sinubukang mag-upload ni {my_chat_identity} para sa {sel_month} {sel_week} (Petsa: {rep_date_input}) ngunit Martes–Biyernes / lagpas na sa Monday Midnight deadline ({up_dl_info['monday_deadline_str']}). Naka-marka na bilang '(No Report)'.",
                                     is_error=True
                                 )
-                                st.error(f"Nagkaroon ng error sa pag-submit at awtomatikong ipinadala kay Master Admin sa Ministry Messenger: {str(ex_up)}")
+                                st.error(f"{t_ui('deadline_closed')} (Susunod na Sabado: {up_dl_info['next_saturday_str']})")
+                            elif uploaded_rep is None:
+                                st.warning("Mag-upload muna ng Image o Excel file ng Weekly Report.")
+                            else:
+                                t_start_up = time.time()
+                                up_status_box = st.status("⏳ Nagpo-process at nag-a-upload ng Weekly Report sa Google Drive...", expanded=True)
+                                up_status_box.write("📥 Step 1/4: Binabasa at ine-extract ang datos mula sa in-upload na file...")
+                                prog_bar = st.progress(10, text="⏱️ 0.1s — Inihahanda at binabasa ang file para sa pag-upload...")
+                                timer_placeholder = st.empty()
+                                try:
+                                    file_bytes = uploaded_rep.read()
+                                    f_ext = uploaded_rep.name.split(".")[-1].lower()
+                                    clean_p_name = target_parish.replace("PARISH", "").strip()
+                                    ph_now_stamp = get_philippine_datetime_str()
 
-                _prev_up_slot, _next_up_slot = get_next_and_prev_month_week_2027(sel_month, sel_week, int(selected_year))
-                _prev_m_u, _prev_w_u = _prev_up_slot
-                _next_m_u, _next_w_u = _next_up_slot
-                _next_dt_u = get_week_date_for_month_year(_next_m_u, _next_w_u, int(selected_year))
-                _nav_c1, _nav_c2 = st.columns([1.0, 1.35])
-                with _nav_c1:
-                    if st.button(f"⏮️ Nakaraang Linggo ({_prev_m_u} — {_prev_w_u})", use_container_width=True, key="btn_up_prev_week_nav"):
-                        st.session_state["_next_mon_view_month"] = _prev_m_u
-                        st.session_state["_next_mon_view_week"] = _prev_w_u
-                        st.session_state["_next_editor_month"] = _prev_m_u
-                        st.session_state["_next_editor_week"] = _prev_w_u
-                        st.session_state.pop("last_extracted_pwr", None)
-                        st.rerun()
-                with _nav_c2:
-                    if st.button(f"⏭️ Next Week: Mag-submit sa {_next_m_u} — {_next_w_u} ({_next_dt_u})", type="primary", use_container_width=True, key="btn_up_next_week_nav"):
-                        st.session_state["_next_mon_view_month"] = _next_m_u
-                        st.session_state["_next_mon_view_week"] = _next_w_u
-                        st.session_state["_next_editor_month"] = _next_m_u
-                        st.session_state["_next_editor_week"] = _next_w_u
-                        st.session_state.pop("last_extracted_pwr", None)
-                        st.rerun()
+                                    elapsed_1 = time.time() - t_start_up
+                                    prog_bar.progress(30, text=f"⏱️ {elapsed_1:.1f}s — Binabasa ang datos para lamang sa {sel_month} ({sel_week})...")
 
-                if "last_extracted_pwr" in st.session_state:
-                    flash = st.session_state["last_extracted_pwr"]
-                    sub_ph_flash = flash.get("data", {}).get("submitted_at_ph", "") or get_philippine_datetime_str()
-                    el_s = flash.get("elapsed_sec")
-                    timer_badge = f" • ⏱️ **Na-upload sa loob ng `{el_s} seconds`**" if el_s is not None else ""
-                    drive_folder_badge = f" • 📂 Na-save sa Google Drive Folder ng {flash.get('parish')}" if (flash.get("drive_link") or not flash.get("drive_msg")) else ""
-                    st.success(
-                        f"✅ Matagumpay na na-proseso ang Weekly Report ng **{flash.get('parish')}** para lamang sa **{flash.get('month')} {selected_year} ({flash.get('week')}, Petsa: `{flash.get('date')}`)**!{timer_badge} "
-                        f"(🇵🇭 Submitted: `{sub_ph_flash}`{drive_folder_badge} • {flash.get('sync_msg', '')})"
-                    )
-                    if not flash.get("drive_link") and flash.get("drive_msg"):
-                        st.warning(f"⚠️ {flash.get('drive_msg')}")
+                                    # 1. Kunin LAMANG ang datos para sa eksaktong napiling Buwan (sel_month), Linggo (sel_week), at Parokya (target_parish)
+                                    if f_ext == "xlsx":
+                                        extracted = extract_weekly_report_from_excel_bytes(
+                                            file_bytes,
+                                            target_parish=target_parish,
+                                            target_month=sel_month,
+                                            target_week=sel_week
+                                        )
+                                        # Save the uploaded Per-Parish 12-Month Workbook locally so it is preserved verbatim
+                                        try:
+                                            wb_up_chk = openpyxl.load_workbook(io.BytesIO(file_bytes), read_only=True)
+                                            if "PARISH WEEKLY REPORT" not in wb_up_chk.sheetnames:
+                                                with open(get_local_parish_workbook_path(target_parish), "wb") as _f_pp:
+                                                    _f_pp.write(file_bytes)
+                                        except Exception:
+                                            pass
+                                    else:
+                                        extracted = extract_weekly_report_via_ai_vision(
+                                            file_bytes,
+                                            uploaded_rep.type,
+                                            selected_model,
+                                            target_parish=target_parish
+                                        )
 
-            with col_up_right:
-                _render_verification_editor_panel()
-        else:
-            with st.expander("✏️ Buksan ang Parish Weekly Report Manual Verification Editor (Optional Admin Editor)", expanded=False):
-                _render_verification_editor_panel()
+                                    exact_date_clean = str(extracted.get("report_date") or "").strip() or rep_date_input.strip() or auto_up_date
+                                    drive_filename = f"{clean_p_name} (PWR. {exact_date_clean.replace('/', '-')} {sel_month} {sel_week}).{f_ext}"
+
+                                    elapsed_2 = time.time() - t_start_up
+                                    prog_bar.progress(60, text=f"⏱️ {elapsed_2:.1f}s — Ina-upload ang Parish File sa '{target_parish}' ('Upload the Image/Excel File here!')...")
+
+                                    up_folder_url = st.session_state.custom_secrets.get("PARISH_UPLOAD_FOLDER_URL", ACTIVE_PARISH_UPLOAD_URL) or st.session_state.custom_secrets.get("WEEKLY_REPORT_FOLDER_URL", ACTIVE_WEEKLY_FOLDER_URL)
+                                    # I-save ang eksaktong in-upload na Parish Excel/Image file sa loob mismo ng Parish Subfolder sa 'Upload the Image/Excel File here!'
+                                    drive_link, drive_msg = upload_file_to_google_drive(
+                                        file_bytes,
+                                        drive_filename,
+                                        mime_type=uploaded_rep.type,
+                                        parent_folder_url=up_folder_url,
+                                        parish_name=target_parish,
+                                        month_name=""
+                                    )
+
+                                    if not drive_link and drive_msg:
+                                        dispatch_app_notification_and_messenger_alert(
+                                            sender_id=my_chat_identity,
+                                            recipient_id="MASTER ADMIN",
+                                            title=f"Google Drive Upload Issue ({target_parish})",
+                                            details=f"File: {uploaded_rep.name} | Buwan/Linggo: {sel_month} {sel_week} | Issue: {drive_msg}",
+                                            is_error=True
+                                        )
+
+                                    extracted["parish"] = target_parish
+                                    extracted["month"] = sel_month
+                                    extracted["week"] = sel_week
+                                    extracted["report_date"] = exact_date_clean
+                                    extracted["submitted_at_ph"] = ph_now_stamp
+                                    if f_ext == "xlsx":
+                                        extracted["_per_parish_already_uploaded"] = True
+
+                                    denoms = get_parish_member_denominators(target_parish)
+                                    if int(extracted.get("total_members_say", 0)) <= 0:
+                                        extracted["total_members_say"] = denoms["say"]
+                                        extracted["total_members_y"] = 0 if target_parish == "HONGKONG PARISH" else denoms["youth"]
+                                        extracted["total_members_k"] = 0 if target_parish == "HONGKONG PARISH" else denoms["kids"]
+                                    if target_parish == "HONGKONG PARISH":
+                                        for _hk_z in ["total_members_y", "total_members_k", "mass_y", "pampamilya_y", "online_y", "youth_y", "kids_k", "adal_y"]:
+                                            extracted[_hk_z] = 0
+                                        extracted["youths_records"] = []
+                                        extracted["kids_records"] = []
+
+                                    if up_hv.strip() and up_hv.strip() != "0":
+                                        extracted["house_visitation"] = up_hv.strip()
+                                    if up_mw.strip() and up_mw.strip() != "0":
+                                        extracted["missionary_work"] = up_mw.strip()
+                                    if up_ind.strip() and up_ind.strip() != "0":
+                                        extracted["indoctrination"] = up_ind.strip()
+                                    if extra_remarks:
+                                        extracted["remarks"] = extra_remarks
+
+                                    elapsed_3 = time.time() - t_start_up
+                                    prog_bar.progress(88, text=f"⏱️ {elapsed_3:.1f}s — Tinatype sa App at sa Google Drive Excel ({sel_month} - {sel_week})...")
+
+                                    _, m_sync_msg = save_weekly_monitoring_record(
+                                        target_parish, sel_month, sel_week,
+                                        exact_date_clean,
+                                        extracted,
+                                        drive_link=drive_link or ""
+                                    )
+
+                                    tot_extracted_att = (
+                                        int(extracted.get("mass_a", 0)) + int(extracted.get("mass_y", 0)) +
+                                        int(extracted.get("pampamilya_a", 0)) + int(extracted.get("pampamilya_y", 0)) +
+                                        int(extracted.get("online_a", 0)) + int(extracted.get("online_y", 0)) +
+                                        int(extracted.get("youth_y", 0)) + int(extracted.get("kids_k", 0)) +
+                                        int(extracted.get("adal_a", 0)) + int(extracted.get("adal_y", 0))
+                                    )
+                                    has_any_officer = any(
+                                        str(extracted.get(k, "")).strip()
+                                        for k in ["priest", "sakristan", "epistula", "evangelio", "tema_misa", "adal_evangelio", "tema_pampamilya"]
+                                    )
+                                    is_blank_up = (tot_extracted_att == 0 and not has_any_officer)
+                                    total_elapsed = round(time.time() - t_start_up, 2)
+                                    prog_bar.progress(100, text=f"✅ Matagumpay na na-upload at na-sync sa loob ng ⏱️ {total_elapsed:.1f} seconds!")
+                                    up_status_box.write(f"✅ Step 4/4: Matagumpay na na-type sa Parish Weekly Report, Monitoring Report, at Consolidation ({total_elapsed:.1f}s)!")
+                                    up_status_box.update(label=f"✅ Matagumpay na na-upload ang Weekly Report ({target_parish} — {sel_month} {sel_week}) sa loob ng {total_elapsed:.1f}s!", state="complete", expanded=False)
+
+                                    if is_blank_up:
+                                        dispatch_app_notification_and_messenger_alert(
+                                            sender_id=my_chat_identity,
+                                            recipient_id="MASTER ADMIN",
+                                            title=f"Blank / Unreadable Report File Uploaded ({target_parish})",
+                                            details=f"Nag-upload si {my_chat_identity} ng '{uploaded_rep.name}' para sa {sel_month} {sel_week} ({exact_date_clean}) sa loob ng {total_elapsed}s ngunit 0 attendance at walang officers na nabasa.",
+                                            is_error=True
+                                        )
+                                    else:
+                                        dispatch_app_notification_and_messenger_alert(
+                                            sender_id=my_chat_identity,
+                                            recipient_id="MASTER ADMIN",
+                                            title=f"Bagong Weekly Report Na-submit ({target_parish})",
+                                            details=f"Matagumpay na nakapag-submit ang {target_parish} para sa {sel_month} {selected_year} ({sel_week}, Petsa: {exact_date_clean}) sa loob ng {total_elapsed}s — Mass: {int(extracted.get('mass_a',0))+int(extracted.get('mass_y',0))}.",
+                                            is_error=False
+                                        )
+
+                                    st.session_state["_next_mon_view_month"] = sel_month
+                                    st.session_state["_next_mon_view_week"] = sel_week
+                                    st.session_state["_next_editor_parish"] = target_parish
+                                    st.session_state["_next_editor_month"] = sel_month
+                                    st.session_state["_next_editor_week"] = sel_week
+                                    st.session_state["pwr_form_rev"] = st.session_state.get("pwr_form_rev", 0) + 1
+                                    st.session_state["last_extracted_pwr"] = {
+                                        "parish": target_parish,
+                                        "month": sel_month,
+                                        "week": sel_week,
+                                        "date": exact_date_clean,
+                                        "elapsed_sec": total_elapsed,
+                                        "data": extracted,
+                                        "drive_link": drive_link,
+                                        "drive_msg": drive_msg,
+                                        "sync_msg": m_sync_msg,
+                                        "is_blank_source": is_blank_up
+                                    }
+                                    st.rerun()
+                                except Exception as ex_up:
+                                    elapsed_err = round(time.time() - t_start_up, 2)
+                                    timer_placeholder.caption(f"⏱️ Oras bago nag-error: {elapsed_err}s")
+                                    dispatch_app_notification_and_messenger_alert(
+                                        sender_id=my_chat_identity,
+                                        recipient_id="MASTER ADMIN",
+                                        title=f"Report Submission Error ({target_parish})",
+                                        details=f"Sinubukan ni {my_chat_identity} na mag-upload ng '{getattr(uploaded_rep, 'name', 'file')}' para sa {sel_month} {sel_week}. Error: {str(ex_up)}",
+                                        is_error=True
+                                    )
+                                    st.error(f"Nagkaroon ng error sa pag-submit at awtomatikong ipinadala kay Master Admin sa Ministry Messenger: {str(ex_up)}")
+
+                    _prev_up_slot, _next_up_slot = get_next_and_prev_month_week_2027(sel_month, sel_week, int(selected_year))
+                    _prev_m_u, _prev_w_u = _prev_up_slot
+                    _next_m_u, _next_w_u = _next_up_slot
+                    _next_dt_u = get_week_date_for_month_year(_next_m_u, _next_w_u, int(selected_year))
+                    _nav_c1, _nav_c2 = st.columns([1.0, 1.35])
+                    with _nav_c1:
+                        if st.button(f"⏮️ Nakaraang Linggo ({_prev_m_u} — {_prev_w_u})", use_container_width=True, key="btn_up_prev_week_nav"):
+                            st.session_state["_next_mon_view_month"] = _prev_m_u
+                            st.session_state["_next_mon_view_week"] = _prev_w_u
+                            st.session_state["_next_editor_month"] = _prev_m_u
+                            st.session_state["_next_editor_week"] = _prev_w_u
+                            st.session_state.pop("last_extracted_pwr", None)
+                            st.rerun()
+                    with _nav_c2:
+                        if st.button(f"⏭️ Next Week: Mag-submit sa {_next_m_u} — {_next_w_u} ({_next_dt_u})", type="primary", use_container_width=True, key="btn_up_next_week_nav"):
+                            st.session_state["_next_mon_view_month"] = _next_m_u
+                            st.session_state["_next_mon_view_week"] = _next_w_u
+                            st.session_state["_next_editor_month"] = _next_m_u
+                            st.session_state["_next_editor_week"] = _next_w_u
+                            st.session_state.pop("last_extracted_pwr", None)
+                            st.rerun()
+
+                    if "last_extracted_pwr" in st.session_state:
+                        flash = st.session_state["last_extracted_pwr"]
+                        sub_ph_flash = flash.get("data", {}).get("submitted_at_ph", "") or get_philippine_datetime_str()
+                        el_s = flash.get("elapsed_sec")
+                        timer_badge = f" • ⏱️ **Na-upload sa loob ng `{el_s} seconds`**" if el_s is not None else ""
+                        drive_folder_badge = f" • 📂 Na-save sa Google Drive Folder ng {flash.get('parish')}" if (flash.get("drive_link") or not flash.get("drive_msg")) else ""
+                        st.success(
+                            f"✅ Matagumpay na na-proseso ang Weekly Report ng **{flash.get('parish')}** para lamang sa **{flash.get('month')} {selected_year} ({flash.get('week')}, Petsa: `{flash.get('date')}`)**!{timer_badge} "
+                            f"(🇵🇭 Submitted: `{sub_ph_flash}`{drive_folder_badge} • {flash.get('sync_msg', '')})"
+                        )
+                        if not flash.get("drive_link") and flash.get("drive_msg"):
+                            st.warning(f"⚠️ {flash.get('drive_msg')}")
+
+                with col_up_right:
+                    _render_verification_editor_panel()
+            else:
+                with st.expander("✏️ Buksan ang Parish Weekly Report Manual Verification Editor (Optional Admin Editor)", expanded=False):
+                    _render_verification_editor_panel()
 
 
 
@@ -20420,239 +20575,258 @@ def render_weekly_report_page():
     # =====================================================================
     # ⛪ PAGE 2 (SECTION A): LITURGICAL OFFICERS & PREACHERS
     # =====================================================================
-    with pwr_tabs_list[1]:
-        officer_field_labels = [
-            ("PRIEST:", "priest"),
-            ("SAKRISTAN:", "sakristan"),
-            ("EPISTULA:", "epistula"),
-            ("EVANGELIO:", "evangelio"),
-            ("CASASAAD:", "casasaad"),
-            ("CANDLE HOLDER:", "candle_holder"),
-            ("USHER:", "usher"),
-            ("MARSHAL:", "marshal"),
-            ("ADAL TI EVANGELIO:", "adal_evangelio"),
-            ("Preacher/s:", "adal_preacher"),
-            ("TEMA TI MISA:", "tema_misa"),
-            ("Preacher:", "misa_preacher"),
-            ("TEMA TI PAMPAMILYA:", "tema_pampamilya"),
-            ("Preacher:", "pampamilya_preacher"),
-        ]
-        for m_disp in months_to_display:
-            m_disp_weeks = get_weeks_for_month_year(m_disp, int(selected_year))
-            st.markdown(
-                f"### ⛪ Liturgical Officers & Preachers (Para sa PARISH WEEKLY REPORT Sheet) — `{focused_parish_for_sheets}` ({m_disp.upper()} {selected_year} — {len(m_disp_weeks)} Weeks)"
-            )
-            if _is_mob_or_tab:
-                # Mobile Phone & Tablet View: Dropdown for Weeks so one week is viewed cleanly at a time
-                _lit_wk_map: Any = {}
-                _lit_rev_map: Any = {}
-                for _w_cand in m_disp_weeks:
-                    _rec_c = db_live.get(f"{focused_parish_for_sheets.upper()}__{m_disp.upper()}__{_w_cand}", {})
-                    _dt_c = resolve_display_week_date(_rec_c, m_disp, _w_cand, int(selected_year))
-                    _lbl_c = f"{_w_cand} (Date: {_dt_c})"
-                    _lit_wk_map[_w_cand] = _lbl_c
-                    _lit_rev_map[_lbl_c] = _w_cand
-                _def_lit_wk = view_week if view_week in m_disp_weeks else m_disp_weeks[0]
-                _lit_opts = [_lit_wk_map[w] for w in m_disp_weeks]
-                _sel_lit_lbl = st.selectbox(
-                    f"🗓️ Pumili ng Linggo para sa Liturgical Officers & Preachers ({m_disp} {selected_year}):",
-                    _lit_opts,
-                    index=_lit_opts.index(_lit_wk_map[_def_lit_wk]),
-                    key=f"mob_lit_officers_wk_sel_{m_disp}_{selected_year}",
-                )
-                _wk_5 = _lit_rev_map.get(_sel_lit_lbl, _def_lit_wk)
-                rec_w5 = db_live.get(f"{focused_parish_for_sheets.upper()}__{m_disp.upper()}__{_wk_5}", {})
-                has_w5 = is_week_record_completed(rec_w5)
-                is_no_rep_w5 = is_record_marked_no_report(rec_w5)
-                wk_dt_5 = resolve_display_week_date(rec_w5, m_disp, _wk_5, int(selected_year))
-                lines_html = [
-                    f"<div class='ctg-officer-wk-hdr'>"
-                    f"{_wk_5} (Date: {wk_dt_5})"
-                    + ("<br><span style='color:#ef4444;'>❌ (No Report)</span>" if is_no_rep_w5 else "")
-                    + f"</div>"
-                ]
-                for lbl_txt, f_key in officer_field_labels:
-                    val_txt = str(rec_w5.get(f_key, "")).strip() if has_w5 else ("(No Report)" if is_no_rep_w5 else "")
-                    lines_html.append(
-                        f"<div style='font-size:0.90rem;padding:5px 2px;border-bottom:1px solid rgba(148,163,184,0.22);display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;'>"
-                        f"<b>{lbl_txt}</b> <span class='ctg-officer-val'>{html_esc(val_txt) if val_txt else '-'}</span>"
-                        f"</div>"
-                    )
+    if _pwr_mob_active_idx is None or _pwr_mob_active_idx == 1:
+        with pwr_tabs_list[1]:
+            officer_field_labels = [
+                ("PRIEST:", "priest"),
+                ("SAKRISTAN:", "sakristan"),
+                ("EPISTULA:", "epistula"),
+                ("EVANGELIO:", "evangelio"),
+                ("CASASAAD:", "casasaad"),
+                ("CANDLE HOLDER:", "candle_holder"),
+                ("USHER:", "usher"),
+                ("MARSHAL:", "marshal"),
+                ("ADAL TI EVANGELIO:", "adal_evangelio"),
+                ("Preacher/s:", "adal_preacher"),
+                ("TEMA TI MISA:", "tema_misa"),
+                ("Preacher:", "misa_preacher"),
+                ("TEMA TI PAMPAMILYA:", "tema_pampamilya"),
+                ("Preacher:", "pampamilya_preacher"),
+            ]
+            for m_disp in months_to_display:
+                m_disp_weeks = get_weeks_for_month_year(m_disp, int(selected_year))
                 st.markdown(
-                    f"<div class='full-text-card' style='padding:12px;'>{''.join(lines_html)}</div>",
-                    unsafe_allow_html=True,
+                    f"### ⛪ Liturgical Officers & Preachers (Para sa PARISH WEEKLY REPORT Sheet) — `{focused_parish_for_sheets}` ({m_disp.upper()} {selected_year} — {len(m_disp_weeks)} Weeks)"
                 )
-            else:
-                # Desktop View: Original 5-Column Side-by-Side Layout (Unchanged)
-                off_cols = st.columns(len(m_disp_weeks))
-                for idx_w5, wk_5 in enumerate(m_disp_weeks):
-                    rec_w5 = db_live.get(f"{focused_parish_for_sheets.upper()}__{m_disp.upper()}__{wk_5}", {})
+                if _is_mob_or_tab:
+                    # Mobile Phone & Tablet View: Dropdown for Weeks so one week is viewed cleanly at a time
+                    _lit_wk_map: Any = {}
+                    _lit_rev_map: Any = {}
+                    for _w_cand in m_disp_weeks:
+                        _rec_c = db_live.get(f"{focused_parish_for_sheets.upper()}__{m_disp.upper()}__{_w_cand}", {})
+                        _dt_c = resolve_display_week_date(_rec_c, m_disp, _w_cand, int(selected_year))
+                        _lbl_c = f"{_w_cand} (Date: {_dt_c})"
+                        _lit_wk_map[_w_cand] = _lbl_c
+                        _lit_rev_map[_lbl_c] = _w_cand
+                    _def_lit_wk = view_week if view_week in m_disp_weeks else m_disp_weeks[0]
+                    _lit_opts = [_lit_wk_map[w] for w in m_disp_weeks]
+                    _sel_lit_lbl = st.selectbox(
+                        f"🗓️ Pumili ng Linggo para sa Liturgical Officers & Preachers ({m_disp} {selected_year}):",
+                        _lit_opts,
+                        index=_lit_opts.index(_lit_wk_map[_def_lit_wk]),
+                        key=f"mob_lit_officers_wk_sel_{m_disp}_{selected_year}",
+                    )
+                    _wk_5 = _lit_rev_map.get(_sel_lit_lbl, _def_lit_wk)
+                    rec_w5 = db_live.get(f"{focused_parish_for_sheets.upper()}__{m_disp.upper()}__{_wk_5}", {})
                     has_w5 = is_week_record_completed(rec_w5)
                     is_no_rep_w5 = is_record_marked_no_report(rec_w5)
-                    wk_dt_5 = resolve_display_week_date(rec_w5, m_disp, wk_5, int(selected_year))
-                    with off_cols[idx_w5]:
-                        lines_html = [
-                            f"<div class='ctg-officer-wk-hdr'>"
-                            f"{wk_5} (Date: {wk_dt_5})"
-                            + ("<br><span style='color:#ef4444;'>❌ (No Report)</span>" if is_no_rep_w5 else "")
-                            + f"</div>"
-                        ]
-                        for lbl_txt, f_key in officer_field_labels:
-                            val_txt = str(rec_w5.get(f_key, "")).strip() if has_w5 else ("(No Report)" if is_no_rep_w5 else "")
-                            lines_html.append(
-                                f"<div style='font-size:0.86rem;padding:3px 0;border-bottom:1px solid rgba(148,163,184,0.22);'>"
-                                f"<b>{lbl_txt}</b> <span class='ctg-officer-val'>{html_esc(val_txt) if val_txt else '-'}</span>"
-                                f"</div>"
-                            )
-                        st.markdown(
-                            f"<div class='full-text-card' style='padding:10px;'>{''.join(lines_html)}</div>",
-                            unsafe_allow_html=True
+                    wk_dt_5 = resolve_display_week_date(rec_w5, m_disp, _wk_5, int(selected_year))
+                    lines_html = [
+                        f"<div class='ctg-officer-wk-hdr'>"
+                        f"{_wk_5} (Date: {wk_dt_5})"
+                        + ("<br><span style='color:#ef4444;'>❌ (No Report)</span>" if is_no_rep_w5 else "")
+                        + f"</div>"
+                    ]
+                    for lbl_txt, f_key in officer_field_labels:
+                        val_txt = str(rec_w5.get(f_key, "")).strip() if has_w5 else ("(No Report)" if is_no_rep_w5 else "")
+                        lines_html.append(
+                            f"<div style='font-size:0.90rem;padding:5px 2px;border-bottom:1px solid rgba(148,163,184,0.22);display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;'>"
+                            f"<b>{lbl_txt}</b> <span class='ctg-officer-val'>{html_esc(val_txt) if val_txt else '-'}</span>"
+                            f"</div>"
                         )
-            st.divider()
+                    st.markdown(
+                        f"<div class='full-text-card' style='padding:12px;'>{''.join(lines_html)}</div>",
+                        unsafe_allow_html=True,
+                    )
+                else:
+                    # Desktop View: Original 5-Column Side-by-Side Layout (Unchanged)
+                    off_cols = st.columns(len(m_disp_weeks))
+                    for idx_w5, wk_5 in enumerate(m_disp_weeks):
+                        rec_w5 = db_live.get(f"{focused_parish_for_sheets.upper()}__{m_disp.upper()}__{wk_5}", {})
+                        has_w5 = is_week_record_completed(rec_w5)
+                        is_no_rep_w5 = is_record_marked_no_report(rec_w5)
+                        wk_dt_5 = resolve_display_week_date(rec_w5, m_disp, wk_5, int(selected_year))
+                        with off_cols[idx_w5]:
+                            lines_html = [
+                                f"<div class='ctg-officer-wk-hdr'>"
+                                f"{wk_5} (Date: {wk_dt_5})"
+                                + ("<br><span style='color:#ef4444;'>❌ (No Report)</span>" if is_no_rep_w5 else "")
+                                + f"</div>"
+                            ]
+                            for lbl_txt, f_key in officer_field_labels:
+                                val_txt = str(rec_w5.get(f_key, "")).strip() if has_w5 else ("(No Report)" if is_no_rep_w5 else "")
+                                lines_html.append(
+                                    f"<div style='font-size:0.86rem;padding:3px 0;border-bottom:1px solid rgba(148,163,184,0.22);'>"
+                                    f"<b>{lbl_txt}</b> <span class='ctg-officer-val'>{html_esc(val_txt) if val_txt else '-'}</span>"
+                                    f"</div>"
+                                )
+                            st.markdown(
+                                f"<div class='full-text-card' style='padding:10px;'>{''.join(lines_html)}</div>",
+                                unsafe_allow_html=True
+                            )
+                st.divider()
 
     # =====================================================================
     # 📝 PAGE 3 (SECTION B): REMARKS PARA SA NAG-ATTEND NG MASS / PAMPAMILYA / ADAL / HOUSE CHURCH / ONLINE MASS / VISITORS
     # =====================================================================
-    with pwr_tabs_list[2]:
-        for m_disp in months_to_display:
-            m_disp_weeks = get_weeks_for_month_year(m_disp, int(selected_year))
-            st.markdown(
-                f"### 📝 Remarks para sa Nag-attend ng Mass / Pampamilya / Adal / House Church / Online Mass / Visitors (Galing sa Image/Excel Report) — `{focused_parish_for_sheets}` ({m_disp.upper()} {selected_year})"
-            )
-            if _is_mob_or_tab:
-                _def_rem_wk = view_week if view_week in m_disp_weeks else m_disp_weeks[0]
-                _sel_rem_wk = st.selectbox(
-                    f"🗓️ Pumili ng Linggo para sa Remarks ({m_disp} {selected_year}):",
-                    m_disp_weeks,
-                    index=m_disp_weeks.index(_def_rem_wk),
-                    key=f"mob_remarks_wk_sel_{m_disp}_{selected_year}",
-                )
-                _rem_weeks_iter = [_sel_rem_wk]
-            else:
-                _rem_weeks_iter = m_disp_weeks
-            for wk_r5 in _rem_weeks_iter:
-                rec_r5 = db_live.get(f"{focused_parish_for_sheets.upper()}__{m_disp.upper()}__{wk_r5}", {})
-                has_r5 = is_week_record_completed(rec_r5)
-                is_no_rep_r5 = is_record_marked_no_report(rec_r5)
-                wk_dt_r5 = resolve_display_week_date(rec_r5, m_disp, wk_r5, int(selected_year))
-                _base_rem_5 = str(rec_r5.get("remarks", "") or rec_r5.get("mass_remarks", "")).strip()
-                _dev_sum_5 = str(rec_r5.get("devotion_summary_text", "")).strip()
-                if _dev_sum_5 and _dev_sum_5 not in _base_rem_5:
-                    _base_rem_5 = f"{_base_rem_5}\n{_dev_sum_5}".strip()
-                raw_rem_5 = _base_rem_5 if has_r5 else ("(No Report)" if is_no_rep_r5 else "")
-                sub_ph_5 = str(rec_r5.get("submitted_at_ph", "") or rec_r5.get("updated_at", "")).strip() if has_r5 else ""
-                disp_rem_5 = html_esc(raw_rem_5).replace("\n", "<br>") if raw_rem_5 else "<span style='opacity:0.75;'>Wala pang nakalagay na Remarks para sa linggong ito.</span>"
+    if _pwr_mob_active_idx is None or _pwr_mob_active_idx == 2:
+        with pwr_tabs_list[2]:
+            for m_disp in months_to_display:
+                m_disp_weeks = get_weeks_for_month_year(m_disp, int(selected_year))
                 st.markdown(
-                    f"<div class='full-text-card' style='margin-bottom:10px;'>"
-                    f"<b>🗓️ {wk_r5} (Date: {wk_dt_r5})</b> — <code>{focused_parish_for_sheets}</code> "
-                    + (f"• 🇵🇭 <b>Submitted:</b> <code>{sub_ph_5}</code>" if sub_ph_5 else ("• ❌ <b>(No Report)</b>" if is_no_rep_r5 else "• ⏳ <i>Hindi Pa Tapos</i>"))
-                    + f"<br><hr style='margin:6px 0;'>"
-                    f"{disp_rem_5}"
-                    f"</div>",
-                    unsafe_allow_html=True
+                    f"### 📝 Remarks para sa Nag-attend ng Mass / Pampamilya / Adal / House Church / Online Mass / Visitors (Galing sa Image/Excel Report) — `{focused_parish_for_sheets}` ({m_disp.upper()} {selected_year})"
                 )
-            st.divider()
+                if _is_mob_or_tab:
+                    _def_rem_wk = view_week if view_week in m_disp_weeks else m_disp_weeks[0]
+                    _sel_rem_wk = st.selectbox(
+                        f"🗓️ Pumili ng Linggo para sa Remarks ({m_disp} {selected_year}):",
+                        m_disp_weeks,
+                        index=m_disp_weeks.index(_def_rem_wk),
+                        key=f"mob_remarks_wk_sel_{m_disp}_{selected_year}",
+                    )
+                    _rem_weeks_iter = [_sel_rem_wk]
+                else:
+                    _rem_weeks_iter = m_disp_weeks
+                for wk_r5 in _rem_weeks_iter:
+                    rec_r5 = db_live.get(f"{focused_parish_for_sheets.upper()}__{m_disp.upper()}__{wk_r5}", {})
+                    has_r5 = is_week_record_completed(rec_r5)
+                    is_no_rep_r5 = is_record_marked_no_report(rec_r5)
+                    wk_dt_r5 = resolve_display_week_date(rec_r5, m_disp, wk_r5, int(selected_year))
+                    _base_rem_5 = str(rec_r5.get("remarks", "") or rec_r5.get("mass_remarks", "")).strip()
+                    _dev_sum_5 = str(rec_r5.get("devotion_summary_text", "")).strip()
+                    if _dev_sum_5 and _dev_sum_5 not in _base_rem_5:
+                        _base_rem_5 = f"{_base_rem_5}\n{_dev_sum_5}".strip()
+                    raw_rem_5 = _base_rem_5 if has_r5 else ("(No Report)" if is_no_rep_r5 else "")
+                    sub_ph_5 = str(rec_r5.get("submitted_at_ph", "") or rec_r5.get("updated_at", "")).strip() if has_r5 else ""
+                    disp_rem_5 = html_esc(raw_rem_5).replace("\n", "<br>") if raw_rem_5 else "<span style='opacity:0.75;'>Wala pang nakalagay na Remarks para sa linggong ito.</span>"
+                    st.markdown(
+                        f"<div class='full-text-card' style='margin-bottom:10px;'>"
+                        f"<b>🗓️ {wk_r5} (Date: {wk_dt_r5})</b> — <code>{focused_parish_for_sheets}</code> "
+                        + (f"• 🇵🇭 <b>Submitted:</b> <code>{sub_ph_5}</code>" if sub_ph_5 else ("• ❌ <b>(No Report)</b>" if is_no_rep_r5 else "• ⏳ <i>Hindi Pa Tapos</i>"))
+                        + f"<br><hr style='margin:6px 0;'>"
+                        f"{disp_rem_5}"
+                        f"</div>",
+                        unsafe_allow_html=True
+                    )
+                st.divider()
 
     # =====================================================================
     # 📊 PAGE 4 (SECTION C): PARISH WEEKLY REPORT DATA (ADULTS / YOUTHS / KIDS ATTENDANCE SHEET)
     # =====================================================================
-    with pwr_tabs_list[3]:
-        for m_disp in months_to_display:
-            m_disp_weeks = get_weeks_for_month_year(m_disp, int(selected_year))
-            _att_lbl_p4 = "Adults / OFW Attendance — Walang Youth at Kids" if focused_parish_for_sheets == "HONGKONG PARISH" else "Adults/Youths/Kids Attendance"
-            st.markdown(
-                f"### 📊 Parish Weekly Report Data ({_att_lbl_p4}) — `{focused_parish_for_sheets}` ({m_disp.upper()} {selected_year})"
-            )
-            st.caption(
-                f"Maaari kang pumili ng Linggo ({len(m_disp_weeks)} Weeks sa {m_disp} o Lahat ng Weeks) sa dropdown sa ibaba o sa Top Control Bar upang makita ang listahan ng Attendance ({_att_lbl_p4})."
-            )
-
-            ms_c1, ms_c2 = st.columns([1.4, 1.4])
-            with ms_c1:
-                mem_sheet_week_opts = m_disp_weeks if _is_mob_or_tab else (m_disp_weeks + [f"Lahat ng Weeks (1st–{m_disp_weeks[-1]})"])
-                cur_ms_wk = st.session_state.get("member_sheet_week_sel", view_week)
-                if cur_ms_wk not in mem_sheet_week_opts:
-                    cur_ms_wk = (view_week if view_week in m_disp_weeks else m_disp_weeks[0]) if _is_mob_or_tab else (mem_sheet_week_opts[-1] if show_all_weeks_of_month else m_disp_weeks[0])
-                    st.session_state["member_sheet_week_sel"] = cur_ms_wk
-                sel_mem_sheet_wk = st.selectbox(
-                    f"🗓️ Pumili ng Linggo para sa {_att_lbl_p4} Sheet ({len(m_disp_weeks)} Weeks):",
-                    mem_sheet_week_opts,
-                    key=f"member_sheet_week_sel_{m_disp}" if show_all_months else "member_sheet_week_sel"
+    if _pwr_mob_active_idx is None or _pwr_mob_active_idx == 3:
+        with pwr_tabs_list[3]:
+            for m_disp in months_to_display:
+                m_disp_weeks = get_weeks_for_month_year(m_disp, int(selected_year))
+                _att_lbl_p4 = "Adults / OFW Attendance — Walang Youth at Kids" if focused_parish_for_sheets == "HONGKONG PARISH" else "Adults/Youths/Kids Attendance"
+                st.markdown(
+                    f"### 📊 Parish Weekly Report Data ({_att_lbl_p4}) — `{focused_parish_for_sheets}` ({m_disp.upper()} {selected_year})"
                 )
-            with ms_c2:
-                sel_mem_wk_for_date = sel_mem_sheet_wk if sel_mem_sheet_wk in m_disp_weeks else view_week
-                auto_dt_preview = get_week_date_for_month_year(m_disp, sel_mem_wk_for_date, int(selected_year))
-                st.info(f"📅 **Buwan & Linggo:** `{m_disp} {selected_year} — {sel_mem_sheet_wk}` (Petsa ng Pagsamba: **{auto_dt_preview}**)")
+                st.caption(
+                    f"Maaari kang pumili ng Linggo ({len(m_disp_weeks)} Weeks sa {m_disp} o Lahat ng Weeks) sa dropdown sa ibaba o sa Top Control Bar upang makita ang listahan ng Attendance ({_att_lbl_p4})."
+                )
 
-            mem_weeks_to_show = m_disp_weeks if sel_mem_sheet_wk not in m_disp_weeks else [sel_mem_sheet_wk]
-            for mw_item in mem_weeks_to_show:
-                mem_sheet_df, mem_meta = build_parish_member_attendance_sheet_df(focused_parish_for_sheets, m_disp, mw_item, selected_year)
-                _status_badge_t4 = "✅ Na-encode / Na-submit" if mem_meta.get("has_done") else "⏳ Blanko (Wala Pang Isinumiteng Report)"
-                st.markdown(f"**📋 {focused_parish_for_sheets} — {mw_item} of {m_disp.upper()} {selected_year} (Date: `{mem_meta['report_date']}` • {_status_badge_t4})**")
-                st.markdown("**🟢 ACTIVE MEMBERS ATTENDANCE (`ADULTS`, `YOUTHS`, `KID` — Cols A–I sa Google Drive Excel)**")
-                st.dataframe(mem_sheet_df, use_container_width=True, hide_index=True)
-                in_col_t4, vis_col_t4 = st.columns(2)
-                with in_col_t4:
-                    st.markdown("**🟡 INACTIVE MEMBERS ATTENDANCE (`ADULTS`, `YOUTHS`, `KIDS` — Cols J–R sa Google Drive Excel)**")
-                    st.dataframe(mem_meta.get("inactive_df", pd.DataFrame()), use_container_width=True, hide_index=True)
-                with vis_col_t4:
-                    st.markdown("**👋 VISITORS ATTENDANCE (`VISITORS` — Cols S–Z sa Google Drive Excel)**")
-                    st.dataframe(mem_meta.get("visitors_df", pd.DataFrame()), use_container_width=True, hide_index=True)
+                ms_c1, ms_c2 = st.columns([1.4, 1.4])
+                with ms_c1:
+                    mem_sheet_week_opts = m_disp_weeks if _is_mob_or_tab else (m_disp_weeks + [f"Lahat ng Weeks (1st–{m_disp_weeks[-1]})"])
+                    cur_ms_wk = st.session_state.get("member_sheet_week_sel", view_week)
+                    if cur_ms_wk not in mem_sheet_week_opts:
+                        cur_ms_wk = (view_week if view_week in m_disp_weeks else m_disp_weeks[0]) if _is_mob_or_tab else (mem_sheet_week_opts[-1] if show_all_weeks_of_month else m_disp_weeks[0])
+                        st.session_state["member_sheet_week_sel"] = cur_ms_wk
+                    sel_mem_sheet_wk = st.selectbox(
+                        f"🗓️ Pumili ng Linggo para sa {_att_lbl_p4} Sheet ({len(m_disp_weeks)} Weeks):",
+                        mem_sheet_week_opts,
+                        key=f"member_sheet_week_sel_{m_disp}" if show_all_months else "member_sheet_week_sel"
+                    )
+                with ms_c2:
+                    sel_mem_wk_for_date = sel_mem_sheet_wk if sel_mem_sheet_wk in m_disp_weeks else view_week
+                    auto_dt_preview = get_week_date_for_month_year(m_disp, sel_mem_wk_for_date, int(selected_year))
+                    st.info(f"📅 **Buwan & Linggo:** `{m_disp} {selected_year} — {sel_mem_sheet_wk}` (Petsa ng Pagsamba: **{auto_dt_preview}**)")
+
+                mem_weeks_to_show = m_disp_weeks if sel_mem_sheet_wk not in m_disp_weeks else [sel_mem_sheet_wk]
+                for mw_item in mem_weeks_to_show:
+                    mem_sheet_df, mem_meta = build_parish_member_attendance_sheet_df(focused_parish_for_sheets, m_disp, mw_item, selected_year)
+                    _status_badge_t4 = "✅ Na-encode / Na-submit" if mem_meta.get("has_done") else "⏳ Blanko (Wala Pang Isinumiteng Report)"
+                    st.markdown(f"**📋 {focused_parish_for_sheets} — {mw_item} of {m_disp.upper()} {selected_year} (Date: `{mem_meta['report_date']}` • {_status_badge_t4})**")
+                    st.markdown("**🟢 ACTIVE MEMBERS ATTENDANCE (`ADULTS`, `YOUTHS`, `KID` — Cols A–I sa Google Drive Excel)**")
+                    st.dataframe(mem_sheet_df, use_container_width=True, hide_index=True)
+                    in_col_t4, vis_col_t4 = st.columns(2)
+                    with in_col_t4:
+                        st.markdown("**🟡 INACTIVE MEMBERS ATTENDANCE (`ADULTS`, `YOUTHS`, `KIDS` — Cols J–R sa Google Drive Excel)**")
+                        st.dataframe(mem_meta.get("inactive_df", pd.DataFrame()), use_container_width=True, hide_index=True)
+                    with vis_col_t4:
+                        st.markdown("**👋 VISITORS ATTENDANCE (`VISITORS` — Cols S–Z sa Google Drive Excel)**")
+                        st.dataframe(mem_meta.get("visitors_df", pd.DataFrame()), use_container_width=True, hide_index=True)
 
 
-            st.divider()
+                st.divider()
 
     # =====================================================================
     # 📅 PAGE 5 (SECTION D): BUONG BUWAN — PARISH MONITORING REPORT & SUMMARY FOR POSTING
     # =====================================================================
-    with pwr_tabs_list[4]:
-        for m_disp in months_to_display:
-            m_disp_weeks = get_weeks_for_month_year(m_disp, int(selected_year))
-            st.markdown(
-                f"### 📅 Buong Buwan ng {m_disp.upper()} {selected_year} — Parish Monitoring Report & Summary for Posting (1st Week hanggang {m_disp_weeks[-1]})"
-            )
-            parishes_to_show_d = PARISH_ORDER if effective_parish_filter == "Lahat ng Parokya" else [p for p in PARISH_ORDER if normalize_parish_match(p, effective_parish_filter)]
-            if _is_mob_or_tab:
-                _def_post_wk = view_week if view_week in m_disp_weeks else m_disp_weeks[0]
-                _sel_post_wk = st.selectbox(
-                    f"🗓️ Pumili ng Linggo para sa Monitoring & Summary for Posting ({m_disp} {selected_year}):",
-                    m_disp_weeks,
-                    index=m_disp_weeks.index(_def_post_wk),
-                    key=f"mob_monitoring_post_wk_sel_{m_disp}_{selected_year}",
+    if _pwr_mob_active_idx is None or _pwr_mob_active_idx == 4:
+        with pwr_tabs_list[4]:
+            for m_disp in months_to_display:
+                m_disp_weeks = get_weeks_for_month_year(m_disp, int(selected_year))
+                st.markdown(
+                    f"### 📅 Buong Buwan ng {m_disp.upper()} {selected_year} — Parish Monitoring Report & Summary for Posting (1st Week hanggang {m_disp_weeks[-1]})"
                 )
-                _post_weeks_iter = [_sel_post_wk]
-            else:
-                _post_weeks_iter = m_disp_weeks
-            for wk_pair in _post_weeks_iter:
-                wk_pair_dt = get_week_date_for_month_year(m_disp, wk_pair, int(selected_year))
-                st.markdown(f"#### 🗓️ {wk_pair} of {m_disp.upper()} {selected_year} (Petsa ng Sabado: `{wk_pair_dt}`)")
-                att_monitoring_df = build_parish_monitoring_attendance_df(m_disp, wk_pair, effective_parish_filter)
-                st.dataframe(att_monitoring_df, use_container_width=True, hide_index=True)
+                parishes_to_show_d = PARISH_ORDER if effective_parish_filter == "Lahat ng Parokya" else [p for p in PARISH_ORDER if normalize_parish_match(p, effective_parish_filter)]
+                if _is_mob_or_tab:
+                    _def_post_wk = view_week if view_week in m_disp_weeks else m_disp_weeks[0]
+                    _sel_post_wk = st.selectbox(
+                        f"🗓️ Pumili ng Linggo para sa Monitoring & Summary for Posting ({m_disp} {selected_year}):",
+                        m_disp_weeks,
+                        index=m_disp_weeks.index(_def_post_wk),
+                        key=f"mob_monitoring_post_wk_sel_{m_disp}_{selected_year}",
+                    )
+                    _post_weeks_iter = [_sel_post_wk]
+                else:
+                    _post_weeks_iter = m_disp_weeks
+                for wk_pair in _post_weeks_iter:
+                    wk_pair_dt = get_week_date_for_month_year(m_disp, wk_pair, int(selected_year))
+                    st.markdown(f"#### 🗓️ {wk_pair} of {m_disp.upper()} {selected_year} (Petsa ng Sabado: `{wk_pair_dt}`)")
+                    att_monitoring_df = build_parish_monitoring_attendance_df(m_disp, wk_pair, effective_parish_filter)
+                    if _pwr_dev_mode == "Mobile Phone Preview":
+                        render_weekly_report_mobile_cards(
+                            att_monitoring_df.to_dict(orient="records") if not att_monitoring_df.empty else [],
+                            primary_key="Parokya",
+                            status_key="Status",
+                        )
+                    else:
+                        st.dataframe(att_monitoring_df, use_container_width=True, hide_index=True)
 
-                for p_item in parishes_to_show_d:
-                    df_post_p = build_summary_for_posting_per_parish_df(p_item, m_disp, wk_pair)
-                    st.dataframe(df_post_p, use_container_width=True, hide_index=True)
-                    if "HONG" not in p_item.upper():
-                        _dev_rec_t4 = db_live.get(make_weekly_report_key(p_item, m_disp, wk_pair), {})
-
-                        if has_submitted_outreach_record(_dev_rec_t4) or len(parishes_to_show_d) == 1:
-                            _hv_t4 = get_parish_outreach_10slots_from_record(_dev_rec_t4, p_item, m_disp, wk_pair, "hv")
-                            _mw_t4 = get_parish_outreach_10slots_from_record(_dev_rec_t4, p_item, m_disp, wk_pair, "mw")
-                            _ind_t4 = get_parish_outreach_10slots_from_record(_dev_rec_t4, p_item, m_disp, wk_pair, "ind")
-                            with st.expander(f"📊 Summary ng House Visitation, Missionary Work, Indoctrination & Buong Remarks — {p_item} ({m_disp} {selected_year} • {wk_pair})", expanded=has_submitted_outreach_record(_dev_rec_t4)):
-                                st.markdown(
-                                    render_outreach_full_summary_and_readable_remarks_html(
-                                        p_item,
-                                        m_disp,
-                                        wk_pair,
-                                        _hv_t4,
-                                        _mw_t4,
-                                        _ind_t4,
-                                        str(_dev_rec_t4.get("outreach_general_remarks", "") or ""),
-                                    ),
-                                    unsafe_allow_html=True,
+                    for p_item in parishes_to_show_d:
+                        df_post_p = build_summary_for_posting_per_parish_df(p_item, m_disp, wk_pair)
+                        if _pwr_dev_mode == "Mobile Phone Preview":
+                            with st.expander(f"📋 Summary for Posting — {p_item} ({wk_pair})", expanded=(len(parishes_to_show_d) == 1)):
+                                render_weekly_report_mobile_cards(
+                                    df_post_p.to_dict(orient="records") if not df_post_p.empty else [],
+                                    primary_key=df_post_p.columns[0] if len(df_post_p.columns) > 0 else "Parokya",
+                                    status_key="Status",
                                 )
-            st.divider()
+                        else:
+                            st.dataframe(df_post_p, use_container_width=True, hide_index=True)
+                        if "HONG" not in p_item.upper():
+                            _dev_rec_t4 = db_live.get(make_weekly_report_key(p_item, m_disp, wk_pair), {})
+
+                            if has_submitted_outreach_record(_dev_rec_t4) or len(parishes_to_show_d) == 1:
+                                _hv_t4 = get_parish_outreach_10slots_from_record(_dev_rec_t4, p_item, m_disp, wk_pair, "hv")
+                                _mw_t4 = get_parish_outreach_10slots_from_record(_dev_rec_t4, p_item, m_disp, wk_pair, "mw")
+                                _ind_t4 = get_parish_outreach_10slots_from_record(_dev_rec_t4, p_item, m_disp, wk_pair, "ind")
+                                with st.expander(f"📊 Summary ng House Visitation, Missionary Work, Indoctrination & Buong Remarks — {p_item} ({m_disp} {selected_year} • {wk_pair})", expanded=has_submitted_outreach_record(_dev_rec_t4)):
+                                    st.markdown(
+                                        render_outreach_full_summary_and_readable_remarks_html(
+                                            p_item,
+                                            m_disp,
+                                            wk_pair,
+                                            _hv_t4,
+                                            _mw_t4,
+                                            _ind_t4,
+                                            str(_dev_rec_t4.get("outreach_general_remarks", "") or ""),
+                                        ),
+                                        unsafe_allow_html=True,
+                                    )
+                st.divider()
 
     # =====================================================================
     # 🏆 PAGE 6 (SECTION E - MASTER ADMIN EXCLUSIVE): CHURCH OF THE TEMPLE OF GOD – PARISH MINISTRY PERFORMANCE REPORT
@@ -20660,895 +20834,906 @@ def render_weekly_report_page():
     # =====================================================================
     # 🏅 TAB 5: PASSING MINISTRY AREAS (≥ 75% PASSING STANDARD — PER MONTH & WEEKS)
     # =====================================================================
-    with pwr_tabs_list[5]:
-        st.markdown(
-            f"<div style='background:linear-gradient(135deg, #064E3B 0%, #0F172A 100%);"
-            f"border:1px solid rgba(16,185,129,0.5);border-radius:14px;padding:16px 20px;margin-bottom:14px;'>"
-            f"<div style='font-size:1.22rem;font-weight:800;color:#F8FAFC;'>"
-            f"🏅 Ministry Areas Passing Report (Passing Standard: ≥ 75% Attendance)"
-            f"</div>"
-            f"<div style='font-size:0.86rem;color:#A7F3D0;margin-top:4px;'>"
-            f"Tanging ang mga Ministry Areas na nakapasa sa <b>75% Passing Standard</b> bawat linggo at sa buong buwan ng "
-            f"<b>{view_month.upper()} {selected_year}</b> ({len(active_month_weeks)} Weeks) ang ipinapakita rito."
-            f"</div></div>",
-            unsafe_allow_html=True
-        )
-
-        target_parishes_pass = (
-            PARISH_ORDER
-            if (is_master and effective_parish_filter == "Lahat ng Parokya")
-            else ([focused_parish_for_sheets] if is_master else [my_parish])
-        )
-        ministry_area_defs = [
-            ("Mass", "mass_a", "mass_y", "say"),
-            ("Pampamilya", "pampamilya_a", "pampamilya_y", "say"),
-            ("Adal ti Evangelio", "adal_a", "adal_y", "say"),
-            ("Online Ministry", "online_a", "online_y", "say"),
-            ("Youth Fellowship", None, "youth_y", "youth"),
-            ("Kids Fellowship", None, "kids_k", "kids"),
-        ]
-
-        pass_matrix_rows: Any = []
-        detailed_pass_cards: Any = []
-        total_weekly_pass_events = 0
-        parishes_with_any_pass = 0
-        area_pass_counter = {m_lbl: 0 for m_lbl, _, _, _ in ministry_area_defs}
-
-        for p_item in target_parishes_pass:
-            denoms_p = get_parish_member_denominators(p_item)
-            short_p_lbl = "MALANAS HOUSE CHURCH" if p_item == "MALANAS PARISH" else ("HONGKONG CHAPTER" if p_item == "HONGKONG PARISH" else p_item)
-            row_dict = {"Parokya": short_p_lbl}
-            area_weeks_passed = {m_lbl: [] for m_lbl, _, _, _ in ministry_area_defs}
-            area_pcts_month = {m_lbl: [] for m_lbl, _, _, _ in ministry_area_defs}
-            parish_passed_any: Any = False
-
-            eff_wks_parish = get_effective_reporting_weeks_count_for_parish_month(p_item, view_month, int(selected_year), db_live)
-            for wk_lbl in active_month_weeks:
-                rec_w = db_live.get(f"{p_item.upper()}__{view_month.upper()}__{wk_lbl}", {})
-                if is_record_marked_church_event(rec_w):
-                    ev_lbl_w = str(rec_w.get("church_event_title") or "Church Event")
-                    row_dict[wk_lbl] = f"🏛️ ({ev_lbl_w} — -1 Wk)"
-                    continue
-                has_w = is_week_record_completed(rec_w)
-                passed_in_wk: Any = []
-                if has_w:
-                    d_say = int(rec_w.get("total_members_say", 0)) or denoms_p["say"]
-                    d_y = int(rec_w.get("total_members_y", 0)) or denoms_p["youth"]
-                    d_k = int(rec_w.get("total_members_k", 0)) or denoms_p["kids"]
-                    denom_map = {"say": d_say, "youth": d_y, "kids": d_k}
-
-                    for m_lbl, k_a, k_2, d_key in ministry_area_defs:
-                        if p_item == "HONGKONG PARISH" and m_lbl not in ["Mass", "Online Ministry"]:
-                            continue
-                        att_v = (int(rec_w.get(k_a, 0)) if k_a else 0) + (int(rec_w.get(k_2, 0)) if k_2 else 0)
-                        den_v = denom_map.get(d_key, 0)
-                        pct_v = int(round((att_v / den_v) * 100)) if den_v > 0 else 0
-                        area_pcts_month[m_lbl].append(pct_v)
-                        if pct_v >= 75:
-                            passed_in_wk.append(f"🟢 {m_lbl} ({pct_v}%)")
-                            area_weeks_passed[m_lbl].append(f"{wk_lbl} ({pct_v}%)")
-                            area_pass_counter[m_lbl] += 1
-                            total_weekly_pass_events += 1
-                            parish_passed_any = True
-
-                row_dict[wk_lbl] = " • ".join(passed_in_wk) if passed_in_wk else "—"
-
-            if parish_passed_any:
-                parishes_with_any_pass += 1
-
-            # Summarize how many weeks each Ministry Area passed (>= 75%) in this month (using eff_wks_parish after subtracting Church Event weeks)
-            weeks_count_summary: Any = []
-            monthly_avg_passed: Any = []
-            for m_lbl, _, _, _ in ministry_area_defs:
-                if p_item == "HONGKONG PARISH" and m_lbl not in ["Mass", "Online Ministry"]:
-                    continue
-                w_list = area_weeks_passed[m_lbl]
-                if len(w_list) > 0:
-                    weeks_count_summary.append(f"✅ {m_lbl}: {len(w_list)}/{eff_wks_parish} Weeks")
-                p_list = area_pcts_month[m_lbl]
-                if p_list:
-                    avg_m_pct = int(round(sum(p_list) / len(p_list)))
-                    if avg_m_pct >= 75:
-                        monthly_avg_passed.append(f"🏅 {m_lbl} ({avg_m_pct}% Avg)")
-
-            row_dict[f"Ilang Weeks Nakapasa (Active Weeks)"] = " | ".join(weeks_count_summary) if weeks_count_summary else "Wala pang ≥75%"
-            row_dict["Monthly Passing Average (≥75%)"] = " • ".join(monthly_avg_passed) if monthly_avg_passed else "—"
-            pass_matrix_rows.append(row_dict)
-
-            if parish_passed_any:
-                detailed_pass_cards.append({
-                    "parish": short_p_lbl,
-                    "weeks_summary": weeks_count_summary,
-                    "monthly_avg_passed": monthly_avg_passed,
-                    "area_weeks_passed": {k: v for k, v in area_weeks_passed.items() if v}
-                })
-
-        top_area_name = max(area_pass_counter.items(), key=lambda x: x[1])[0] if total_weekly_pass_events > 0 else "N/A"
-        pm1, pm2, pm3, pm4 = st.columns(4)
-        pm1.metric("🏛️ Parokyang May Passed Area (≥75%)", f"{parishes_with_any_pass} / {len(target_parishes_pass)}")
-        pm2.metric("🟢 Total Weekly Area Passes (≥75%)", total_weekly_pass_events)
-        pm3.metric("🏆 Top Passing Ministry Area", top_area_name)
-        pm4.metric("📅 Saklaw na Buwan", f"{view_month} {selected_year} ({len(active_month_weeks)} Wks)")
-
-        st.markdown(f"#### 📋 Matrix ng mga Nakapasa sa 75% Passing Standard — `{view_month.upper()} {selected_year}` (1st Week hanggang {active_month_weeks[-1]})")
-        df_pass_matrix = pd.DataFrame(pass_matrix_rows)
-        if _is_mob_or_tab and not df_pass_matrix.empty:
-            _def_pass_wk = view_week if view_week in active_month_weeks else active_month_weeks[0]
-            _sel_pass_wk = st.selectbox(
-                f"🗓️ Pumili ng Linggo para sa ≥75% Passing Matrix ({view_month} {selected_year}):",
-                active_month_weeks,
-                index=active_month_weeks.index(_def_pass_wk),
-                key=f"mob_pass75_wk_sel_{view_month}_{selected_year}",
+    if _pwr_mob_active_idx is None or _pwr_mob_active_idx == 5:
+        with pwr_tabs_list[5]:
+            st.markdown(
+                f"<div style='background:linear-gradient(135deg, #064E3B 0%, #0F172A 100%);"
+                f"border:1px solid rgba(16,185,129,0.5);border-radius:14px;padding:16px 20px;margin-bottom:14px;'>"
+                f"<div style='font-size:1.22rem;font-weight:800;color:#F8FAFC;'>"
+                f"🏅 Ministry Areas Passing Report (Passing Standard: ≥ 75% Attendance)"
+                f"</div>"
+                f"<div style='font-size:0.86rem;color:#A7F3D0;margin-top:4px;'>"
+                f"Tanging ang mga Ministry Areas na nakapasa sa <b>75% Passing Standard</b> bawat linggo at sa buong buwan ng "
+                f"<b>{view_month.upper()} {selected_year}</b> ({len(active_month_weeks)} Weeks) ang ipinapakita rito."
+                f"</div></div>",
+                unsafe_allow_html=True
             )
-            _mob_pass_cols = [c for c in ["Parokya", _sel_pass_wk, "Ilang Weeks Nakapasa (Active Weeks)", "Monthly Passing Average (≥75%)"] if c in df_pass_matrix.columns]
-            st.dataframe(df_pass_matrix[_mob_pass_cols], use_container_width=True, hide_index=True)
-        else:
-            st.dataframe(df_pass_matrix, use_container_width=True, hide_index=True)
 
-        if detailed_pass_cards:
-            st.markdown("#### 🏅 Detalyadong Talaan ng mga Parokya at Ministry Areas na Nakapasa (≥ 75%)")
-            for p_card in detailed_pass_cards:
-                area_lines_html = "".join(
-                    f"<div style='margin:4px 0;font-size:0.88rem;'>"
-                    f"<span style='background:#065F46;color:#D1FAE5;padding:2px 8px;border-radius:8px;font-weight:700;'>✅ {a_name}</span> "
-                    f"— Nakapasa ng <b>{len(w_arr)}/{len(active_month_weeks)} Weeks</b>: <code>{', '.join(w_arr)}</code>"
-                    f"</div>"
-                    for a_name, w_arr in p_card["area_weeks_passed"].items()
-                )
-                avg_badge_html = (
-                    f"<div style='margin-top:6px;font-size:0.86rem;color:#FDE68A;'><b>🏆 Monthly Overall Passing Average (≥75%):</b> {' | '.join(p_card['monthly_avg_passed'])}</div>"
-                    if p_card["monthly_avg_passed"] else ""
-                )
-                st.markdown(
-                    f"<div class='full-text-card' style='border-left:5px solid #10B981;margin-bottom:10px;'>"
-                    f"<div style='font-size:1.05rem;font-weight:800;color:#34D399;margin-bottom:6px;'>⛪ {p_card['parish']} — {view_month.upper()} {selected_year}</div>"
-                    f"{area_lines_html}"
-                    f"{avg_badge_html}"
-                    f"</div>",
-                    unsafe_allow_html=True
-                )
-        else:
-            st.info(f"Wala pang naitalang Ministry Area na umabot sa ≥ 75% Passing Rate para sa {view_month} {selected_year}.")
+            target_parishes_pass = (
+                PARISH_ORDER
+                if (is_master and effective_parish_filter == "Lahat ng Parokya")
+                else ([focused_parish_for_sheets] if is_master else [my_parish])
+            )
+            ministry_area_defs = [
+                ("Mass", "mass_a", "mass_y", "say"),
+                ("Pampamilya", "pampamilya_a", "pampamilya_y", "say"),
+                ("Adal ti Evangelio", "adal_a", "adal_y", "say"),
+                ("Online Ministry", "online_a", "online_y", "say"),
+                ("Youth Fellowship", None, "youth_y", "youth"),
+                ("Kids Fellowship", None, "kids_k", "kids"),
+            ]
 
-        pass_csv_bytes = df_pass_matrix.to_csv(index=False).encode("utf-8-sig")
-        st.download_button(
-            label=f"📥 I-download ang ≥75% Passing Ministry Areas Report ({view_month} {selected_year} .csv)",
-            data=pass_csv_bytes,
-            file_name=f"CTG_Passing_75Pct_Ministry_Areas_{view_month}_{selected_year}.csv",
-            mime="text/csv",
-            use_container_width=True,
-            key=f"dl_pass_75_{view_month}_{selected_year}"
-        )
+            pass_matrix_rows: Any = []
+            detailed_pass_cards: Any = []
+            total_weekly_pass_events = 0
+            parishes_with_any_pass = 0
+            area_pass_counter = {m_lbl: 0 for m_lbl, _, _, _ in ministry_area_defs}
+
+            for p_item in target_parishes_pass:
+                denoms_p = get_parish_member_denominators(p_item)
+                short_p_lbl = "MALANAS HOUSE CHURCH" if p_item == "MALANAS PARISH" else ("HONGKONG CHAPTER" if p_item == "HONGKONG PARISH" else p_item)
+                row_dict = {"Parokya": short_p_lbl}
+                area_weeks_passed = {m_lbl: [] for m_lbl, _, _, _ in ministry_area_defs}
+                area_pcts_month = {m_lbl: [] for m_lbl, _, _, _ in ministry_area_defs}
+                parish_passed_any: Any = False
+
+                eff_wks_parish = get_effective_reporting_weeks_count_for_parish_month(p_item, view_month, int(selected_year), db_live)
+                for wk_lbl in active_month_weeks:
+                    rec_w = db_live.get(f"{p_item.upper()}__{view_month.upper()}__{wk_lbl}", {})
+                    if is_record_marked_church_event(rec_w):
+                        ev_lbl_w = str(rec_w.get("church_event_title") or "Church Event")
+                        row_dict[wk_lbl] = f"🏛️ ({ev_lbl_w} — -1 Wk)"
+                        continue
+                    has_w = is_week_record_completed(rec_w)
+                    passed_in_wk: Any = []
+                    if has_w:
+                        d_say = int(rec_w.get("total_members_say", 0)) or denoms_p["say"]
+                        d_y = int(rec_w.get("total_members_y", 0)) or denoms_p["youth"]
+                        d_k = int(rec_w.get("total_members_k", 0)) or denoms_p["kids"]
+                        denom_map = {"say": d_say, "youth": d_y, "kids": d_k}
+
+                        for m_lbl, k_a, k_2, d_key in ministry_area_defs:
+                            if p_item == "HONGKONG PARISH" and m_lbl not in ["Mass", "Online Ministry"]:
+                                continue
+                            att_v = (int(rec_w.get(k_a, 0)) if k_a else 0) + (int(rec_w.get(k_2, 0)) if k_2 else 0)
+                            den_v = denom_map.get(d_key, 0)
+                            pct_v = int(round((att_v / den_v) * 100)) if den_v > 0 else 0
+                            area_pcts_month[m_lbl].append(pct_v)
+                            if pct_v >= 75:
+                                passed_in_wk.append(f"🟢 {m_lbl} ({pct_v}%)")
+                                area_weeks_passed[m_lbl].append(f"{wk_lbl} ({pct_v}%)")
+                                area_pass_counter[m_lbl] += 1
+                                total_weekly_pass_events += 1
+                                parish_passed_any = True
+
+                    row_dict[wk_lbl] = " • ".join(passed_in_wk) if passed_in_wk else "—"
+
+                if parish_passed_any:
+                    parishes_with_any_pass += 1
+
+                # Summarize how many weeks each Ministry Area passed (>= 75%) in this month (using eff_wks_parish after subtracting Church Event weeks)
+                weeks_count_summary: Any = []
+                monthly_avg_passed: Any = []
+                for m_lbl, _, _, _ in ministry_area_defs:
+                    if p_item == "HONGKONG PARISH" and m_lbl not in ["Mass", "Online Ministry"]:
+                        continue
+                    w_list = area_weeks_passed[m_lbl]
+                    if len(w_list) > 0:
+                        weeks_count_summary.append(f"✅ {m_lbl}: {len(w_list)}/{eff_wks_parish} Weeks")
+                    p_list = area_pcts_month[m_lbl]
+                    if p_list:
+                        avg_m_pct = int(round(sum(p_list) / len(p_list)))
+                        if avg_m_pct >= 75:
+                            monthly_avg_passed.append(f"🏅 {m_lbl} ({avg_m_pct}% Avg)")
+
+                row_dict[f"Ilang Weeks Nakapasa (Active Weeks)"] = " | ".join(weeks_count_summary) if weeks_count_summary else "Wala pang ≥75%"
+                row_dict["Monthly Passing Average (≥75%)"] = " • ".join(monthly_avg_passed) if monthly_avg_passed else "—"
+                pass_matrix_rows.append(row_dict)
+
+                if parish_passed_any:
+                    detailed_pass_cards.append({
+                        "parish": short_p_lbl,
+                        "weeks_summary": weeks_count_summary,
+                        "monthly_avg_passed": monthly_avg_passed,
+                        "area_weeks_passed": {k: v for k, v in area_weeks_passed.items() if v}
+                    })
+
+            top_area_name = max(area_pass_counter.items(), key=lambda x: x[1])[0] if total_weekly_pass_events > 0 else "N/A"
+            pm1, pm2, pm3, pm4 = st.columns(4)
+            pm1.metric("🏛️ Parokyang May Passed Area (≥75%)", f"{parishes_with_any_pass} / {len(target_parishes_pass)}")
+            pm2.metric("🟢 Total Weekly Area Passes (≥75%)", total_weekly_pass_events)
+            pm3.metric("🏆 Top Passing Ministry Area", top_area_name)
+            pm4.metric("📅 Saklaw na Buwan", f"{view_month} {selected_year} ({len(active_month_weeks)} Wks)")
+
+            st.markdown(f"#### 📋 Matrix ng mga Nakapasa sa 75% Passing Standard — `{view_month.upper()} {selected_year}` (1st Week hanggang {active_month_weeks[-1]})")
+            df_pass_matrix = pd.DataFrame(pass_matrix_rows)
+            if _is_mob_or_tab and not df_pass_matrix.empty:
+                _def_pass_wk = view_week if view_week in active_month_weeks else active_month_weeks[0]
+                _sel_pass_wk = st.selectbox(
+                    f"🗓️ Pumili ng Linggo para sa ≥75% Passing Matrix ({view_month} {selected_year}):",
+                    active_month_weeks,
+                    index=active_month_weeks.index(_def_pass_wk),
+                    key=f"mob_pass75_wk_sel_{view_month}_{selected_year}",
+                )
+                _mob_pass_cols = [c for c in ["Parokya", _sel_pass_wk, "Ilang Weeks Nakapasa (Active Weeks)", "Monthly Passing Average (≥75%)"] if c in df_pass_matrix.columns]
+                if _pwr_dev_mode == "Mobile Phone Preview":
+                    render_weekly_report_mobile_cards(
+                        df_pass_matrix[_mob_pass_cols].to_dict(orient="records"),
+                        primary_key="Parokya",
+                        status_key="Monthly Passing Average (≥75%)",
+                    )
+                else:
+                    st.dataframe(df_pass_matrix[_mob_pass_cols], use_container_width=True, hide_index=True)
+            else:
+                st.dataframe(df_pass_matrix, use_container_width=True, hide_index=True)
+
+            if detailed_pass_cards:
+                st.markdown("#### 🏅 Detalyadong Talaan ng mga Parokya at Ministry Areas na Nakapasa (≥ 75%)")
+                for p_card in detailed_pass_cards:
+                    area_lines_html = "".join(
+                        f"<div style='margin:4px 0;font-size:0.88rem;'>"
+                        f"<span style='background:#065F46;color:#D1FAE5;padding:2px 8px;border-radius:8px;font-weight:700;'>✅ {a_name}</span> "
+                        f"— Nakapasa ng <b>{len(w_arr)}/{len(active_month_weeks)} Weeks</b>: <code>{', '.join(w_arr)}</code>"
+                        f"</div>"
+                        for a_name, w_arr in p_card["area_weeks_passed"].items()
+                    )
+                    avg_badge_html = (
+                        f"<div style='margin-top:6px;font-size:0.86rem;color:#FDE68A;'><b>🏆 Monthly Overall Passing Average (≥75%):</b> {' | '.join(p_card['monthly_avg_passed'])}</div>"
+                        if p_card["monthly_avg_passed"] else ""
+                    )
+                    st.markdown(
+                        f"<div class='full-text-card' style='border-left:5px solid #10B981;margin-bottom:10px;'>"
+                        f"<div style='font-size:1.05rem;font-weight:800;color:#34D399;margin-bottom:6px;'>⛪ {p_card['parish']} — {view_month.upper()} {selected_year}</div>"
+                        f"{area_lines_html}"
+                        f"{avg_badge_html}"
+                        f"</div>",
+                        unsafe_allow_html=True
+                    )
+            else:
+                st.info(f"Wala pang naitalang Ministry Area na umabot sa ≥ 75% Passing Rate para sa {view_month} {selected_year}.")
+
+            pass_csv_bytes = df_pass_matrix.to_csv(index=False).encode("utf-8-sig")
+            st.download_button(
+                label=f"📥 I-download ang ≥75% Passing Ministry Areas Report ({view_month} {selected_year} .csv)",
+                data=pass_csv_bytes,
+                file_name=f"CTG_Passing_75Pct_Ministry_Areas_{view_month}_{selected_year}.csv",
+                mime="text/csv",
+                use_container_width=True,
+                key=f"dl_pass_75_{view_month}_{selected_year}"
+            )
 
     # =====================================================================
     # 📊 TAB 6 (MASTER ADMIN EXCLUSIVE): MODULE 2 — WEEKLY PERFORMANCE REPORTS (PWR 2027 MONTHLY & WHOLE-YEAR CONSOLIDATION)
     # Exact Image 1 (Monthly Sheets) & Image 2 (CONSOLIDATED AS OF 2027) Layout + Two-Way Google Drive Sync
     # =====================================================================
     if is_master:
-        with pwr_tabs_list[6]:
-            st.markdown(
-                f"<div style='background:linear-gradient(135deg, #1E3A8A 0%, #0F172A 100%);"
-                f"border:1px solid rgba(59,130,246,0.5);border-radius:14px;padding:16px 20px;margin-bottom:14px;'>"
-                f"<div style='font-size:1.22rem;font-weight:800;color:#F8FAFC;'>"
-                f"📊 CHURCH OF THE TEMPLE OF GOD PERFORMANCE {selected_year} — Monthly & Whole-Year Consolidation (`CTG_PWR_2027_CONSOLIDATION.xlsx`)"
-                f"</div>"
-                f"<div style='font-size:0.85rem;color:#BFDBFE;margin-top:4px;'>"
-                f"Direktang naka-konekta sa Google Drive Excel Template (<a href='{MASTER_PWR_2027_CONSOLIDATION_URL}' target='_blank' style='color:#93C5FD;font-weight:700;'>Buksan ang CTG_PWR_2027_CONSOLIDATION.xlsx sa Google Drive</a>). "
-                f"Ang lahat ng datos na isinumite ng mga Parish Leaders para sa <b>W-1 hanggang W-5 (Columns B–F)</b> ay awtomatikong inilalagay sa tamang Parokya at Buwan nang <b>hindi binubura ang mga Excel Formula sa Columns G, H, I, J, at K</b>."
-                f"</div></div>",
-                unsafe_allow_html=True
-            )
+        if _pwr_mob_active_idx is None or _pwr_mob_active_idx == 6:
+            with pwr_tabs_list[6]:
+                st.markdown(
+                    f"<div style='background:linear-gradient(135deg, #1E3A8A 0%, #0F172A 100%);"
+                    f"border:1px solid rgba(59,130,246,0.5);border-radius:14px;padding:16px 20px;margin-bottom:14px;'>"
+                    f"<div style='font-size:1.22rem;font-weight:800;color:#F8FAFC;'>"
+                    f"📊 CHURCH OF THE TEMPLE OF GOD PERFORMANCE {selected_year} — Monthly & Whole-Year Consolidation (`CTG_PWR_2027_CONSOLIDATION.xlsx`)"
+                    f"</div>"
+                    f"<div style='font-size:0.85rem;color:#BFDBFE;margin-top:4px;'>"
+                    f"Direktang naka-konekta sa Google Drive Excel Template (<a href='{MASTER_PWR_2027_CONSOLIDATION_URL}' target='_blank' style='color:#93C5FD;font-weight:700;'>Buksan ang CTG_PWR_2027_CONSOLIDATION.xlsx sa Google Drive</a>). "
+                    f"Ang lahat ng datos na isinumite ng mga Parish Leaders para sa <b>W-1 hanggang W-5 (Columns B–F)</b> ay awtomatikong inilalagay sa tamang Parokya at Buwan nang <b>hindi binubura ang mga Excel Formula sa Columns G, H, I, J, at K</b>."
+                    f"</div></div>",
+                    unsafe_allow_html=True
+                )
 
-            @st.cache_data(ttl=3600, max_entries=2, show_spinner=False)
-            def _extract_cached_consolidation_sheet_values(raw_b: bytes) -> dict:
-                out_map: dict = {}
-                try:
-                    wb_tmp = openpyxl.load_workbook(io.BytesIO(raw_b), data_only=False, read_only=True)
-                    for s_nm in wb_tmp.sheetnames:
-                        if s_nm == "CONSOLIDATED AS OF 2027":
-                            continue
-                        ws_t = wb_tmp[s_nm]
-                        s_rows: dict = {}
-                        for r_idx, row_vals in enumerate(ws_t.iter_rows(values_only=True), 1):
-                            s_rows[r_idx] = list(row_vals[:11])
-                        out_map[s_nm] = s_rows
-                    wb_tmp.close()
-                except Exception:
-                    pass
-                return out_map
+                @st.cache_data(ttl=3600, max_entries=2, show_spinner=False)
+                def _extract_cached_consolidation_sheet_values(raw_b: bytes) -> dict:
+                    out_map: dict = {}
+                    try:
+                        wb_tmp = openpyxl.load_workbook(io.BytesIO(raw_b), data_only=False, read_only=True)
+                        for s_nm in wb_tmp.sheetnames:
+                            if s_nm == "CONSOLIDATED AS OF 2027":
+                                continue
+                            ws_t = wb_tmp[s_nm]
+                            s_rows: dict = {}
+                            for r_idx, row_vals in enumerate(ws_t.iter_rows(values_only=True), 1):
+                                s_rows[r_idx] = list(row_vals[:11])
+                            out_map[s_nm] = s_rows
+                        wb_tmp.close()
+                    except Exception:
+                        pass
+                    return out_map
 
-            raw_pwr_wb_bytes = fetch_pwr_2027_consolidation_workbook_bytes(force_drive=False)
-            _cached_cons_sheets = _extract_cached_consolidation_sheet_values(raw_pwr_wb_bytes)
+                raw_pwr_wb_bytes = fetch_pwr_2027_consolidation_workbook_bytes(force_drive=False)
+                _cached_cons_sheets = _extract_cached_consolidation_sheet_values(raw_pwr_wb_bytes)
 
-            def _compute_parish_month_8_activities_rows(m_name: str, p_full_name: str) -> list[dict]:
-                """Computes the exact 8 activity rows for (m_name, p_full_name) combining Excel sheet values + live submitted db_live records,
-                evaluating TOTAL (Col G), # OF WEEKS (Col H), AVERAGE (Col I), TOTAL MEMBERS (Col J), and PERCENTAGE (Col K) using the exact Excel formulas."""
-                m_up = m_name.strip().upper()
-                _, h_row = PWR_2027_PARISH_SECTION_HEADERS[p_full_name]
-                num_wks_default = PWR_2027_MONTH_WEEKS_COUNT.get(m_up, 4)
-                ev_weeks_cnt = get_church_event_weeks_count_for_parish_month(p_full_name, m_name, int(selected_year), db_live)
-                eff_wks_after_events = max(1, num_wks_default - ev_weeks_cnt)
-                live_den_p = get_parish_member_denominators(p_full_name)
-                _sub_say_m, _sub_y_m, _sub_k_m = None, None, None
-                for _w_chk in WEEKS_2027:
-                    _r_chk = db_live.get(f"{p_full_name.upper()}__{m_up}__{_w_chk}", {})
-                    if is_week_record_completed(_r_chk):
-                        _sub_say_m = int(_r_chk.get("total_members_say", 0) or 0) or (len(_r_chk.get("adults_records") or []) + len(_r_chk.get("youths_records") or [])) or live_den_p["say"]
-                        _sub_y_m = 0 if p_full_name == "HONGKONG PARISH" else (int(_r_chk.get("total_members_y", 0) or 0) or len(_r_chk.get("youths_records") or []))
-                        _sub_k_m = 0 if p_full_name == "HONGKONG PARISH" else (int(_r_chk.get("total_members_k", 0) or 0) or len(_r_chk.get("kids_records") or []))
-                        break
-                if p_full_name == "HONGKONG PARISH":
-                    j_defaults = [_sub_say_m, _sub_say_m, _sub_say_m, None, None, None, None, None]
-                else:
-                    j_defaults = [
-                        _sub_say_m, _sub_say_m, _sub_say_m,
-                        _sub_y_m, _sub_k_m,
-                        _sub_say_m, _sub_say_m, None
-                    ]
-                ws_m_rows = _cached_cons_sheets.get(m_up)
-
-                rows_out: Any = []
-                for act_idx, act_name in enumerate(PWR_2027_ACTIVITIES_8):
-                    r_excel = h_row + 2 + act_idx
-                    is_hk_blank = (p_full_name == "HONGKONG PARISH" and act_idx >= 3)
-                    disp_act_name = "" if is_hk_blank else act_name
-                    r_vals_cached = ws_m_rows.get(r_excel, []) if ws_m_rows else []
-
-                    # Read # OF WEEKS (Col H) and live TOTAL MEMBERS (Col J from live Parish Census denominators)
-                    wks_h = eff_wks_after_events
-                    tot_mem_j = j_defaults[act_idx]
-                    if len(r_vals_cached) >= 8 and ev_weeks_cnt == 0:
-                        h_cell = r_vals_cached[7]
-                        if isinstance(h_cell, (int, float)) and int(h_cell) > 0:
-                            wks_h = int(h_cell)
-
-                    w_counts: Any = []
-                    for w_i, w_lbl in enumerate(WEEKS_2027):
-                        rec_db = db_live.get(f"{p_full_name.upper()}__{m_up}__{w_lbl}", {})
-                        if is_record_marked_church_event(rec_db):
-                            w_counts.append(None)
-                            continue
-                        val_w: Any = None
-                        # 1. Check cached Excel sheet cell (Col B..F = index 1..5)
-                        if len(r_vals_cached) > (1 + w_i):
-                            c_v = r_vals_cached[1 + w_i]
-                            if isinstance(c_v, (int, float)):
-                                val_w = int(c_v)
-                        # 2. Overlay from live submitted weekly reports in db_live
-                        if is_week_record_completed(rec_db) and not is_hk_blank:
-                            act_map = extract_activity_counts_from_weekly_record(rec_db)
-                            if act_name in act_map:
-                                val_w = int(act_map[act_name])
-                        w_counts.append(val_w)
-
-                    # Excel Formula evaluation:
-                    # Col G (TOTAL) = SUM(B:F) (in Excel, SUM of empty cells is 0)
-                    numeric_w = [v for v in w_counts if isinstance(v, (int, float))]
-                    total_g = int(sum(numeric_w)) if numeric_w else 0
-                    # Col I (AVERAGE) = IF(OR(NOT(ISNUMBER(G)),H="",H=0),"",G/H)
-                    avg_i = round(total_g / float(wks_h), 1) if (wks_h and wks_h > 0) else 0.0
-                    # Col K (PERCENTAGE) = IF(OR(NOT(ISNUMBER(I)),J="",J=0),"",I/J)
-                    if tot_mem_j is not None and isinstance(tot_mem_j, (int, float)) and tot_mem_j > 0:
-                        pct_k_num = (avg_i / float(tot_mem_j)) * 100.0
-                        pct_k_str = f"{int(round(pct_k_num))}%"
-                    elif tot_mem_j == 0 and not is_hk_blank and act_name != "INDUCTRINATION":
-                        pct_k_num = 0.0
-                        pct_k_str = "0%"
+                def _compute_parish_month_8_activities_rows(m_name: str, p_full_name: str) -> list[dict]:
+                    """Computes the exact 8 activity rows for (m_name, p_full_name) combining Excel sheet values + live submitted db_live records,
+                    evaluating TOTAL (Col G), # OF WEEKS (Col H), AVERAGE (Col I), TOTAL MEMBERS (Col J), and PERCENTAGE (Col K) using the exact Excel formulas."""
+                    m_up = m_name.strip().upper()
+                    _, h_row = PWR_2027_PARISH_SECTION_HEADERS[p_full_name]
+                    num_wks_default = PWR_2027_MONTH_WEEKS_COUNT.get(m_up, 4)
+                    ev_weeks_cnt = get_church_event_weeks_count_for_parish_month(p_full_name, m_name, int(selected_year), db_live)
+                    eff_wks_after_events = max(1, num_wks_default - ev_weeks_cnt)
+                    live_den_p = get_parish_member_denominators(p_full_name)
+                    _sub_say_m, _sub_y_m, _sub_k_m = None, None, None
+                    for _w_chk in WEEKS_2027:
+                        _r_chk = db_live.get(f"{p_full_name.upper()}__{m_up}__{_w_chk}", {})
+                        if is_week_record_completed(_r_chk):
+                            _sub_say_m = int(_r_chk.get("total_members_say", 0) or 0) or (len(_r_chk.get("adults_records") or []) + len(_r_chk.get("youths_records") or [])) or live_den_p["say"]
+                            _sub_y_m = 0 if p_full_name == "HONGKONG PARISH" else (int(_r_chk.get("total_members_y", 0) or 0) or len(_r_chk.get("youths_records") or []))
+                            _sub_k_m = 0 if p_full_name == "HONGKONG PARISH" else (int(_r_chk.get("total_members_k", 0) or 0) or len(_r_chk.get("kids_records") or []))
+                            break
+                    if p_full_name == "HONGKONG PARISH":
+                        j_defaults = [_sub_say_m, _sub_say_m, _sub_say_m, None, None, None, None, None]
                     else:
-                        pct_k_num = None
-                        pct_k_str = ""
+                        j_defaults = [
+                            _sub_say_m, _sub_say_m, _sub_say_m,
+                            _sub_y_m, _sub_k_m,
+                            _sub_say_m, _sub_say_m, None
+                        ]
+                    ws_m_rows = _cached_cons_sheets.get(m_up)
 
-                    rows_out.append({
-                        "act_idx": act_idx,
-                        "excel_row": r_excel,
-                        "is_blank_row": is_hk_blank,
-                        "ACTIVITY": disp_act_name,
-                        "W-1": w_counts[0],
-                        "W-2": w_counts[1],
-                        "W-3": w_counts[2],
-                        "W-4": w_counts[3],
-                        "W-5": w_counts[4],
-                        "TOTAL": total_g,
-                        "# OF WEEKS": wks_h,
-                        "AVERAGE": avg_i,
-                        "TOTAL MEMBERS": tot_mem_j,
-                        "PERCENTAGE_NUM": pct_k_num,
-                        "PERCENTAGE": pct_k_str,
-                    })
-                return rows_out
+                    rows_out: Any = []
+                    for act_idx, act_name in enumerate(PWR_2027_ACTIVITIES_8):
+                        r_excel = h_row + 2 + act_idx
+                        is_hk_blank = (p_full_name == "HONGKONG PARISH" and act_idx >= 3)
+                        disp_act_name = "" if is_hk_blank else act_name
+                        r_vals_cached = ws_m_rows.get(r_excel, []) if ws_m_rows else []
 
-            def _render_image1_monthly_parish_html_table(p_full_name: str, act_rows: list[dict], active_wk_cols: list[str] | None = None) -> str:
-                """Renders the exact Image 1 (Screenshot 2026-11-20 at 10.04.17 AM.png) table for a Parish."""
-                p_sec_lbl, _ = PWR_2027_PARISH_SECTION_HEADERS[p_full_name]
-                wk_keys_to_render = active_wk_cols if active_wk_cols else ["W-1", "W-2", "W-3", "W-4", "W-5"]
-                tr_list: Any = []
-                for r_it in act_rows:
-                    act_lbl = r_it["ACTIVITY"]
-                    w_cells: Any = ""
-                    for wk_k in wk_keys_to_render:
-                        wv = r_it[wk_k]
-                        w_disp = "" if wv is None else str(int(wv))
-                        w_cells += (
-                            f"<td style='background-color:#FEF9E7;color:#111827;text-align:center;"
-                            f"border:1px solid #9CA3AF;padding:6px 8px;font-weight:600;'>{w_disp}</td>"
+                        # Read # OF WEEKS (Col H) and live TOTAL MEMBERS (Col J from live Parish Census denominators)
+                        wks_h = eff_wks_after_events
+                        tot_mem_j = j_defaults[act_idx]
+                        if len(r_vals_cached) >= 8 and ev_weeks_cnt == 0:
+                            h_cell = r_vals_cached[7]
+                            if isinstance(h_cell, (int, float)) and int(h_cell) > 0:
+                                wks_h = int(h_cell)
+
+                        w_counts: Any = []
+                        for w_i, w_lbl in enumerate(WEEKS_2027):
+                            rec_db = db_live.get(f"{p_full_name.upper()}__{m_up}__{w_lbl}", {})
+                            if is_record_marked_church_event(rec_db):
+                                w_counts.append(None)
+                                continue
+                            val_w: Any = None
+                            # 1. Check cached Excel sheet cell (Col B..F = index 1..5)
+                            if len(r_vals_cached) > (1 + w_i):
+                                c_v = r_vals_cached[1 + w_i]
+                                if isinstance(c_v, (int, float)):
+                                    val_w = int(c_v)
+                            # 2. Overlay from live submitted weekly reports in db_live
+                            if is_week_record_completed(rec_db) and not is_hk_blank:
+                                act_map = extract_activity_counts_from_weekly_record(rec_db)
+                                if act_name in act_map:
+                                    val_w = int(act_map[act_name])
+                            w_counts.append(val_w)
+
+                        # Excel Formula evaluation:
+                        # Col G (TOTAL) = SUM(B:F) (in Excel, SUM of empty cells is 0)
+                        numeric_w = [v for v in w_counts if isinstance(v, (int, float))]
+                        total_g = int(sum(numeric_w)) if numeric_w else 0
+                        # Col I (AVERAGE) = IF(OR(NOT(ISNUMBER(G)),H="",H=0),"",G/H)
+                        avg_i = round(total_g / float(wks_h), 1) if (wks_h and wks_h > 0) else 0.0
+                        # Col K (PERCENTAGE) = IF(OR(NOT(ISNUMBER(I)),J="",J=0),"",I/J)
+                        if tot_mem_j is not None and isinstance(tot_mem_j, (int, float)) and tot_mem_j > 0:
+                            pct_k_num = (avg_i / float(tot_mem_j)) * 100.0
+                            pct_k_str = f"{int(round(pct_k_num))}%"
+                        elif tot_mem_j == 0 and not is_hk_blank and act_name != "INDUCTRINATION":
+                            pct_k_num = 0.0
+                            pct_k_str = "0%"
+                        else:
+                            pct_k_num = None
+                            pct_k_str = ""
+
+                        rows_out.append({
+                            "act_idx": act_idx,
+                            "excel_row": r_excel,
+                            "is_blank_row": is_hk_blank,
+                            "ACTIVITY": disp_act_name,
+                            "W-1": w_counts[0],
+                            "W-2": w_counts[1],
+                            "W-3": w_counts[2],
+                            "W-4": w_counts[3],
+                            "W-5": w_counts[4],
+                            "TOTAL": total_g,
+                            "# OF WEEKS": wks_h,
+                            "AVERAGE": avg_i,
+                            "TOTAL MEMBERS": tot_mem_j,
+                            "PERCENTAGE_NUM": pct_k_num,
+                            "PERCENTAGE": pct_k_str,
+                        })
+                    return rows_out
+
+                def _render_image1_monthly_parish_html_table(p_full_name: str, act_rows: list[dict], active_wk_cols: list[str] | None = None) -> str:
+                    """Renders the exact Image 1 (Screenshot 2026-11-20 at 10.04.17 AM.png) table for a Parish."""
+                    p_sec_lbl, _ = PWR_2027_PARISH_SECTION_HEADERS[p_full_name]
+                    wk_keys_to_render = active_wk_cols if active_wk_cols else ["W-1", "W-2", "W-3", "W-4", "W-5"]
+                    tr_list: Any = []
+                    for r_it in act_rows:
+                        act_lbl = r_it["ACTIVITY"]
+                        w_cells: Any = ""
+                        for wk_k in wk_keys_to_render:
+                            wv = r_it[wk_k]
+                            w_disp = "" if wv is None else str(int(wv))
+                            w_cells += (
+                                f"<td style='background-color:#FEF9E7;color:#111827;text-align:center;"
+                                f"border:1px solid #9CA3AF;padding:6px 8px;font-weight:600;'>{w_disp}</td>"
+                            )
+                        tot_disp = str(r_it["TOTAL"])
+                        wks_disp = str(r_it["# OF WEEKS"])
+                        avg_disp = f"{r_it['AVERAGE']:.1f}"
+                        tm_v = r_it["TOTAL MEMBERS"]
+                        tm_disp = "" if tm_v is None else str(int(tm_v))
+                        pct_disp = r_it["PERCENTAGE"]
+                        tr_list.append(
+                            f"<tr>"
+                            f"<td style='background-color:#FFFFFF;color:#111827;text-align:left;border:1px solid #9CA3AF;padding:6px 10px;font-weight:500;'>{act_lbl}</td>"
+                            f"{w_cells}"
+                            f"<td style='background-color:#E5E7EB;color:#111827;text-align:right;border:1px solid #9CA3AF;padding:6px 10px;font-weight:600;'>{tot_disp}</td>"
+                            f"<td style='background-color:#E5E7EB;color:#111827;text-align:right;border:1px solid #9CA3AF;padding:6px 10px;font-weight:600;'>{wks_disp}</td>"
+                            f"<td style='background-color:#E5E7EB;color:#111827;text-align:right;border:1px solid #9CA3AF;padding:6px 10px;font-weight:600;'>{avg_disp}</td>"
+                            f"<td style='background-color:#E5E7EB;color:#111827;text-align:right;border:1px solid #9CA3AF;padding:6px 10px;font-weight:600;'>{tm_disp}</td>"
+                            f"<td style='background-color:#E5E7EB;color:#111827;text-align:right;border:1px solid #9CA3AF;padding:6px 10px;font-weight:700;'>{pct_disp}</td>"
+                            f"</tr>"
                         )
-                    tot_disp = str(r_it["TOTAL"])
-                    wks_disp = str(r_it["# OF WEEKS"])
-                    avg_disp = f"{r_it['AVERAGE']:.1f}"
-                    tm_v = r_it["TOTAL MEMBERS"]
-                    tm_disp = "" if tm_v is None else str(int(tm_v))
-                    pct_disp = r_it["PERCENTAGE"]
-                    tr_list.append(
-                        f"<tr>"
-                        f"<td style='background-color:#FFFFFF;color:#111827;text-align:left;border:1px solid #9CA3AF;padding:6px 10px;font-weight:500;'>{act_lbl}</td>"
-                        f"{w_cells}"
-                        f"<td style='background-color:#E5E7EB;color:#111827;text-align:right;border:1px solid #9CA3AF;padding:6px 10px;font-weight:600;'>{tot_disp}</td>"
-                        f"<td style='background-color:#E5E7EB;color:#111827;text-align:right;border:1px solid #9CA3AF;padding:6px 10px;font-weight:600;'>{wks_disp}</td>"
-                        f"<td style='background-color:#E5E7EB;color:#111827;text-align:right;border:1px solid #9CA3AF;padding:6px 10px;font-weight:600;'>{avg_disp}</td>"
-                        f"<td style='background-color:#E5E7EB;color:#111827;text-align:right;border:1px solid #9CA3AF;padding:6px 10px;font-weight:600;'>{tm_disp}</td>"
-                        f"<td style='background-color:#E5E7EB;color:#111827;text-align:right;border:1px solid #9CA3AF;padding:6px 10px;font-weight:700;'>{pct_disp}</td>"
-                        f"</tr>"
+                    rows_joined = "".join(tr_list)
+                    wk_th_html = "".join(
+                        f"<th style='border:1px solid #9CA3AF;padding:8px 6px;text-align:center;'>{wk_k}</th>"
+                        for wk_k in wk_keys_to_render
                     )
-                rows_joined = "".join(tr_list)
-                wk_th_html = "".join(
-                    f"<th style='border:1px solid #9CA3AF;padding:8px 6px;text-align:center;'>{wk_k}</th>"
-                    for wk_k in wk_keys_to_render
-                )
-                return (
-                    f"<div style='margin-bottom:18px;border:1px solid #9CA3AF;background:#FFFFFF;border-radius:4px;overflow-x:auto;'>"
-                    f"<div style='background-color:#C88A88;color:#FFFFFF;text-align:center;font-weight:800;font-size:1.10rem;"
-                    f"padding:8px 12px;letter-spacing:0.6px;border-bottom:1px solid #9CA3AF;'>{p_sec_lbl}</div>"
-                    f"<table style='width:100%;border-collapse:collapse;font-family:Arial,sans-serif;font-size:0.84rem;'>"
-                    f"<thead>"
-                    f"<tr style='background-color:#EFEFEF;color:#111827;font-weight:700;'>"
-                    f"<th style='border:1px solid #9CA3AF;padding:8px 10px;text-align:center;'>ACTIVITY</th>"
-                    f"{wk_th_html}"
-                    f"<th style='border:1px solid #9CA3AF;padding:8px 8px;text-align:center;'>TOTAL</th>"
-                    f"<th style='border:1px solid #9CA3AF;padding:8px 8px;text-align:center;'># OF WEEKS</th>"
-                    f"<th style='border:1px solid #9CA3AF;padding:8px 8px;text-align:center;'>AVERAGE</th>"
-                    f"<th style='border:1px solid #9CA3AF;padding:8px 8px;text-align:center;'>TOTAL MEMBERS</th>"
-                    f"<th style='border:1px solid #9CA3AF;padding:8px 8px;text-align:center;'>PERCENTAGE</th>"
-                    f"</tr></thead>"
-                    f"<tbody>{rows_joined}</tbody>"
-                    f"</table></div>"
-                )
+                    return (
+                        f"<div style='margin-bottom:18px;border:1px solid #9CA3AF;background:#FFFFFF;border-radius:4px;overflow-x:auto;'>"
+                        f"<div style='background-color:#C88A88;color:#FFFFFF;text-align:center;font-weight:800;font-size:1.10rem;"
+                        f"padding:8px 12px;letter-spacing:0.6px;border-bottom:1px solid #9CA3AF;'>{p_sec_lbl}</div>"
+                        f"<table style='width:100%;border-collapse:collapse;font-family:Arial,sans-serif;font-size:0.84rem;'>"
+                        f"<thead>"
+                        f"<tr style='background-color:#EFEFEF;color:#111827;font-weight:700;'>"
+                        f"<th style='border:1px solid #9CA3AF;padding:8px 10px;text-align:center;'>ACTIVITY</th>"
+                        f"{wk_th_html}"
+                        f"<th style='border:1px solid #9CA3AF;padding:8px 8px;text-align:center;'>TOTAL</th>"
+                        f"<th style='border:1px solid #9CA3AF;padding:8px 8px;text-align:center;'># OF WEEKS</th>"
+                        f"<th style='border:1px solid #9CA3AF;padding:8px 8px;text-align:center;'>AVERAGE</th>"
+                        f"<th style='border:1px solid #9CA3AF;padding:8px 8px;text-align:center;'>TOTAL MEMBERS</th>"
+                        f"<th style='border:1px solid #9CA3AF;padding:8px 8px;text-align:center;'>PERCENTAGE</th>"
+                        f"</tr></thead>"
+                        f"<tbody>{rows_joined}</tbody>"
+                        f"</table></div>"
+                    )
 
-            # =================================================================
-            # 1. ROLE-BASED DATA ENTRY & GOOGLE DRIVE SYNC (W-1 TO W-5 EDITOR)
-            # =================================================================
-            with st.expander("✍️ 1. Role-Based Weekly Performance Data Entry (W-1 to W-5) & Direct Google Drive Excel Sync", expanded=False):
-                st.caption(
-                    "Pumili ng **Buwan (January–December)** at **Parokya**. Tanging ang **Columns B hanggang F (`W-1` to `W-5`)** lamang ang maaaring i-edit upang maprotektahan ang mga Excel formula sa **Columns G (`TOTAL`), H (`# OF WEEKS`), I (`AVERAGE`), J (`TOTAL MEMBERS`), at K (`PERCENTAGE`)**."
-                )
-                ed_c1, ed_c2, ed_c3 = st.columns([1.1, 1.3, 1.4])
-                with ed_c1:
-                    pwr_ed_month = st.selectbox(
-                        "📅 Select Month (January–December):",
-                        MONTHS_2027,
-                        index=MONTHS_2027.index(view_month) if view_month in MONTHS_2027 else 0,
-                        key="mod2_pwr_ed_month"
+                # =================================================================
+                # 1. ROLE-BASED DATA ENTRY & GOOGLE DRIVE SYNC (W-1 TO W-5 EDITOR)
+                # =================================================================
+                with st.expander("✍️ 1. Role-Based Weekly Performance Data Entry (W-1 to W-5) & Direct Google Drive Excel Sync", expanded=False):
+                    st.caption(
+                        "Pumili ng **Buwan (January–December)** at **Parokya**. Tanging ang **Columns B hanggang F (`W-1` to `W-5`)** lamang ang maaaring i-edit upang maprotektahan ang mga Excel formula sa **Columns G (`TOTAL`), H (`# OF WEEKS`), I (`AVERAGE`), J (`TOTAL MEMBERS`), at K (`PERCENTAGE`)**."
                     )
-                with ed_c2:
-                    if is_master:
-                        pwr_ed_parish = st.selectbox(
-                            "🏛️ Select Parish (Master Admin View):",
-                            PARISH_ORDER,
-                            index=PARISH_ORDER.index(focused_parish_for_sheets) if focused_parish_for_sheets in PARISH_ORDER else 0,
-                            key="mod2_pwr_ed_parish"
+                    ed_c1, ed_c2, ed_c3 = st.columns([1.1, 1.3, 1.4])
+                    with ed_c1:
+                        pwr_ed_month = st.selectbox(
+                            "📅 Select Month (January–December):",
+                            MONTHS_2027,
+                            index=MONTHS_2027.index(view_month) if view_month in MONTHS_2027 else 0,
+                            key="mod2_pwr_ed_month"
                         )
-                    else:
-                        pwr_ed_parish = my_parish
-                        st.info(f"🔒 **Parish Admin View:** `{my_parish}`")
-                with ed_c3:
-                    st.write("")
-                    if st.button("🔄 Sync All Submitted Leader Data (Jan–Dec) to Google Drive Excel", use_container_width=True, key="btn_mod2_sync_all_db"):
-                        with st.spinner("Inilalagay ang lahat ng isinumiteng datos ng 10 Parokya (Jan–Dec) sa CTG_PWR_2027_CONSOLIDATION.xlsx..."):
-                            _, msg_all = update_pwr_2027_consolidation_excel_on_drive("", "", sync_all_from_db=db_live)
-                            st.success(f"✅ {msg_all}")
+                    with ed_c2:
+                        if is_master:
+                            pwr_ed_parish = st.selectbox(
+                                "🏛️ Select Parish (Master Admin View):",
+                                PARISH_ORDER,
+                                index=PARISH_ORDER.index(focused_parish_for_sheets) if focused_parish_for_sheets in PARISH_ORDER else 0,
+                                key="mod2_pwr_ed_parish"
+                            )
+                        else:
+                            pwr_ed_parish = my_parish
+                            st.info(f"🔒 **Parish Admin View:** `{my_parish}`")
+                    with ed_c3:
+                        st.write("")
+                        if st.button("🔄 Sync All Submitted Leader Data (Jan–Dec) to Google Drive Excel", use_container_width=True, key="btn_mod2_sync_all_db"):
+                            with st.spinner("Inilalagay ang lahat ng isinumiteng datos ng 10 Parokya (Jan–Dec) sa CTG_PWR_2027_CONSOLIDATION.xlsx..."):
+                                _, msg_all = update_pwr_2027_consolidation_excel_on_drive("", "", sync_all_from_db=db_live)
+                                st.success(f"✅ {msg_all}")
+                                time.sleep(0.1)
+                                st.rerun()
+
+                    cur_ed_rows = _compute_parish_month_8_activities_rows(pwr_ed_month, pwr_ed_parish)
+                    ed_df_in = pd.DataFrame([
+                        {
+                            "ACTIVITY": r["ACTIVITY"],
+                            "W-1": int(r["W-1"]) if r["W-1"] is not None else 0,
+                            "W-2": int(r["W-2"]) if r["W-2"] is not None else 0,
+                            "W-3": int(r["W-3"]) if r["W-3"] is not None else 0,
+                            "W-4": int(r["W-4"]) if r["W-4"] is not None else 0,
+                            "W-5": int(r["W-5"]) if r["W-5"] is not None else 0,
+                            "TOTAL (Formula Col G)": r["TOTAL"],
+                            "# OF WEEKS (Col H)": r["# OF WEEKS"],
+                            "AVERAGE (Formula Col I)": r["AVERAGE"],
+                            "TOTAL MEMBERS (Col J)": int(r["TOTAL MEMBERS"]) if r["TOTAL MEMBERS"] is not None else 0,
+                            "PERCENTAGE (Formula Col K)": r["PERCENTAGE"],
+                        }
+                        for r in cur_ed_rows if r["ACTIVITY"]
+                    ])
+
+                    edited_pwr_df = st.data_editor(
+                        ed_df_in,
+                        use_container_width=True,
+                        hide_index=True,
+                        disabled=[
+                            "ACTIVITY",
+                            "TOTAL (Formula Col G)",
+                            "# OF WEEKS (Col H)",
+                            "AVERAGE (Formula Col I)",
+                            "TOTAL MEMBERS (Col J)",
+                            "PERCENTAGE (Formula Col K)",
+                        ],
+                        key=f"mod2_data_editor_{pwr_ed_month}_{pwr_ed_parish}"
+                    )
+
+                    if st.button(f"💾 Save Report ({pwr_ed_parish} — {pwr_ed_month.upper()} {selected_year}) & Sync to Google Drive Excel", type="primary", use_container_width=True, key="btn_mod2_save_report"):
+                        with st.spinner(f"Sine-save ang Columns B–F (W-1 to W-5) para sa {pwr_ed_parish} ({pwr_ed_month.upper()}) sa Google Drive..."):
+                            matrix_to_save: Any = {}
+                            for _, erow in edited_pwr_df.iterrows():
+                                a_name = str(erow["ACTIVITY"]).strip()
+                                matrix_to_save[a_name] = [
+                                    int(erow["W-1"]) if pd.notna(erow["W-1"]) and int(erow["W-1"]) > 0 else None,
+                                    int(erow["W-2"]) if pd.notna(erow["W-2"]) and int(erow["W-2"]) > 0 else None,
+                                    int(erow["W-3"]) if pd.notna(erow["W-3"]) and int(erow["W-3"]) > 0 else None,
+                                    int(erow["W-4"]) if pd.notna(erow["W-4"]) and int(erow["W-4"]) > 0 else None,
+                                    int(erow["W-5"]) if pd.notna(erow["W-5"]) and int(erow["W-5"]) > 0 else None,
+                                ]
+                            # Also sync non-zero weekly numbers into db_live so all app views stay 100% consistent
+                            m_wks_valid = get_weeks_for_month_year(pwr_ed_month, int(selected_year))
+                            den_p_ed = get_parish_member_denominators(pwr_ed_parish)
+                            for w_idx, w_lbl in enumerate(WEEKS_2027):
+                                if w_lbl not in m_wks_valid:
+                                    continue
+                                w_vals_for_wk = {act_k: (vals[w_idx] or 0) for act_k, vals in matrix_to_save.items()}
+                                if any(v > 0 for v in w_vals_for_wk.values()):
+                                    r_key = f"{pwr_ed_parish.upper()}__{pwr_ed_month.upper()}__{w_lbl}"
+                                    ex_rec = db_live.get(r_key, {}).copy()
+                                    ex_rec.update({
+                                        "has_data": True,
+                                        "no_report": False,
+                                        "parish": pwr_ed_parish,
+                                        "month": pwr_ed_month,
+                                        "week": w_lbl,
+                                        "report_date": ex_rec.get("report_date") or get_week_date_for_month_year(pwr_ed_month, w_lbl, int(selected_year)),
+                                        "total_members_say": den_p_ed["say"],
+                                        "total_members_y": den_p_ed["youth"],
+                                        "total_members_k": den_p_ed["kids"],
+                                        "mass_a": int(w_vals_for_wk.get("Mass", 0)),
+                                        "mass_y": 0,
+                                        "pampamilya_a": int(w_vals_for_wk.get("Pampamilya", 0)),
+                                        "pampamilya_y": 0,
+                                        "online_a": int(w_vals_for_wk.get("Online Ministry", 0)),
+                                        "online_y": 0,
+                                        "youth_y": int(w_vals_for_wk.get("Youth Fellowship", 0)),
+                                        "kids_k": int(w_vals_for_wk.get("Kids Fellowship", 0)),
+                                        "adal_a": int(w_vals_for_wk.get("Adal ti Evangelio", 0)),
+                                        "adal_y": 0,
+                                        "house_visitation": str(int(w_vals_for_wk.get("HOUSE VISIT", 0))),
+                                        "indoctrination": str(int(w_vals_for_wk.get("INDUCTRINATION", 0))),
+                                        "updated_at": get_philippine_datetime_str(),
+                                    })
+                                    db_live[r_key] = ex_rec
+                            try:
+                                with open(LOCAL_WEEKLY_REPORTS_DB, "w", encoding="utf-8") as f:
+                                    json.dump(db_live, f, ensure_ascii=False, indent=2)
+                            except Exception:
+                                pass
+                            _, sync_status_msg = update_pwr_2027_consolidation_excel_on_drive(
+                                pwr_ed_month, pwr_ed_parish, weekly_activity_matrix=matrix_to_save
+                            )
+                            # Also sync any modified week in this month to its Google Drive PWR. {Month} {Week}.xlsx & Master Template
+                            for w_idx, w_lbl in enumerate(WEEKS_2027):
+                                if w_lbl not in m_wks_valid:
+                                    continue
+                                r_key_w = f"{pwr_ed_parish.upper()}__{pwr_ed_month.upper()}__{w_lbl}"
+                                if r_key_w in db_live and is_week_record_completed(db_live[r_key_w]):
+                                    try:
+                                        update_master_pwr_excel_file(
+                                            pwr_ed_parish,
+                                            pwr_ed_month,
+                                            w_lbl,
+                                            str(db_live[r_key_w].get("report_date") or get_week_date_for_month_year(pwr_ed_month, w_lbl, int(selected_year))),
+                                            db_live[r_key_w],
+                                        )
+                                    except Exception:
+                                        pass
+                            st.success(f"✅ Na-save na ang Report para sa **{pwr_ed_parish}** ({pwr_ed_month.upper()} {selected_year})! ({sync_status_msg})")
                             time.sleep(0.1)
                             st.rerun()
 
-                cur_ed_rows = _compute_parish_month_8_activities_rows(pwr_ed_month, pwr_ed_parish)
-                ed_df_in = pd.DataFrame([
-                    {
-                        "ACTIVITY": r["ACTIVITY"],
-                        "W-1": int(r["W-1"]) if r["W-1"] is not None else 0,
-                        "W-2": int(r["W-2"]) if r["W-2"] is not None else 0,
-                        "W-3": int(r["W-3"]) if r["W-3"] is not None else 0,
-                        "W-4": int(r["W-4"]) if r["W-4"] is not None else 0,
-                        "W-5": int(r["W-5"]) if r["W-5"] is not None else 0,
-                        "TOTAL (Formula Col G)": r["TOTAL"],
-                        "# OF WEEKS (Col H)": r["# OF WEEKS"],
-                        "AVERAGE (Formula Col I)": r["AVERAGE"],
-                        "TOTAL MEMBERS (Col J)": int(r["TOTAL MEMBERS"]) if r["TOTAL MEMBERS"] is not None else 0,
-                        "PERCENTAGE (Formula Col K)": r["PERCENTAGE"],
-                    }
-                    for r in cur_ed_rows if r["ACTIVITY"]
-                ])
+                # =================================================================
+                # 2. MONTHLY PERFORMANCE SHEETS (EXACT IMAGE 1 LAYOUT — EXPANDABLE ▶ JANUARY TO ▶ DECEMBER)
+                # =================================================================
+                st.markdown(f"#### 📂 2. Monthly Performance Report Sheets (`▶` Pindutin ang Buwan para Makita ang Layout Tulad ng Nasa Excel Image 1)")
+                target_parishes_for_monthly_view = get_allowed_parishes_for_current_user()
+                all_year_computed_cache = {}  # {month_upper: {parish_full: act_rows_list}}
 
-                edited_pwr_df = st.data_editor(
-                    ed_df_in,
-                    use_container_width=True,
-                    hide_index=True,
-                    disabled=[
-                        "ACTIVITY",
-                        "TOTAL (Formula Col G)",
-                        "# OF WEEKS (Col H)",
-                        "AVERAGE (Formula Col I)",
-                        "TOTAL MEMBERS (Col J)",
-                        "PERCENTAGE (Formula Col K)",
-                    ],
-                    key=f"mod2_data_editor_{pwr_ed_month}_{pwr_ed_parish}"
-                )
+                for m_iter in MONTHS_2027:
+                    m_up = m_iter.upper()
+                    all_year_computed_cache[m_up] = {}
+                    month_active_parishes_cnt = 0
+                    for p_full in PARISH_ORDER:
+                        p_rows_m = _compute_parish_month_8_activities_rows(m_iter, p_full)
+                        all_year_computed_cache[m_up][p_full] = p_rows_m
+                        if any(r["TOTAL"] > 0 for r in p_rows_m):
+                            month_active_parishes_cnt += 1
 
-                if st.button(f"💾 Save Report ({pwr_ed_parish} — {pwr_ed_month.upper()} {selected_year}) & Sync to Google Drive Excel", type="primary", use_container_width=True, key="btn_mod2_save_report"):
-                    with st.spinner(f"Sine-save ang Columns B–F (W-1 to W-5) para sa {pwr_ed_parish} ({pwr_ed_month.upper()}) sa Google Drive..."):
-                        matrix_to_save: Any = {}
-                        for _, erow in edited_pwr_df.iterrows():
-                            a_name = str(erow["ACTIVITY"]).strip()
-                            matrix_to_save[a_name] = [
-                                int(erow["W-1"]) if pd.notna(erow["W-1"]) and int(erow["W-1"]) > 0 else None,
-                                int(erow["W-2"]) if pd.notna(erow["W-2"]) and int(erow["W-2"]) > 0 else None,
-                                int(erow["W-3"]) if pd.notna(erow["W-3"]) and int(erow["W-3"]) > 0 else None,
-                                int(erow["W-4"]) if pd.notna(erow["W-4"]) and int(erow["W-4"]) > 0 else None,
-                                int(erow["W-5"]) if pd.notna(erow["W-5"]) and int(erow["W-5"]) > 0 else None,
-                            ]
-                        # Also sync non-zero weekly numbers into db_live so all app views stay 100% consistent
-                        m_wks_valid = get_weeks_for_month_year(pwr_ed_month, int(selected_year))
-                        den_p_ed = get_parish_member_denominators(pwr_ed_parish)
-                        for w_idx, w_lbl in enumerate(WEEKS_2027):
-                            if w_lbl not in m_wks_valid:
-                                continue
-                            w_vals_for_wk = {act_k: (vals[w_idx] or 0) for act_k, vals in matrix_to_save.items()}
-                            if any(v > 0 for v in w_vals_for_wk.values()):
-                                r_key = f"{pwr_ed_parish.upper()}__{pwr_ed_month.upper()}__{w_lbl}"
-                                ex_rec = db_live.get(r_key, {}).copy()
-                                ex_rec.update({
-                                    "has_data": True,
-                                    "no_report": False,
-                                    "parish": pwr_ed_parish,
-                                    "month": pwr_ed_month,
-                                    "week": w_lbl,
-                                    "report_date": ex_rec.get("report_date") or get_week_date_for_month_year(pwr_ed_month, w_lbl, int(selected_year)),
-                                    "total_members_say": den_p_ed["say"],
-                                    "total_members_y": den_p_ed["youth"],
-                                    "total_members_k": den_p_ed["kids"],
-                                    "mass_a": int(w_vals_for_wk.get("Mass", 0)),
-                                    "mass_y": 0,
-                                    "pampamilya_a": int(w_vals_for_wk.get("Pampamilya", 0)),
-                                    "pampamilya_y": 0,
-                                    "online_a": int(w_vals_for_wk.get("Online Ministry", 0)),
-                                    "online_y": 0,
-                                    "youth_y": int(w_vals_for_wk.get("Youth Fellowship", 0)),
-                                    "kids_k": int(w_vals_for_wk.get("Kids Fellowship", 0)),
-                                    "adal_a": int(w_vals_for_wk.get("Adal ti Evangelio", 0)),
-                                    "adal_y": 0,
-                                    "house_visitation": str(int(w_vals_for_wk.get("HOUSE VISIT", 0))),
-                                    "indoctrination": str(int(w_vals_for_wk.get("INDUCTRINATION", 0))),
-                                    "updated_at": get_philippine_datetime_str(),
-                                })
-                                db_live[r_key] = ex_rec
-                        try:
-                            with open(LOCAL_WEEKLY_REPORTS_DB, "w", encoding="utf-8") as f:
-                                json.dump(db_live, f, ensure_ascii=False, indent=2)
-                        except Exception:
-                            pass
-                        _, sync_status_msg = update_pwr_2027_consolidation_excel_on_drive(
-                            pwr_ed_month, pwr_ed_parish, weekly_activity_matrix=matrix_to_save
+                    exp_badge = f"✅ {month_active_parishes_cnt} Parishes with Data" if month_active_parishes_cnt > 0 else "0 Submitted"
+                    with st.expander(f"▶ {m_up} {selected_year} — CHURCH OF THE TEMPLE OF GOD PERFORMANCE {selected_year}  •  [{exp_badge}]", expanded=(m_iter == view_month)):
+                        sheet_header_html = (
+                            f"<div style='background:#FFFFFF;color:#111827;padding:14px 18px;border:1px solid #9CA3AF;border-radius:4px;margin-bottom:10px;font-family:Arial,sans-serif;'>"
+                            f"<div style='text-align:center;font-size:1.35rem;font-weight:800;letter-spacing:0.5px;color:#000000;margin-bottom:10px;'>"
+                            f"CHURCH OF THE TEMPLE OF GOD PERFORMANCE {selected_year}"
+                            f"</div>"
+                            f"<div style='display:flex;align-items:baseline;gap:24px;flex-wrap:wrap;'>"
+                            f"<span style='font-size:1.22rem;font-weight:700;color:#000000;'>{m_up} {selected_year}</span>"
+                            f"<span style='font-size:0.78rem;color:#1F2937;'>W-1 to W-5: retain each month’s original reporting weeks. # OF WEEKS is preserved.</span>"
+                            f"</div></div>"
                         )
-                        # Also sync any modified week in this month to its Google Drive PWR. {Month} {Week}.xlsx & Master Template
-                        for w_idx, w_lbl in enumerate(WEEKS_2027):
-                            if w_lbl not in m_wks_valid:
-                                continue
-                            r_key_w = f"{pwr_ed_parish.upper()}__{pwr_ed_month.upper()}__{w_lbl}"
-                            if r_key_w in db_live and is_week_record_completed(db_live[r_key_w]):
-                                try:
-                                    update_master_pwr_excel_file(
-                                        pwr_ed_parish,
-                                        pwr_ed_month,
-                                        w_lbl,
-                                        str(db_live[r_key_w].get("report_date") or get_week_date_for_month_year(pwr_ed_month, w_lbl, int(selected_year))),
-                                        db_live[r_key_w],
-                                    )
-                                except Exception:
-                                    pass
-                        st.success(f"✅ Na-save na ang Report para sa **{pwr_ed_parish}** ({pwr_ed_month.upper()} {selected_year})! ({sync_status_msg})")
-                        time.sleep(0.1)
-                        st.rerun()
+                        st.markdown(sheet_header_html, unsafe_allow_html=True)
+                        _active_img1_wk_cols: Any = None
+                        if _is_mob_or_tab:
+                            _w_code_opts = ["W-1", "W-2", "W-3", "W-4", "W-5"]
+                            _def_w_idx = WEEKS_2027.index(view_week) if view_week in WEEKS_2027 else 0
+                            _sel_w_code = st.selectbox(
+                                f"🗓️ Pumili ng Linggo para sa {m_up} {selected_year} Sheet:",
+                                _w_code_opts,
+                                index=_def_w_idx,
+                                key=f"mob_img1_wk_sel_{m_up}_{selected_year}",
+                            )
+                            _active_img1_wk_cols = [_sel_w_code]
+                        for p_full in target_parishes_for_monthly_view:
+                            p_html = _render_image1_monthly_parish_html_table(
+                                p_full,
+                                all_year_computed_cache[m_up][p_full],
+                                active_wk_cols=_active_img1_wk_cols,
+                            )
+                            st.markdown(p_html, unsafe_allow_html=True)
 
-            # =================================================================
-            # 2. MONTHLY PERFORMANCE SHEETS (EXACT IMAGE 1 LAYOUT — EXPANDABLE ▶ JANUARY TO ▶ DECEMBER)
-            # =================================================================
-            st.markdown(f"#### 📂 2. Monthly Performance Report Sheets (`▶` Pindutin ang Buwan para Makita ang Layout Tulad ng Nasa Excel Image 1)")
-            target_parishes_for_monthly_view = get_allowed_parishes_for_current_user()
-            all_year_computed_cache = {}  # {month_upper: {parish_full: act_rows_list}}
+                st.divider()
 
-            for m_iter in MONTHS_2027:
-                m_up = m_iter.upper()
-                all_year_computed_cache[m_up] = {}
-                month_active_parishes_cnt = 0
-                for p_full in PARISH_ORDER:
-                    p_rows_m = _compute_parish_month_8_activities_rows(m_iter, p_full)
-                    all_year_computed_cache[m_up][p_full] = p_rows_m
-                    if any(r["TOTAL"] > 0 for r in p_rows_m):
-                        month_active_parishes_cnt += 1
+                # =================================================================
+                # 3. WHOLE-YEAR CONSOLIDATED PARISH WEEKLY REPORT (CONSOLIDATED AS OF 2027 — EXACT IMAGE 2 LAYOUT)
+                # =================================================================
+                st.markdown(f"#### 🗓️ 3. Whole-Year Consolidated Parish Weekly Report (`CONSOLIDATED AS OF 2027` — January–December {selected_year})")
+                st.caption("Eksaktong sumusunod sa format at mga formula ng **`CONSOLIDATED AS OF 2027`** sheet (Image 2), kung saan makikita ang **`%`** at **`AVERAGE`** mula **JANUARY hanggang DECEMBER**, ang **`AVERAGE OF MONTHS (% | AVERAGE)`**, at **`TOTAL MEMBERS`**.")
 
-                exp_badge = f"✅ {month_active_parishes_cnt} Parishes with Data" if month_active_parishes_cnt > 0 else "0 Submitted"
-                with st.expander(f"▶ {m_up} {selected_year} — CHURCH OF THE TEMPLE OF GOD PERFORMANCE {selected_year}  •  [{exp_badge}]", expanded=(m_iter == view_month)):
-                    sheet_header_html = (
-                        f"<div style='background:#FFFFFF;color:#111827;padding:14px 18px;border:1px solid #9CA3AF;border-radius:4px;margin-bottom:10px;font-family:Arial,sans-serif;'>"
-                        f"<div style='text-align:center;font-size:1.35rem;font-weight:800;letter-spacing:0.5px;color:#000000;margin-bottom:10px;'>"
-                        f"CHURCH OF THE TEMPLE OF GOD PERFORMANCE {selected_year}"
-                        f"</div>"
-                        f"<div style='display:flex;align-items:baseline;gap:24px;flex-wrap:wrap;'>"
-                        f"<span style='font-size:1.22rem;font-weight:700;color:#000000;'>{m_up} {selected_year}</span>"
-                        f"<span style='font-size:0.78rem;color:#1F2937;'>W-1 to W-5: retain each month’s original reporting weeks. # OF WEEKS is preserved.</span>"
-                        f"</div></div>"
+                cons_banner_html = (
+                    f"<div style='background:#FFFFFF;color:#111827;padding:12px 16px;border:2px solid #14532D;border-radius:4px;margin-bottom:12px;text-align:center;font-family:Arial,sans-serif;'>"
+                    f"<div style='font-size:1.22rem;font-weight:800;color:#000000;'>CHURCH OF THE TEMPLE OF GOD</div>"
+                    f"<div style='font-size:0.90rem;font-weight:800;color:#111827;margin-top:4px;'>CONSOLIDATED PARISH WEEKLY REPORT</div>"
+                    f"<div style='font-size:0.84rem;font-weight:800;color:#111827;margin-top:2px;'>JANUARY–DECEMBER {selected_year}</div>"
+                    f"</div>"
+                )
+                st.markdown(cons_banner_html, unsafe_allow_html=True)
+
+                month_upper_12 = [m.upper() for m in MONTHS_2027]
+                cross_parish_summary_metrics: Any = []
+
+                for p_full in target_parishes_for_monthly_view:
+                    p_sec_lbl, _ = PWR_2027_PARISH_SECTION_HEADERS[p_full]
+                    # July's Column J is used by CONSOLIDATED AS OF 2027 for TOTAL MEMBERS (=IF(ISNUMBER(JULY!J7),JULY!J7,""))
+                    july_rows_p = all_year_computed_cache["JULY"][p_full]
+
+                    month_th_top = "".join(
+                        f"<th colspan='2' style='border:1px solid #9CA3AF;padding:6px 4px;text-align:center;background-color:#C88A88;color:#000000;font-weight:800;font-size:0.74rem;'>{m_u}</th>"
+                        for m_u in month_upper_12
                     )
-                    st.markdown(sheet_header_html, unsafe_allow_html=True)
-                    _active_img1_wk_cols: Any = None
-                    if _is_mob_or_tab:
-                        _w_code_opts = ["W-1", "W-2", "W-3", "W-4", "W-5"]
-                        _def_w_idx = WEEKS_2027.index(view_week) if view_week in WEEKS_2027 else 0
-                        _sel_w_code = st.selectbox(
-                            f"🗓️ Pumili ng Linggo para sa {m_up} {selected_year} Sheet:",
-                            _w_code_opts,
-                            index=_def_w_idx,
-                            key=f"mob_img1_wk_sel_{m_up}_{selected_year}",
-                        )
-                        _active_img1_wk_cols = [_sel_w_code]
-                    for p_full in target_parishes_for_monthly_view:
-                        p_html = _render_image1_monthly_parish_html_table(
-                            p_full,
-                            all_year_computed_cache[m_up][p_full],
-                            active_wk_cols=_active_img1_wk_cols,
-                        )
-                        st.markdown(p_html, unsafe_allow_html=True)
+                    month_th_sub = "".join(
+                        "<th style='border:1px solid #9CA3AF;padding:4px 4px;text-align:center;background-color:#C88A88;color:#000000;font-weight:800;font-size:0.70rem;'>%</th>"
+                        "<th style='border:1px solid #9CA3AF;padding:4px 4px;text-align:center;background-color:#C88A88;color:#000000;font-weight:800;font-size:0.70rem;'>AVERAGE</th>"
+                        for _ in range(13)  # 12 months + AVERAGE OF MONTHS
+                    )
 
-            st.divider()
+                    body_trs_cons: Any = []
+                    parish_overall_pct_accum: Any = []
+                    parish_overall_avg_accum: Any = []
 
-            # =================================================================
-            # 3. WHOLE-YEAR CONSOLIDATED PARISH WEEKLY REPORT (CONSOLIDATED AS OF 2027 — EXACT IMAGE 2 LAYOUT)
-            # =================================================================
-            st.markdown(f"#### 🗓️ 3. Whole-Year Consolidated Parish Weekly Report (`CONSOLIDATED AS OF 2027` — January–December {selected_year})")
-            st.caption("Eksaktong sumusunod sa format at mga formula ng **`CONSOLIDATED AS OF 2027`** sheet (Image 2), kung saan makikita ang **`%`** at **`AVERAGE`** mula **JANUARY hanggang DECEMBER**, ang **`AVERAGE OF MONTHS (% | AVERAGE)`**, at **`TOTAL MEMBERS`**.")
+                    for act_idx, act_name in enumerate(PWR_2027_ACTIVITIES_8):
+                        is_hk_blank = (p_full == "HONGKONG PARISH" and act_idx >= 3)
+                        disp_act = "" if is_hk_blank else act_name
+                        month_cells_html: Any = ""
+                        act_pct_vals: Any = []
+                        act_avg_vals: Any = []
 
-            cons_banner_html = (
-                f"<div style='background:#FFFFFF;color:#111827;padding:12px 16px;border:2px solid #14532D;border-radius:4px;margin-bottom:12px;text-align:center;font-family:Arial,sans-serif;'>"
-                f"<div style='font-size:1.22rem;font-weight:800;color:#000000;'>CHURCH OF THE TEMPLE OF GOD</div>"
-                f"<div style='font-size:0.90rem;font-weight:800;color:#111827;margin-top:4px;'>CONSOLIDATED PARISH WEEKLY REPORT</div>"
-                f"<div style='font-size:0.84rem;font-weight:800;color:#111827;margin-top:2px;'>JANUARY–DECEMBER {selected_year}</div>"
-                f"</div>"
-            )
-            st.markdown(cons_banner_html, unsafe_allow_html=True)
+                        for m_u in month_upper_12:
+                            r_m_act = all_year_computed_cache[m_u][p_full][act_idx]
+                            if is_hk_blank:
+                                month_cells_html += (
+                                    "<td style='border:1px solid #D1D5DB;padding:5px 6px;text-align:right;background:#FFFFFF;color:#111827;'></td>"
+                                    "<td style='border:1px solid #D1D5DB;padding:5px 6px;text-align:right;background:#FFFFFF;color:#111827;'></td>"
+                                )
+                            else:
+                                avg_val = r_m_act["AVERAGE"]
+                                pct_num = r_m_act["PERCENTAGE_NUM"]
+                                pct_txt = f"{int(round(pct_num))}%" if pct_num is not None else ""
+                                avg_txt = f"{avg_val:.1f}"
+                                if pct_num is not None:
+                                    act_pct_vals.append(pct_num)
+                                act_avg_vals.append(avg_val)
+                                month_cells_html += (
+                                    f"<td style='border:1px solid #D1D5DB;padding:5px 6px;text-align:right;background:#FFFFFF;color:#111827;font-size:0.76rem;'>{pct_txt}</td>"
+                                    f"<td style='border:1px solid #D1D5DB;padding:5px 6px;text-align:right;background:#FFFFFF;color:#111827;font-size:0.76rem;'>{avg_txt}</td>"
+                                )
 
-            month_upper_12 = [m.upper() for m in MONTHS_2027]
-            cross_parish_summary_metrics: Any = []
-
-            for p_full in target_parishes_for_monthly_view:
-                p_sec_lbl, _ = PWR_2027_PARISH_SECTION_HEADERS[p_full]
-                # July's Column J is used by CONSOLIDATED AS OF 2027 for TOTAL MEMBERS (=IF(ISNUMBER(JULY!J7),JULY!J7,""))
-                july_rows_p = all_year_computed_cache["JULY"][p_full]
-
-                month_th_top = "".join(
-                    f"<th colspan='2' style='border:1px solid #9CA3AF;padding:6px 4px;text-align:center;background-color:#C88A88;color:#000000;font-weight:800;font-size:0.74rem;'>{m_u}</th>"
-                    for m_u in month_upper_12
-                )
-                month_th_sub = "".join(
-                    "<th style='border:1px solid #9CA3AF;padding:4px 4px;text-align:center;background-color:#C88A88;color:#000000;font-weight:800;font-size:0.70rem;'>%</th>"
-                    "<th style='border:1px solid #9CA3AF;padding:4px 4px;text-align:center;background-color:#C88A88;color:#000000;font-weight:800;font-size:0.70rem;'>AVERAGE</th>"
-                    for _ in range(13)  # 12 months + AVERAGE OF MONTHS
-                )
-
-                body_trs_cons: Any = []
-                parish_overall_pct_accum: Any = []
-                parish_overall_avg_accum: Any = []
-
-                for act_idx, act_name in enumerate(PWR_2027_ACTIVITIES_8):
-                    is_hk_blank = (p_full == "HONGKONG PARISH" and act_idx >= 3)
-                    disp_act = "" if is_hk_blank else act_name
-                    month_cells_html: Any = ""
-                    act_pct_vals: Any = []
-                    act_avg_vals: Any = []
-
-                    for m_u in month_upper_12:
-                        r_m_act = all_year_computed_cache[m_u][p_full][act_idx]
                         if is_hk_blank:
-                            month_cells_html += (
-                                "<td style='border:1px solid #D1D5DB;padding:5px 6px;text-align:right;background:#FFFFFF;color:#111827;'></td>"
-                                "<td style='border:1px solid #D1D5DB;padding:5px 6px;text-align:right;background:#FFFFFF;color:#111827;'></td>"
-                            )
+                            avg_months_pct_txt: Any = ""
+                            avg_months_avg_txt: Any = ""
+                            tot_mem_cons_txt: Any = ""
                         else:
-                            avg_val = r_m_act["AVERAGE"]
-                            pct_num = r_m_act["PERCENTAGE_NUM"]
-                            pct_txt = f"{int(round(pct_num))}%" if pct_num is not None else ""
-                            avg_txt = f"{avg_val:.1f}"
-                            if pct_num is not None:
-                                act_pct_vals.append(pct_num)
-                            act_avg_vals.append(avg_val)
-                            month_cells_html += (
-                                f"<td style='border:1px solid #D1D5DB;padding:5px 6px;text-align:right;background:#FFFFFF;color:#111827;font-size:0.76rem;'>{pct_txt}</td>"
-                                f"<td style='border:1px solid #D1D5DB;padding:5px 6px;text-align:right;background:#FFFFFF;color:#111827;font-size:0.76rem;'>{avg_txt}</td>"
-                            )
+                            if act_pct_vals:
+                                mean_pct = sum(act_pct_vals) / len(act_pct_vals)
+                                avg_months_pct_txt = f"{int(round(mean_pct))}%"
+                                parish_overall_pct_accum.append(mean_pct)
+                            else:
+                                avg_months_pct_txt = ""
+                            if act_avg_vals:
+                                mean_avg = sum(act_avg_vals) / len(act_avg_vals)
+                                avg_months_avg_txt = f"{mean_avg:.1f}"
+                                parish_overall_avg_accum.append(mean_avg)
+                            else:
+                                avg_months_avg_txt = "0.0"
+                            tm_jul = july_rows_p[act_idx]["TOTAL MEMBERS"]
+                            if tm_jul is None and act_name not in ["HOUSE VISIT", "INDUCTRINATION"]:
+                                tm_jul = all_year_computed_cache["JANUARY"][p_full][act_idx]["TOTAL MEMBERS"]
+                            tot_mem_cons_txt = "" if (tm_jul is None or act_name in ["HOUSE VISIT", "INDUCTRINATION"]) else str(int(tm_jul))
 
-                    if is_hk_blank:
-                        avg_months_pct_txt: Any = ""
-                        avg_months_avg_txt: Any = ""
-                        tot_mem_cons_txt: Any = ""
-                    else:
-                        if act_pct_vals:
-                            mean_pct = sum(act_pct_vals) / len(act_pct_vals)
-                            avg_months_pct_txt = f"{int(round(mean_pct))}%"
-                            parish_overall_pct_accum.append(mean_pct)
-                        else:
-                            avg_months_pct_txt = ""
-                        if act_avg_vals:
-                            mean_avg = sum(act_avg_vals) / len(act_avg_vals)
-                            avg_months_avg_txt = f"{mean_avg:.1f}"
-                            parish_overall_avg_accum.append(mean_avg)
-                        else:
-                            avg_months_avg_txt = "0.0"
-                        tm_jul = july_rows_p[act_idx]["TOTAL MEMBERS"]
-                        if tm_jul is None and act_name not in ["HOUSE VISIT", "INDUCTRINATION"]:
-                            tm_jul = all_year_computed_cache["JANUARY"][p_full][act_idx]["TOTAL MEMBERS"]
-                        tot_mem_cons_txt = "" if (tm_jul is None or act_name in ["HOUSE VISIT", "INDUCTRINATION"]) else str(int(tm_jul))
+                        body_trs_cons.append(
+                            f"<tr>"
+                            f"<td style='border:1px solid #D1D5DB;padding:5px 8px;background:#FFFFFF;color:#111827;width:90px;'></td>"
+                            f"<td style='border:1px solid #D1D5DB;padding:5px 8px;background:#FFFFFF;color:#111827;font-weight:500;font-size:0.78rem;white-space:nowrap;'>{disp_act}</td>"
+                            f"{month_cells_html}"
+                            f"<td style='border:1px solid #D1D5DB;padding:5px 6px;text-align:right;background:#F9FAFB;color:#111827;font-weight:700;font-size:0.76rem;'>{avg_months_pct_txt}</td>"
+                            f"<td style='border:1px solid #D1D5DB;padding:5px 6px;text-align:right;background:#F9FAFB;color:#111827;font-weight:700;font-size:0.76rem;'>{avg_months_avg_txt}</td>"
+                            f"<td style='border:1px solid #D1D5DB;padding:5px 8px;text-align:right;background:#FFFFFF;color:#111827;font-weight:600;font-size:0.76rem;'>{tot_mem_cons_txt}</td>"
+                            f"</tr>"
+                        )
 
-                    body_trs_cons.append(
+                    cross_parish_summary_metrics.append({
+                        "Parish": p_sec_lbl,
+                        "Annual Mean Attendance %": round(sum(parish_overall_pct_accum) / len(parish_overall_pct_accum), 1) if parish_overall_pct_accum else 0.0,
+                        "Annual Mean Weekly Count": round(sum(parish_overall_avg_accum) / len(parish_overall_avg_accum), 1) if parish_overall_avg_accum else 0.0,
+                    })
+
+                    cons_table_html = (
+                        f"<div style='margin-bottom:18px;border:1px solid #9CA3AF;background:#FFFFFF;border-radius:4px;overflow-x:auto;'>"
+                        f"<table style='width:100%;border-collapse:collapse;font-family:Arial,sans-serif;'>"
+                        f"<thead>"
                         f"<tr>"
-                        f"<td style='border:1px solid #D1D5DB;padding:5px 8px;background:#FFFFFF;color:#111827;width:90px;'></td>"
-                        f"<td style='border:1px solid #D1D5DB;padding:5px 8px;background:#FFFFFF;color:#111827;font-weight:500;font-size:0.78rem;white-space:nowrap;'>{disp_act}</td>"
-                        f"{month_cells_html}"
-                        f"<td style='border:1px solid #D1D5DB;padding:5px 6px;text-align:right;background:#F9FAFB;color:#111827;font-weight:700;font-size:0.76rem;'>{avg_months_pct_txt}</td>"
-                        f"<td style='border:1px solid #D1D5DB;padding:5px 6px;text-align:right;background:#F9FAFB;color:#111827;font-weight:700;font-size:0.76rem;'>{avg_months_avg_txt}</td>"
-                        f"<td style='border:1px solid #D1D5DB;padding:5px 8px;text-align:right;background:#FFFFFF;color:#111827;font-weight:600;font-size:0.76rem;'>{tot_mem_cons_txt}</td>"
+                        f"<th rowspan='2' style='border:1px solid #9CA3AF;padding:8px 10px;text-align:center;background-color:#C88A88;color:#000000;font-weight:800;font-size:0.78rem;min-width:95px;'>{p_sec_lbl}</th>"
+                        f"<th rowspan='2' style='border:1px solid #9CA3AF;padding:8px 10px;text-align:center;background-color:#C88A88;color:#000000;font-weight:800;font-size:0.78rem;min-width:120px;'>ACTIVITY</th>"
+                        f"{month_th_top}"
+                        f"<th colspan='2' style='border:1px solid #9CA3AF;padding:6px 6px;text-align:center;background-color:#C88A88;color:#000000;font-weight:800;font-size:0.74rem;min-width:110px;'>AVERAGE OF MONTHS</th>"
+                        f"<th rowspan='2' style='border:1px solid #9CA3AF;padding:8px 8px;text-align:center;background-color:#C88A88;color:#000000;font-weight:800;font-size:0.74rem;min-width:85px;'>TOTAL MEMBERS</th>"
                         f"</tr>"
+                        f"<tr>{month_th_sub}</tr>"
+                        f"</thead>"
+                        f"<tbody>{''.join(body_trs_cons)}</tbody>"
+                        f"</table></div>"
                     )
+                    st.markdown(cons_table_html, unsafe_allow_html=True)
 
-                cross_parish_summary_metrics.append({
-                    "Parish": p_sec_lbl,
-                    "Annual Mean Attendance %": round(sum(parish_overall_pct_accum) / len(parish_overall_pct_accum), 1) if parish_overall_pct_accum else 0.0,
-                    "Annual Mean Weekly Count": round(sum(parish_overall_avg_accum) / len(parish_overall_avg_accum), 1) if parish_overall_avg_accum else 0.0,
-                })
+                st.divider()
 
-                cons_table_html = (
-                    f"<div style='margin-bottom:18px;border:1px solid #9CA3AF;background:#FFFFFF;border-radius:4px;overflow-x:auto;'>"
-                    f"<table style='width:100%;border-collapse:collapse;font-family:Arial,sans-serif;'>"
-                    f"<thead>"
-                    f"<tr>"
-                    f"<th rowspan='2' style='border:1px solid #9CA3AF;padding:8px 10px;text-align:center;background-color:#C88A88;color:#000000;font-weight:800;font-size:0.78rem;min-width:95px;'>{p_sec_lbl}</th>"
-                    f"<th rowspan='2' style='border:1px solid #9CA3AF;padding:8px 10px;text-align:center;background-color:#C88A88;color:#000000;font-weight:800;font-size:0.78rem;min-width:120px;'>ACTIVITY</th>"
-                    f"{month_th_top}"
-                    f"<th colspan='2' style='border:1px solid #9CA3AF;padding:6px 6px;text-align:center;background-color:#C88A88;color:#000000;font-weight:800;font-size:0.74rem;min-width:110px;'>AVERAGE OF MONTHS</th>"
-                    f"<th rowspan='2' style='border:1px solid #9CA3AF;padding:8px 8px;text-align:center;background-color:#C88A88;color:#000000;font-weight:800;font-size:0.74rem;min-width:85px;'>TOTAL MEMBERS</th>"
-                    f"</tr>"
-                    f"<tr>{month_th_sub}</tr>"
-                    f"</thead>"
-                    f"<tbody>{''.join(body_trs_cons)}</tbody>"
-                    f"</table></div>"
+                # =================================================================
+                # 4. INTERACTIVE ANALYTICS DASHBOARD (WEEKLY TREND, ACTIVITY AVERAGES & MASTER ADMIN CONSOLIDATION CHARTS)
+                # =================================================================
+                st.markdown(f"#### 📈 4. Interactive Analytics Dashboard ({view_month.upper()} {selected_year} & Whole-Year Cross-Parish Comparison)")
+                chart_parish_focus = focused_parish_for_sheets if (is_master and focused_parish_for_sheets in PARISH_ORDER) else (PARISH_ORDER[0] if is_master else my_parish)
+                focus_rows_chart = all_year_computed_cache[view_month.upper()][chart_parish_focus]
+                valid_focus_rows = [r for r in focus_rows_chart if r["ACTIVITY"]]
+
+                ch_col1, ch_col2 = st.columns(2)
+                with ch_col1:
+                    st.markdown(f"##### 📉 Weekly Trend (`W-1` to `W-5` — {chart_parish_focus}, {view_month.upper()} {selected_year})")
+                    trend_dict = {"Week": ["W-1", "W-2", "W-3", "W-4", "W-5"]}
+                    for r_c in valid_focus_rows:
+                        trend_dict[r_c["ACTIVITY"]] = [int(r_c[wk] or 0) for wk in ["W-1", "W-2", "W-3", "W-4", "W-5"]]
+                    df_trend_chart = pd.DataFrame(trend_dict).set_index("Week")
+                    st.line_chart(df_trend_chart, use_container_width=True)
+
+                with ch_col2:
+                    st.markdown(f"##### 📊 Activity Averages (`AVERAGE` Col I — {chart_parish_focus}, {view_month.upper()} {selected_year})")
+                    df_avg_chart = pd.DataFrame({
+                        "Activity": [r_c["ACTIVITY"] for r_c in valid_focus_rows],
+                        "Monthly Average Attendance": [float(r_c["AVERAGE"]) for r_c in valid_focus_rows],
+                    }).set_index("Activity")
+                    st.bar_chart(df_avg_chart, use_container_width=True)
+
+                if is_master and cross_parish_summary_metrics:
+                    st.markdown(f"##### 🏆 Master Admin Cross-Parish Comparison (`CONSOLIDATED AS OF {selected_year}` — All 10 Parishes)")
+                    df_cross_p = pd.DataFrame(cross_parish_summary_metrics).set_index("Parish")
+                    cp_c1, cp_c2 = st.columns(2)
+                    with cp_c1:
+                        st.caption("Annual Mean Attendance Percentage (%) by Parish")
+                        st.bar_chart(df_cross_p[["Annual Mean Attendance %"]], use_container_width=True)
+                    with cp_c2:
+                        st.caption("Annual Mean Weekly Attendance Count by Parish")
+                        st.bar_chart(df_cross_p[["Annual Mean Weekly Count"]], use_container_width=True)
+
+                st.divider()
+
+                # =================================================================
+                # 5. 1-CLICK WHOLE-YEAR EXCEL DOWNLOAD (PRESERVING ALL FORMULAS IN COLS G–K & CONSOLIDATED AS OF 2027)
+                # =================================================================
+                # Memoize the populated 13-sheet download bytes so wb_pwr_live.save() only runs when data actually changes!
+                _pwr_memo_key = (hashlib.md5(raw_pwr_wb_bytes).hexdigest() if raw_pwr_wb_bytes else "", len(db_live), str(selected_year))
+                if _PWR_CONSOLIDATION_MEMO.get("key") != _pwr_memo_key:
+                    try:
+                        wb_pwr_live = (
+                            openpyxl.load_workbook(io.BytesIO(raw_pwr_wb_bytes), data_only=False)
+                            if raw_pwr_wb_bytes
+                            else _build_clean_pwr_2027_consolidation_workbook()
+                        )
+                    except Exception:
+                        wb_pwr_live = _build_clean_pwr_2027_consolidation_workbook()
+                    for m_u, p_map_u in all_year_computed_cache.items():
+                        if m_u in wb_pwr_live.sheetnames:
+                            ws_u = wb_pwr_live[m_u]
+                            for p_full, r_list_u in p_map_u.items():
+                                for r_item in r_list_u:
+                                    r_ex = r_item["excel_row"]
+                                    if r_item.get("TOTAL MEMBERS") is not None:
+                                        ws_u.cell(r_ex, 10).value = int(r_item["TOTAL MEMBERS"])
+                                    for w_i, wk_k in enumerate(["W-1", "W-2", "W-3", "W-4", "W-5"]):
+                                        wv = r_item[wk_k]
+                                        ws_u.cell(r_ex, 2 + w_i).value = int(wv) if wv is not None else None
+                    dl_buf_pwr = io.BytesIO()
+                    wb_pwr_live.save(dl_buf_pwr)
+                    _PWR_CONSOLIDATION_MEMO["key"] = _pwr_memo_key
+                    _PWR_CONSOLIDATION_MEMO["bytes"] = dl_buf_pwr.getvalue()
+                st.download_button(
+                    label=f"📥 Download Whole-Year Consolidated Excel Workbook (CTG_PWR_2027_CONSOLIDATION.xlsx — January to December {selected_year} with Formulas)",
+                    data=_PWR_CONSOLIDATION_MEMO["bytes"],
+                    file_name=f"CTG_PWR_{selected_year}_CONSOLIDATION.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    type="primary",
+                    use_container_width=True,
+                    key=f"dl_mod2_full_year_xlsx_{selected_year}"
                 )
-                st.markdown(cons_table_html, unsafe_allow_html=True)
-
-            st.divider()
-
-            # =================================================================
-            # 4. INTERACTIVE ANALYTICS DASHBOARD (WEEKLY TREND, ACTIVITY AVERAGES & MASTER ADMIN CONSOLIDATION CHARTS)
-            # =================================================================
-            st.markdown(f"#### 📈 4. Interactive Analytics Dashboard ({view_month.upper()} {selected_year} & Whole-Year Cross-Parish Comparison)")
-            chart_parish_focus = focused_parish_for_sheets if (is_master and focused_parish_for_sheets in PARISH_ORDER) else (PARISH_ORDER[0] if is_master else my_parish)
-            focus_rows_chart = all_year_computed_cache[view_month.upper()][chart_parish_focus]
-            valid_focus_rows = [r for r in focus_rows_chart if r["ACTIVITY"]]
-
-            ch_col1, ch_col2 = st.columns(2)
-            with ch_col1:
-                st.markdown(f"##### 📉 Weekly Trend (`W-1` to `W-5` — {chart_parish_focus}, {view_month.upper()} {selected_year})")
-                trend_dict = {"Week": ["W-1", "W-2", "W-3", "W-4", "W-5"]}
-                for r_c in valid_focus_rows:
-                    trend_dict[r_c["ACTIVITY"]] = [int(r_c[wk] or 0) for wk in ["W-1", "W-2", "W-3", "W-4", "W-5"]]
-                df_trend_chart = pd.DataFrame(trend_dict).set_index("Week")
-                st.line_chart(df_trend_chart, use_container_width=True)
-
-            with ch_col2:
-                st.markdown(f"##### 📊 Activity Averages (`AVERAGE` Col I — {chart_parish_focus}, {view_month.upper()} {selected_year})")
-                df_avg_chart = pd.DataFrame({
-                    "Activity": [r_c["ACTIVITY"] for r_c in valid_focus_rows],
-                    "Monthly Average Attendance": [float(r_c["AVERAGE"]) for r_c in valid_focus_rows],
-                }).set_index("Activity")
-                st.bar_chart(df_avg_chart, use_container_width=True)
-
-            if is_master and cross_parish_summary_metrics:
-                st.markdown(f"##### 🏆 Master Admin Cross-Parish Comparison (`CONSOLIDATED AS OF {selected_year}` — All 10 Parishes)")
-                df_cross_p = pd.DataFrame(cross_parish_summary_metrics).set_index("Parish")
-                cp_c1, cp_c2 = st.columns(2)
-                with cp_c1:
-                    st.caption("Annual Mean Attendance Percentage (%) by Parish")
-                    st.bar_chart(df_cross_p[["Annual Mean Attendance %"]], use_container_width=True)
-                with cp_c2:
-                    st.caption("Annual Mean Weekly Attendance Count by Parish")
-                    st.bar_chart(df_cross_p[["Annual Mean Weekly Count"]], use_container_width=True)
-
-            st.divider()
-
-            # =================================================================
-            # 5. 1-CLICK WHOLE-YEAR EXCEL DOWNLOAD (PRESERVING ALL FORMULAS IN COLS G–K & CONSOLIDATED AS OF 2027)
-            # =================================================================
-            # Memoize the populated 13-sheet download bytes so wb_pwr_live.save() only runs when data actually changes!
-            _pwr_memo_key = (hashlib.md5(raw_pwr_wb_bytes).hexdigest() if raw_pwr_wb_bytes else "", len(db_live), str(selected_year))
-            if _PWR_CONSOLIDATION_MEMO.get("key") != _pwr_memo_key:
-                try:
-                    wb_pwr_live = (
-                        openpyxl.load_workbook(io.BytesIO(raw_pwr_wb_bytes), data_only=False)
-                        if raw_pwr_wb_bytes
-                        else _build_clean_pwr_2027_consolidation_workbook()
-                    )
-                except Exception:
-                    wb_pwr_live = _build_clean_pwr_2027_consolidation_workbook()
-                for m_u, p_map_u in all_year_computed_cache.items():
-                    if m_u in wb_pwr_live.sheetnames:
-                        ws_u = wb_pwr_live[m_u]
-                        for p_full, r_list_u in p_map_u.items():
-                            for r_item in r_list_u:
-                                r_ex = r_item["excel_row"]
-                                if r_item.get("TOTAL MEMBERS") is not None:
-                                    ws_u.cell(r_ex, 10).value = int(r_item["TOTAL MEMBERS"])
-                                for w_i, wk_k in enumerate(["W-1", "W-2", "W-3", "W-4", "W-5"]):
-                                    wv = r_item[wk_k]
-                                    ws_u.cell(r_ex, 2 + w_i).value = int(wv) if wv is not None else None
-                dl_buf_pwr = io.BytesIO()
-                wb_pwr_live.save(dl_buf_pwr)
-                _PWR_CONSOLIDATION_MEMO["key"] = _pwr_memo_key
-                _PWR_CONSOLIDATION_MEMO["bytes"] = dl_buf_pwr.getvalue()
-            st.download_button(
-                label=f"📥 Download Whole-Year Consolidated Excel Workbook (CTG_PWR_2027_CONSOLIDATION.xlsx — January to December {selected_year} with Formulas)",
-                data=_PWR_CONSOLIDATION_MEMO["bytes"],
-                file_name=f"CTG_PWR_{selected_year}_CONSOLIDATION.xlsx",
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                type="primary",
-                use_container_width=True,
-                key=f"dl_mod2_full_year_xlsx_{selected_year}"
-            )
 
     if is_master:
-        with pwr_tabs_list[7]:
-            st.markdown("### 🏆 Church of the Temple of God – Parish Ministry Performance Report (Master Admin Exclusive)")
-            st.caption(
-                "Awtomatikong binubuo mula sa Attendance Percentages ng lahat ng 10 Parokya at kinukuha ang **House Visitation**, "
-                "**Missionary Work / Indoctrination**, at **Remarks** mula sa pahina ng `🏠 House Visitation, Missionary Work, Indoctrination & Remarks`. "
-                "Maaari mo itong i-switch sa **English** o **Ilokano**, i-edit, at direktang i-send sa **Gmail**."
-            )
-
-            pr_c1, pr_c2, pr_c3, pr_c4 = st.columns([1.1, 1.1, 1.1, 1.3])
-            with pr_c1:
-                perf_month = st.selectbox("📅 Buwan ng Report:", MONTHS_2027, index=MONTHS_2027.index(view_month) if view_month in MONTHS_2027 else 0, key="perf_rep_month")
-            perf_valid_weeks = get_weeks_for_month_year(perf_month, int(selected_year))
-            with pr_c2:
-                perf_week = st.selectbox("🗓️ Linggo ng Report:", perf_valid_weeks, index=perf_valid_weeks.index(view_week) if view_week in perf_valid_weeks else 0, key="perf_rep_week")
-            with pr_c3:
-                perf_lang = st.selectbox("🌐 Wika ng Performance Report:", ["English", "Ilokano"], key="perf_rep_lang")
-            with pr_c4:
-                st.write("")
-                regen_perf_btn = st.button("🔄 I-regenerate Mula sa Live Data", use_container_width=True, key="btn_regen_perf_rep")
-
-            perf_state_key = f"editable_perf_report_{perf_month}_{perf_week}_{selected_year}_{perf_lang}"
-            if regen_perf_btn or perf_state_key not in st.session_state:
-                st.session_state[perf_state_key] = generate_parish_ministry_performance_report_text(
-                    perf_month, perf_week, str(selected_year), perf_lang
+        if _pwr_mob_active_idx is None or _pwr_mob_active_idx == 7:
+            with pwr_tabs_list[7]:
+                st.markdown("### 🏆 Church of the Temple of God – Parish Ministry Performance Report (Master Admin Exclusive)")
+                st.caption(
+                    "Awtomatikong binubuo mula sa Attendance Percentages ng lahat ng 10 Parokya at kinukuha ang **House Visitation**, "
+                    "**Missionary Work / Indoctrination**, at **Remarks** mula sa pahina ng `🏠 House Visitation, Missionary Work, Indoctrination & Remarks`. "
+                    "Maaari mo itong i-switch sa **English** o **Ilokano**, i-edit, at direktang i-send sa **Gmail**."
                 )
 
-            ai_pol_col1, ai_pol_col2 = st.columns([1.8, 1.8])
-            with ai_pol_col1:
-                if st.button(f"✨ I-polish / I-translate sa {perf_lang} Gamit ang Gemini AI (Optional)", use_container_width=True, key="btn_ai_polish_perf"):
-                    valid_k = get_valid_gemini_keys()
-                    if valid_k:
-                        with st.spinner(f"Inaayos ng Gemini AI sa wikang {perf_lang}..."):
-                            try:
-                                client_p = genai.Client(api_key=valid_k[0])
-                                base_txt = st.session_state.get(perf_state_key, "")
-                                p_prompt = (
-                                    f"Translate and polish the following Church of the Temple of God – Parish Ministry Performance Report into natural, formal {perf_lang}. "
-                                    "Keep the exact structure, headings, parish names, percentages, House Visitation, Missionary Work / Indoctrination, and Remarks intact:\n\n"
-                                    + base_txt
-                                )
-                                res_p = safe_generate_content(client_p, selected_model, p_prompt)
-                                if res_p and res_p.text:
-                                    st.session_state[perf_state_key] = res_p.text.strip()
-                                    st.rerun()
-                            except Exception as ex_p:
-                                st.warning(f"AI Polish Notice: {str(ex_p)}")
-                    else:
-                        st.warning("Maglagay ng GEMINI_API_KEY sa App Settings.")
-            with ai_pol_col2:
-                if st.button("💾 I-save ang In-edit na Summary sa App", type="primary", use_container_width=True, key="btn_save_perf_edits"):
-                    cfg_s = load_saved_config()
-                    saved_perf_map = cfg_s.get("SAVED_PERFORMANCE_REPORTS", {})
-                    if not isinstance(saved_perf_map, dict):
-                        saved_perf_map = {}
-                    saved_perf_map[perf_state_key] = st.session_state.get(perf_state_key, "")
-                    cfg_s["SAVED_PERFORMANCE_REPORTS"] = saved_perf_map
-                    try:
-                        with open(LOCAL_CONFIG_FILE, "w", encoding="utf-8") as f:
-                            json.dump(cfg_s, f, ensure_ascii=False, indent=2)
-                    except Exception:
-                        pass
-                    st.success("✅ Na-save na ang iyong in-edit na Parish Ministry Performance Report!")
-
-            edited_perf_text = st.text_area(
-                f"✏️ Parish Ministry Performance Report ({perf_lang} — Maaari mong i-edit bago i-save o i-send sa Gmail):",
-                value=st.session_state.get(perf_state_key, ""),
-                height=520,
-                key=f"ta_{perf_state_key}"
-            )
-            st.session_state[perf_state_key] = edited_perf_text
-
-            with st.expander("📖 Preview ng Parish Ministry Performance Report (Formatted Card View)", expanded=True):
-                st.markdown(f"<div class='full-text-card'>{html_esc(edited_perf_text).replace(chr(10), '<br>')}</div>", unsafe_allow_html=True)
-
-            with st.expander("📧 I-send ang Parish Ministry Performance Report sa Gmail", expanded=True):
-                gm_c1, gm_c2, gm_c3 = st.columns([1.4, 1.6, 1.0])
-                with gm_c1:
-                    perf_email_to = st.text_input(
-                        "📧 Email ng Tatanggap (maaaring marami, paghiwalayin ng comma):",
-                        value=BACKUP_ADMIN_EMAIL,
-                        key="perf_rep_email_to"
-                    )
-                with gm_c2:
-                    perf_email_subj = st.text_input(
-                        "🏷️ Subject ng Email:",
-                        value=f"Church of the Temple of God – Parish Ministry Performance Report ({perf_week} of {perf_month} {selected_year} - {perf_lang})",
-                        key="perf_rep_email_subj"
-                    )
-                with gm_c3:
+                pr_c1, pr_c2, pr_c3, pr_c4 = st.columns([1.1, 1.1, 1.1, 1.3])
+                with pr_c1:
+                    perf_month = st.selectbox("📅 Buwan ng Report:", MONTHS_2027, index=MONTHS_2027.index(view_month) if view_month in MONTHS_2027 else 0, key="perf_rep_month")
+                perf_valid_weeks = get_weeks_for_month_year(perf_month, int(selected_year))
+                with pr_c2:
+                    perf_week = st.selectbox("🗓️ Linggo ng Report:", perf_valid_weeks, index=perf_valid_weeks.index(view_week) if view_week in perf_valid_weeks else 0, key="perf_rep_week")
+                with pr_c3:
+                    perf_lang = st.selectbox("🌐 Wika ng Performance Report:", ["English", "Ilokano"], key="perf_rep_lang")
+                with pr_c4:
                     st.write("")
-                    if st.button("🚀 I-send Ngayon sa Gmail", type="primary", use_container_width=True, key="btn_send_perf_gmail"):
-                        recipients_list = [e.strip() for e in str(perf_email_to or "").split(",") if "@" in e.strip()]
-                        if not recipients_list:
-                            st.warning("Maglagay ng valid na Email Address.")
-                        else:
-                            sent_ok: Any = []
-                            err_list: Any = []
-                            for r_addr in recipients_list:
-                                res_em = send_email_via_gmail(r_addr, perf_email_subj, edited_perf_text)
-                                if "Matagumpay" in res_em:
-                                    sent_ok.append(r_addr)
-                                else:
-                                    err_list.append(f"{r_addr}: {res_em}")
-                            if sent_ok:
-                                st.success(f"✅ Matagumpay na naipadala ang Parish Ministry Performance Report sa: {', '.join(sent_ok)}!")
-                            if err_list:
-                                st.error(" | ".join(err_list))
-            st.divider()
+                    regen_perf_btn = st.button("🔄 I-regenerate Mula sa Live Data", use_container_width=True, key="btn_regen_perf_rep")
 
-
-    with pwr_tabs_list[0]:
-        bot_dl_col, bot_del_col = st.columns([1.35, 1.65])
-        with bot_dl_col:
-            if os.path.exists(LOCAL_PWR_MASTER_FILE):
-                with open(LOCAL_PWR_MASTER_FILE, "rb") as f:
-                    pwr_bytes = f.read()
-                st.download_button(
-                    label=f"📥 I-download ang Na-update na Master Excel (PWR. {view_month} {view_week}.xlsx)",
-                    data=pwr_bytes,
-                    file_name=f"PWR. {view_month} {view_week}.xlsx",
-                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    use_container_width=True
-                )
-        with bot_del_col:
-            with st.expander(t_ui("delete_populated"), expanded=False):
-                st.caption("Ang na-populate na data mula sa Image o Excel ay **mananatiling naka-save** at mabubura lamang kung pipindutin mo ang Delete button dito:")
-                del_target_p = focused_parish_for_sheets if is_master else my_parish
-                st.write(f"🎯 Target: **{del_target_p}** — `{view_month} {selected_year} ({view_week})`")
-                confirm_del_chk = st.checkbox("Kumpirmahin ang pagbura (Delete Record)", key=f"conf_del_{del_target_p}_{view_month}_{view_week}")
-                if st.button("🗑️ Burahin Ngayon ang Record na Ito", type="primary", use_container_width=True, disabled=not confirm_del_chk):
-                    delete_populated_weekly_record(del_target_p, view_month, view_week)
-                    dispatch_app_notification_and_messenger_alert(
-                        sender_id=my_chat_identity,
-                        recipient_id="MASTER ADMIN",
-                        title=f"Deleted Populated Weekly Data ({del_target_p})",
-                        details=f"Binura ni {my_chat_identity} ang na-populate na data para sa {del_target_p} ({view_month} {selected_year} - {view_week}).",
-                        is_error=False
+                perf_state_key = f"editable_perf_report_{perf_month}_{perf_week}_{selected_year}_{perf_lang}"
+                if regen_perf_btn or perf_state_key not in st.session_state:
+                    st.session_state[perf_state_key] = generate_parish_ministry_performance_report_text(
+                        perf_month, perf_week, str(selected_year), perf_lang
                     )
-                    st.success(f"Binura na ang na-populate na data para sa {del_target_p} ({view_month} - {view_week})!")
-                    time.sleep(0.1)
-                    st.rerun()
+
+                ai_pol_col1, ai_pol_col2 = st.columns([1.8, 1.8])
+                with ai_pol_col1:
+                    if st.button(f"✨ I-polish / I-translate sa {perf_lang} Gamit ang Gemini AI (Optional)", use_container_width=True, key="btn_ai_polish_perf"):
+                        valid_k = get_valid_gemini_keys()
+                        if valid_k:
+                            with st.spinner(f"Inaayos ng Gemini AI sa wikang {perf_lang}..."):
+                                try:
+                                    client_p = genai.Client(api_key=valid_k[0])
+                                    base_txt = st.session_state.get(perf_state_key, "")
+                                    p_prompt = (
+                                        f"Translate and polish the following Church of the Temple of God – Parish Ministry Performance Report into natural, formal {perf_lang}. "
+                                        "Keep the exact structure, headings, parish names, percentages, House Visitation, Missionary Work / Indoctrination, and Remarks intact:\n\n"
+                                        + base_txt
+                                    )
+                                    res_p = safe_generate_content(client_p, selected_model, p_prompt)
+                                    if res_p and res_p.text:
+                                        st.session_state[perf_state_key] = res_p.text.strip()
+                                        st.rerun()
+                                except Exception as ex_p:
+                                    st.warning(f"AI Polish Notice: {str(ex_p)}")
+                        else:
+                            st.warning("Maglagay ng GEMINI_API_KEY sa App Settings.")
+                with ai_pol_col2:
+                    if st.button("💾 I-save ang In-edit na Summary sa App", type="primary", use_container_width=True, key="btn_save_perf_edits"):
+                        cfg_s = load_saved_config()
+                        saved_perf_map = cfg_s.get("SAVED_PERFORMANCE_REPORTS", {})
+                        if not isinstance(saved_perf_map, dict):
+                            saved_perf_map = {}
+                        saved_perf_map[perf_state_key] = st.session_state.get(perf_state_key, "")
+                        cfg_s["SAVED_PERFORMANCE_REPORTS"] = saved_perf_map
+                        try:
+                            with open(LOCAL_CONFIG_FILE, "w", encoding="utf-8") as f:
+                                json.dump(cfg_s, f, ensure_ascii=False, indent=2)
+                        except Exception:
+                            pass
+                        st.success("✅ Na-save na ang iyong in-edit na Parish Ministry Performance Report!")
+
+                edited_perf_text = st.text_area(
+                    f"✏️ Parish Ministry Performance Report ({perf_lang} — Maaari mong i-edit bago i-save o i-send sa Gmail):",
+                    value=st.session_state.get(perf_state_key, ""),
+                    height=520,
+                    key=f"ta_{perf_state_key}"
+                )
+                st.session_state[perf_state_key] = edited_perf_text
+
+                with st.expander("📖 Preview ng Parish Ministry Performance Report (Formatted Card View)", expanded=True):
+                    st.markdown(f"<div class='full-text-card'>{html_esc(edited_perf_text).replace(chr(10), '<br>')}</div>", unsafe_allow_html=True)
+
+                with st.expander("📧 I-send ang Parish Ministry Performance Report sa Gmail", expanded=True):
+                    gm_c1, gm_c2, gm_c3 = st.columns([1.4, 1.6, 1.0])
+                    with gm_c1:
+                        perf_email_to = st.text_input(
+                            "📧 Email ng Tatanggap (maaaring marami, paghiwalayin ng comma):",
+                            value=BACKUP_ADMIN_EMAIL,
+                            key="perf_rep_email_to"
+                        )
+                    with gm_c2:
+                        perf_email_subj = st.text_input(
+                            "🏷️ Subject ng Email:",
+                            value=f"Church of the Temple of God – Parish Ministry Performance Report ({perf_week} of {perf_month} {selected_year} - {perf_lang})",
+                            key="perf_rep_email_subj"
+                        )
+                    with gm_c3:
+                        st.write("")
+                        if st.button("🚀 I-send Ngayon sa Gmail", type="primary", use_container_width=True, key="btn_send_perf_gmail"):
+                            recipients_list = [e.strip() for e in str(perf_email_to or "").split(",") if "@" in e.strip()]
+                            if not recipients_list:
+                                st.warning("Maglagay ng valid na Email Address.")
+                            else:
+                                sent_ok: Any = []
+                                err_list: Any = []
+                                for r_addr in recipients_list:
+                                    res_em = send_email_via_gmail(r_addr, perf_email_subj, edited_perf_text)
+                                    if "Matagumpay" in res_em:
+                                        sent_ok.append(r_addr)
+                                    else:
+                                        err_list.append(f"{r_addr}: {res_em}")
+                                if sent_ok:
+                                    st.success(f"✅ Matagumpay na naipadala ang Parish Ministry Performance Report sa: {', '.join(sent_ok)}!")
+                                if err_list:
+                                    st.error(" | ".join(err_list))
+                st.divider()
+
+
+    if _pwr_mob_active_idx is None or _pwr_mob_active_idx == 0:
+        with pwr_tabs_list[0]:
+            bot_dl_col, bot_del_col = st.columns([1.35, 1.65])
+            with bot_dl_col:
+                if os.path.exists(LOCAL_PWR_MASTER_FILE):
+                    with open(LOCAL_PWR_MASTER_FILE, "rb") as f:
+                        pwr_bytes = f.read()
+                    st.download_button(
+                        label=f"📥 I-download ang Na-update na Master Excel (PWR. {view_month} {view_week}.xlsx)",
+                        data=pwr_bytes,
+                        file_name=f"PWR. {view_month} {view_week}.xlsx",
+                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        use_container_width=True
+                    )
+            with bot_del_col:
+                with st.expander(t_ui("delete_populated"), expanded=False):
+                    st.caption("Ang na-populate na data mula sa Image o Excel ay **mananatiling naka-save** at mabubura lamang kung pipindutin mo ang Delete button dito:")
+                    del_target_p = focused_parish_for_sheets if is_master else my_parish
+                    st.write(f"🎯 Target: **{del_target_p}** — `{view_month} {selected_year} ({view_week})`")
+                    confirm_del_chk = st.checkbox("Kumpirmahin ang pagbura (Delete Record)", key=f"conf_del_{del_target_p}_{view_month}_{view_week}")
+                    if st.button("🗑️ Burahin Ngayon ang Record na Ito", type="primary", use_container_width=True, disabled=not confirm_del_chk):
+                        delete_populated_weekly_record(del_target_p, view_month, view_week)
+                        dispatch_app_notification_and_messenger_alert(
+                            sender_id=my_chat_identity,
+                            recipient_id="MASTER ADMIN",
+                            title=f"Deleted Populated Weekly Data ({del_target_p})",
+                            details=f"Binura ni {my_chat_identity} ang na-populate na data para sa {del_target_p} ({view_month} {selected_year} - {view_week}).",
+                            is_error=False
+                        )
+                        st.success(f"Binura na ang na-populate na data para sa {del_target_p} ({view_month} - {view_week})!")
+                        time.sleep(0.1)
+                        st.rerun()
 
 def _format_grouped_ministry_percentages(pcts_dict: dict, is_hongkong: bool = False, lang: str = "English") -> str:
     """Ginugrupo ang mga ministries na may parehong percentage (hal. '73% attendance on Mass, Pampamilya, and Adal ti Evangelio; 67% on Youth Fellowship...')."""
