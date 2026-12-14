@@ -68,7 +68,7 @@ class TestVisitorSecurityAndDataManagement(unittest.TestCase):
         self.assertEqual(len(leader_pids), len(set(leader_pids)), "Duplicate navigation page_ids found for Parish Leader")
         self.assertIn("visitor_attendance", leader_pids)
         self.assertIn("add_member", leader_pids)
-        self.assertIn("notion_crm", leader_pids)
+        self.assertIn("church_crm", leader_pids)
         self.assertNotIn("data_management", leader_pids)
         self.assertNotIn("security_access", leader_pids)
         self.assertNotIn("marriage_portal", leader_pids)  # Master Admin ONLY (removed from all Parish Leaders Admin)

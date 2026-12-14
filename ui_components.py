@@ -90,7 +90,7 @@ PAGE_ID_TO_APP_MODE: Dict[str, str] = {
     "census_manager": "📊 Parish Census & Member Manager",
     "add_member": "➕ Magdagdag ng Miyembro & Litrato",
     "additional_census_tools": "⚙️ Additional Census Tools & Data Management",
-    "notion_crm": "🤝 Church CRM: Visitors & Members",
+    "church_crm": "🤝 Church CRM: Visitors & Members",
     "baptismal_portal": "⛪ Baptismal Records & Certificates",
     "marriage_portal": "💍 Marriage Records & Certificates",
     "live_activity": "📈 Live Activity & Update Dashboard",
@@ -2652,7 +2652,7 @@ def get_role_navigation_groups(user_role: str, login_role: str = "") -> List[Dic
             "dashboard_page_id": "master_approval_queue" if is_master else "parish_inbox",
             "items": (
                 [
-                    {"page_id": "notion_crm", "label": "Church CRM: Visitors & Members"},
+                    {"page_id": "church_crm", "label": "Church CRM: Visitors & Members"},
                     {"page_id": "parish_inbox", "label": "Parish Inbox & Action Hub"},
                     {"page_id": "security_access", "label": "SECURITY ACCESS"},
                     {"page_id": "data_management", "label": "DATA MANAGEMENT"},
@@ -2662,7 +2662,7 @@ def get_role_navigation_groups(user_role: str, login_role: str = "") -> List[Dic
                 ]
                 if is_master
                 else [
-                    {"page_id": "notion_crm", "label": "Church CRM: Visitors & Members"},
+                    {"page_id": "church_crm", "label": "Church CRM: Visitors & Members"},
                     {"page_id": "parish_inbox", "label": "Parish Inbox & Action Hub"},
                 ]
             ),
@@ -3071,7 +3071,7 @@ def render_leaders_admin_dashboard(
         ("Devotional Dashboard (9 PH Parishes)", "Submit 7-slot Devotional & Prayer Meeting Log via Standard Template or Image/Excel Upload.", "Open Devotional Dashboard", "devotional_dashboard", "Devotional"),
         ("Parish Census & Family Search", "View and manage families, member statuses, and age categories in your parish.", "Open Parish Census", "census_manager", "Census"),
         ("Family Status & Registration Center", "Encode new parish families/members via form OCR, grouped family insert, or manual entry.", "Open Registration Center", "add_member", "Registration"),
-        ("Church CRM: Visitors & Members", "Manage parish visitors, inquiries, and member follow-ups via Google Drive / Google Forms.", "Open Church CRM", "notion_crm", "CRM"),
+        ("Church CRM: Visitors & Members", "Manage parish visitors, inquiries, and member follow-ups via Google Drive / Google Forms.", "Open Church CRM", "church_crm", "CRM"),
         ("Certificate of Baptism", "Submit new parish baptisms and request or print certified baptismal copies.", "Open Baptismal Portal", "baptismal_portal", "Sacraments"),
         ("Parish Inbox & Action Hub", "Respond to prayer requests, church inquiries, and counselling assigned to your parish.", "Open Parish Inbox", "parish_inbox", "Tasks"),
         ("Event Calendar & Birthdays", "View church-wide & parish events plus member birthdays with greetings.", "Open Calendar & Birthdays", "event_calendar", "Calendar"),

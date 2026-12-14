@@ -1,5 +1,5 @@
 # pyright: reportUnusedVariable=false, reportUnusedImport=false, reportUnusedFunction=false, reportUnusedClass=false, reportUnreachable=false, reportGeneralTypeIssues=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportOptionalCall=false, reportOptionalIterable=false, reportOptionalContextManager=false, reportOptionalOperand=false, reportArgumentType=false, reportAssignmentType=false, reportReturnType=false, reportIndexIssue=false, reportOperatorIssue=false, reportCallIssue=false, reportAttributeAccessIssue=false, reportMissingImports=false, reportMissingModuleSource=false
-CTG_BUILD_RELEASE_VERSION = "v37_FINAL_2027_fix42"
+CTG_BUILD_RELEASE_VERSION = "v37_FINAL_2027_fix43"
 """
 ================================================================================
 ⛪ CHURCH OF THE TEMPLE OF GOD (CTG) — MINISTRY OPERATIONS & MONITORING HUB
@@ -10,7 +10,7 @@ Official Streamlit Web Application for Master Admin & 10 Parish Leaders:
   • Parish Ministry Performance Report Generator (English & Ilokano + Gmail Sender)
   • Dedicated House Visitation, Missionary Work, Indoctrination & Remarks Hub
     with Live Google Drive Spreadsheet Sync & Multi-Tab Tables
-  • Parish Census & Member Directory, Ministry Messenger, Notion CRM & Gabay AI
+  • Parish Census & Member Directory, Ministry Messenger, Church CRM & Gabay AI
 ================================================================================
 """
 
@@ -279,7 +279,7 @@ def get_secret(key, default=""):
 
 GEMINI_API_KEY = get_secret("GEMINI_API_KEY")
 GEMINI_API_KEY_2 = get_secret("GEMINI_API_KEY_2")
-# Google Drive / Google Forms Linked Sheet URLs (Replaces Notion completely)
+# Google Drive / Google Forms Linked Sheet URLs
 # Module 1: Church CRM — 4 Separate Google Forms (First-Time Visitor, Returning Visitor, Active Member, Interested in Indoctrination)
 GDRIVE_CRM_FIRST_TIME_URL = get_secret("GDRIVE_CRM_FIRST_TIME_URL", "")
 GDRIVE_CRM_RETURNING_URL = get_secret("GDRIVE_CRM_RETURNING_URL", "")
@@ -2363,7 +2363,7 @@ def get_verified_client_metadata() -> tuple[str, str]:
 
 def _redact_secrets_from_audit_text(raw_text: str) -> str:
     """Strictly scrubs plaintext passwords, PBKDF2 hashes/salts, Google OAuth access/refresh tokens,
-    API keys, Notion secrets, and session CSRF secrets so they are NEVER recorded in logs or alerts."""
+    API keys, integration tokens, and session CSRF secrets so they are NEVER recorded in logs or alerts."""
     s = str(raw_text or "")
     if not s:
         return ""
@@ -2373,7 +2373,7 @@ def _redact_secrets_from_audit_text(raw_text: str) -> str:
         (r"\bya29\.[0-9A-Za-z_\-\.]{20,}\b", "[REDACTED_OAUTH_ACCESS_TOKEN]"),
         (r"\bAIza[0-9A-Za-z_\-]{25,}\b", "[REDACTED_GCP_API_KEY]"),
         (r"\bGOCSPX-[0-9A-Za-z_\-]{15,}\b", "[REDACTED_OAUTH_CLIENT_SECRET]"),
-        (r"\b(?:ntn_|secret_)[0-9A-Za-z_\-]{20,}\b", "[REDACTED_NOTION_TOKEN]"),
+        (r"\b(?:ntn_|secret_)[0-9A-Za-z_\-]{20,}\b", "[REDACTED_INTEGRATION_TOKEN]"),
         (r"(?i)(password|passwd|pwd|secret|token|apikey|api_key)\s*[:=]\s*['\"]?[^\s,'\";]+['\"]?", r"\1=[REDACTED]"),
     ]
     for pat, rep in patterns:
@@ -3965,7 +3965,7 @@ LOCAL_SAVED_FAMILIES_JOURNAL = "ctg_saved_families_journal.json"
 
 def _get_vault_secret_key() -> str:
     """Returns a stable secret key derived from GMAIL_CLIENT_SECRET / GMAIL_CLIENT_ID for encrypting the Drive refresh token in Cloud Vaults."""
-    for cand_k in ("GMAIL_CLIENT_SECRET", "GMAIL_CLIENT_ID", "NOTION_TOKEN"):
+    for cand_k in ("GMAIL_CLIENT_SECRET", "GMAIL_CLIENT_ID"):
         try:
             if cand_k in st.secrets and str(st.secrets[cand_k]).strip():
                 return str(st.secrets[cand_k]).strip()
@@ -9299,51 +9299,7 @@ ACTIVE_PARISH_UPLOAD_URL = load_saved_parish_upload_folder_url()
 master_members_df = pd.DataFrame()
 excel_filename = "CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx"
 
-def clean_notion_id(raw_id: str) -> str:
-    if not raw_id:
-        return ""
-    cleaned = str(raw_id).strip().split("?")[0]
-    if "/" in cleaned:
-        cleaned = cleaned.split("/")[-1]
-    if "-" in cleaned and len(cleaned) > 36:
-        cleaned = cleaned.split("-")[-1]
-    return cleaned.replace("-", "").strip()
 
-def extract_notion_property(prop_data: dict) -> str:
-    if not prop_data:
-        return ""
-    p_type = prop_data.get("type", "")
-    if p_type == "title":
-        return "".join([x.get("plain_text", "") for x in prop_data.get("title", [])])
-    elif p_type == "rich_text":
-        return "".join([x.get("plain_text", "") for x in prop_data.get("rich_text", [])])
-    elif p_type == "select":
-        sel = prop_data.get("select")
-        return sel.get("name", "") if sel else ""
-    elif p_type == "multi_select":
-        return ", ".join([x.get("name", "") for x in prop_data.get("multi_select", [])])
-    elif p_type == "status":
-        st_obj = prop_data.get("status")
-        return st_obj.get("name", "") if st_obj else ""
-    elif p_type == "phone_number":
-        return str(prop_data.get("phone_number") or "")
-    elif p_type == "email":
-        return str(prop_data.get("email") or "")
-    elif p_type == "date":
-        dt = prop_data.get("date")
-        return dt.get("start", "") if dt else ""
-    elif p_type == "number":
-        num = prop_data.get("number")
-        return str(num) if num is not None else ""
-    elif p_type == "checkbox":
-        return "Yes" if prop_data.get("checkbox") else "No"
-    elif p_type == "url":
-        return str(prop_data.get("url") or "")
-    elif p_type == "created_time":
-        return str(prop_data.get("created_time") or "")
-    elif p_type == "last_edited_time":
-        return str(prop_data.get("last_edited_time") or "")
-    return ""
 
 def _load_gdrive_workflow_status_overrides() -> dict:
     try:
@@ -9501,17 +9457,13 @@ def load_google_form_sheet_data(sheet_url_or_id: str) -> pd.DataFrame:
         return pd.DataFrame()
     return _parse_google_form_bytes_to_df(raw_bytes, source_tag=fid[:10])
 
-def load_notion_crm_data(token: str, db_id: str) -> pd.DataFrame:
-    """Compatibility wrapper — Notion is disconnected; loads strictly from Google Drive / Google Forms Sheet URL."""
-    _ = token
-    return load_google_form_sheet_data(db_id)
 
-def update_notion_page_record(
-    token: str, page_id: str, ai_draft: str = None, admin_status: str = None,
+def save_gdrive_workflow_status_update(
+    workflow_mode: str, page_id: str, ai_draft: str = None, admin_status: str = None,
     approved_by: str = None, assigned_parish: str = None
 ) -> tuple[bool, str]:
-    """Saves workflow reply/status updates locally for Google Forms / Google Drive inbox records (no Notion API)."""
-    _ = token
+    """Saves workflow reply/status updates locally for Google Forms / Google Drive inbox records."""
+    _ = workflow_mode
     if not page_id:
         return False, "Walang Record ID."
     try:
@@ -9817,7 +9769,7 @@ def safe_generate_content(client, model, contents, config=None):
 # 🌐 GOOGLE SEARCH / WEB BROWSING TOOL FOR AI ASSISTANT
 # =====================================================================
 def search_web_for_answers(search_query: str) -> str:
-    """Naghahanap sa buong internet gamit ang Google Search para masagot ang anumang katanungan sa labas ng Notion at Excel."""
+    """Naghahanap sa buong internet gamit ang Google Search para masagot ang anumang katanungan sa labas ng Google Drive at Excel."""
     valid_keys = get_valid_gemini_keys()
     if not valid_keys:
         return "Walang Gemini API Key."
@@ -10408,7 +10360,7 @@ def load_all_ministry_DataFrames():
 df_crm_global, df_p_global, df_q_global, df_co_global = pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), pd.DataFrame()
 global_records_df = pd.DataFrame()
 
-def _ensure_notion_records_loaded(force_reload: bool = False):
+def _ensure_ministry_records_loaded(force_reload: bool = False):
     global df_crm_global, df_p_global, df_q_global, df_co_global, global_records_df
     if force_reload or (global_records_df.empty and df_crm_global.empty):
         df_crm_global, df_p_global, df_q_global, df_co_global = load_all_ministry_DataFrames()
@@ -10427,7 +10379,7 @@ my_chat_id = get_current_chat_identity()
 #   - ai/usage/cache.py            -> ParishScopedAICache
 #   - ai/tools/membership_tools.py -> MembershipTools (Python-First)
 #   - ai/tools/reporting_tools.py  -> ReportingTools (Python-First)
-#   - ai/tools/document_tools.py   -> DocumentTools (Authorized Drive/Notion)
+#   - ai/tools/document_tools.py   -> DocumentTools (Authorized Drive/Ministry Inbox)
 #   - ai/providers/gemini_provider.py -> GeminiFreeTierProvider
 #   - ai/orchestrator.py           -> CTGFreeFirstAIOrchestrator
 # =====================================================================
@@ -10465,7 +10417,7 @@ class AIRedactionEngine:
         (re.compile(r"GOCSPX-[0-9A-Za-z_\-]{15,}"), "[REDACTED_OAUTH_CLIENT_SECRET]"),
         (re.compile(r"1//0[0-9A-Za-z_\-]{20,}"), "[REDACTED_OAUTH_REFRESH_TOKEN]"),
         (re.compile(r"ya29\.[0-9A-Za-z_\-\.]{20,}"), "[REDACTED_OAUTH_ACCESS_TOKEN]"),
-        (re.compile(r"(?:secret|ntn)_[0-9A-Za-z]{20,}"), "[REDACTED_NOTION_TOKEN]"),
+        (re.compile(r"(?:secret|ntn)_[0-9A-Za-z]{20,}"), "[REDACTED_INTEGRATION_TOKEN]"),
         (re.compile(r"pbkdf2_sha256\$[0-9]+\$[0-9A-Za-z+/=]+\$[0-9A-Za-z+/=]+"), "[REDACTED_PASSWORD_HASH]"),
         (re.compile(r"(?i)(password|passwd|pwd|api_key|client_secret|refresh_token|access_token|session_secret)\s*[:=]\s*['\"]?[^'\"\s,;}]+['\"]?"), r"\1=[REDACTED_SECRET]"),
     ]
@@ -10607,11 +10559,16 @@ class AIPermissionsGuard:
     def filter_dataframe_by_authorized_parishes(cls, df: pd.DataFrame, allowed_parishes: list[str], parish_col: str = "Parish") -> pd.DataFrame:
         if df is None or df.empty:
             return pd.DataFrame()
-        if parish_col not in df.columns:
-            return df.copy()
-        allowed_set = {str(p).strip().upper() for p in allowed_parishes if p}
+        # FAIL-CLOSED: never return unfiltered rows if the required parish scope column or allowed scope is missing/malformed
+        if not parish_col or parish_col not in df.columns:
+            return pd.DataFrame(columns=df.columns)
+        if not isinstance(allowed_parishes, (list, tuple, set)):
+            return pd.DataFrame(columns=df.columns)
+        allowed_set = {str(p).strip().upper() for p in allowed_parishes if str(p or "").strip()}
+        if not allowed_set:
+            return pd.DataFrame(columns=df.columns)
         mask = df[parish_col].astype(str).str.strip().str.upper().apply(
-            lambda val: (val in allowed_set) or any(normalize_parish_match(val, ap) for ap in allowed_set)
+            lambda val: bool(val) and ((val in allowed_set) or any(normalize_parish_match(val, ap) for ap in allowed_set))
         )
         return df[mask].copy()
 
@@ -11071,7 +11028,7 @@ def _bootstrap_modular_ai_package_files():
             "usage/cache.py": "from app import ParishScopedAICache\n",
             "tools/membership_tools.py": "from app import search_authorized_family_records, count_authorized_members, count_active_inactive_members, analyze_uploaded_member_encoding_quality\n",
             "tools/reporting_tools.py": "from app import generate_parish_summary, calculate_attendance_percentages, query_weekly_monitoring_reports as generate_monitoring_report\n",
-            "tools/document_tools.py": "from app import retrieve_authorized_drive_documents, query_notion_crm\n",
+            "tools/document_tools.py": "from app import retrieve_authorized_drive_documents, query_authorized_ministry_inbox\n",
             "providers/gemini_provider.py": "from app import get_configured_free_gemini_model, safe_generate_content\n",
             "orchestrator.py": "from app import render_ctg_gabay_ai_assistant_section, _build_local_ministry_fallback_response\n",
         }
@@ -11087,15 +11044,15 @@ def query_excel_database(search_query: str) -> str:
     """Naghahanap ng miyembro o pamilya sa CTG Excel Database (RBAC-enforced & PII-safe)."""
     return search_authorized_family_records(search_query)
 
-# ⚡ INSTANT IN-MEMORY NOTION QUERY (0.01s SPEED, SERVER-SIDE RBAC-FILTERED)
-def query_notion_crm(search_query: str = "") -> str:
-    """Naghahanap ng Prayer Requests, Church Questions, Counselling, at Visitors sa Notion Database (strictly scoped sa authorized parish ng user)."""
+# ⚡ INSTANT IN-MEMORY MINISTRY INBOX & CRM QUERY (0.01s SPEED, FAIL-CLOSED SERVER-SIDE RBAC)
+def query_authorized_ministry_inbox(search_query: str = "") -> str:
+    """Naghahanap ng Prayer Requests, Church Questions, Counselling, at Visitors sa Google Drive / Forms Ministry Inbox (strictly fail-closed sa authorized parish ng user)."""
     FreeQuotaManager.record_python_tool_execution()
-    ok, msg, target_parishes = AIPermissionsGuard.check_and_resolve_parish_request(search_query, "query_notion_crm")
+    ok, msg, target_parishes = AIPermissionsGuard.check_and_resolve_parish_request(search_query, "query_authorized_ministry_inbox")
     if not ok:
         return msg
     try:
-        _ensure_notion_records_loaded()
+        _ensure_ministry_records_loaded()
         frames: Any = []
         if not global_records_df.empty:
             frames.append(global_records_df)
@@ -11103,16 +11060,20 @@ def query_notion_crm(search_query: str = "") -> str:
             clean_crm = df_crm_global.drop(columns=["_page_id", "_last_edited", "_created_time"], errors="ignore")
             frames.append(clean_crm)
         if not frames:
-            return "Walang nakitang rekord sa Notion database."
-        df_notion = pd.concat(frames, ignore_index=True).fillna("")
-        # Enforce server-side parish filtering across Parish / Assigned Parish columns
+            return "Walang nakitang rekord sa Ministry Inbox / Church CRM database."
+        df_inbox = pd.concat(frames, ignore_index=True).fillna("")
+        # FAIL-CLOSED: require a verified Parish column before returning any records
         parish_col_found: Any = None
-        for c_cand in ("Parish", "Assigned Parish", "parish"):
-            if c_cand in df_notion.columns:
+        for c_cand in ("Parish", "Assigned Parish", "Parokya", "parish"):
+            if c_cand in df_inbox.columns:
                 parish_col_found = c_cand
                 break
-        if parish_col_found:
-            df_notion = AIPermissionsGuard.filter_dataframe_by_authorized_parishes(df_notion, target_parishes, parish_col_found)
+        if not parish_col_found:
+            return (
+                "Hindi ligtas ipakita ang mga rekord: "
+                "walang Parish field para ma-verify ang access scope."
+            )
+        df_inbox = AIPermissionsGuard.filter_dataframe_by_authorized_parishes(df_inbox, target_parishes, parish_col_found)
 
         q_clean = str(search_query or "").strip()
         for p_c in PARISH_ORDER:
@@ -11120,14 +11081,14 @@ def query_notion_crm(search_query: str = "") -> str:
                 q_clean = ""
                 break
         if q_clean:
-            mask = df_notion.astype(str).apply(lambda x: x.str.contains(re.escape(q_clean), case=False, na=False)).any(axis=1)
-            df_notion = df_notion[mask]
-        if df_notion.empty:
-            return f"Walang nahanap sa Notion para sa '{AIRedactionEngine.redact_text(search_query)}' sa iyong authorized parish scope."
-        safe_csv = AIRedactionEngine.redact_text(df_notion.head(20).to_csv(index=False))
-        return f"Mga authorized rekord sa Notion ({', '.join(target_parishes[:3])}):\n" + safe_csv
+            mask = df_inbox.astype(str).apply(lambda x: x.str.contains(re.escape(q_clean), case=False, na=False)).any(axis=1)
+            df_inbox = df_inbox[mask]
+        if df_inbox.empty:
+            return f"Walang nahanap sa Ministry Inbox para sa '{AIRedactionEngine.redact_text(search_query)}' sa iyong authorized parish scope."
+        safe_csv = AIRedactionEngine.redact_text(df_inbox.head(20).to_csv(index=False))
+        return f"Mga authorized rekord sa Ministry Inbox ({', '.join(target_parishes[:3])}):\n" + safe_csv
     except Exception as e:
-        return f"Error sa Notion: {AIRedactionEngine.sanitize_error_message(e)}"
+        return f"Error sa Ministry Inbox: {AIRedactionEngine.sanitize_error_message(e)}"
 
 def send_email_via_gmail(recipient_email: str, subject: str, body_text: str, attachment_bytes: bytes = None, attachment_filename: str = None) -> str:
     """Nagpapadala ng opisyal na email gamit ang Gmail API."""
@@ -14793,7 +14754,7 @@ def auto_sync_from_any_drive_link(link_url: str, target_month: str = "January", 
             fetch_outreach_drive_spreadsheet_df.clear()
         except Exception:
             pass
-        return sync_outreach_tasks_from_notion_to_excel_and_db(eff_m, eff_w, target_parish, "2027", custom_sheet_url=clean_url)
+        return sync_outreach_tasks_from_google_drive_to_excel_and_db(eff_m, eff_w, target_parish, "2027", custom_sheet_url=clean_url)
     if DEVOTIONAL_UPLOAD_FOLDER_ID in clean_url or any(fid and fid in clean_url for fid in KNOWN_DEVOTIONAL_PARISH_DRIVE_FOLDER_IDS.values()):
         matched_dev_p = "ALL"
         for p_k, fid_v in KNOWN_DEVOTIONAL_PARISH_DRIVE_FOLDER_IDS.items():
@@ -14819,7 +14780,7 @@ def auto_sync_from_any_drive_link(link_url: str, target_month: str = "January", 
         try:
             wb_chk = openpyxl.load_workbook(io.BytesIO(x_bytes), read_only=True)
             if "Form responses 1" in wb_chk.sheetnames:
-                return sync_outreach_tasks_from_notion_to_excel_and_db(eff_m, eff_w, target_parish, "2027", custom_sheet_url=clean_url)
+                return sync_outreach_tasks_from_google_drive_to_excel_and_db(eff_m, eff_w, target_parish, "2027", custom_sheet_url=clean_url)
         except Exception:
             pass
         with open(LOCAL_PWR_MASTER_FILE, "wb") as f:
@@ -18417,7 +18378,7 @@ def _extract_structured_outreach_items_from_drive_df(
     return items
 
 
-def sync_outreach_tasks_from_notion_to_excel_and_db(target_month: str = "January", target_week: str = "1st Week", target_parish: str = "Lahat ng Parokya", target_year: str = "2027", custom_sheet_url: str = "") -> tuple[int, str]:
+def sync_outreach_tasks_from_google_drive_to_excel_and_db(target_month: str = "January", target_week: str = "1st Week", target_parish: str = "Lahat ng Parokya", target_year: str = "2027", custom_sheet_url: str = "") -> tuple[int, str]:
     """Kinukuha nang direkta mula sa Google Drive Spreadsheet ('1FZLr3gFvU-YXWJMTrRkOqJ2X0hTAaQ3rRerX9cdUIb8')
     ang lahat ng datos para sa House Visitation, Missionary Work, Indoctrination & Remarks, inilalagay sa 10-Slot Tables
     ng bawat isa sa 9 Philippine Parishes (1. Lipay Norte – 9. Apayao), at awtomatikong tina-type/sini-sync sa lahat ng
@@ -22442,7 +22403,7 @@ def render_outreach_visitation_missionary_page():
         with st.status("⏳ Auto-Syncing Outreach mula sa Google Drive... Mangyaring maghintay (Please wait)...", expanded=False) as _auto_st:
             _auto_st.write("📥 Binabasa ang latest Church Operations Report mula sa Google Drive...")
             try:
-                sync_outreach_tasks_from_notion_to_excel_and_db(out_month, eff_w_drive, out_parish, selected_year, custom_sheet_url=active_outreach_drive_url)
+                sync_outreach_tasks_from_google_drive_to_excel_and_db(out_month, eff_w_drive, out_parish, selected_year, custom_sheet_url=active_outreach_drive_url)
             except Exception:
                 pass
             _el_auto = time.perf_counter() - _t0_auto
@@ -22462,7 +22423,7 @@ def render_outreach_visitation_missionary_page():
             fetch_outreach_drive_spreadsheet_df.clear()
             out_sync_prog.progress(60, text=f"⏳ Step 2/3 ({time.perf_counter() - _t0_os:.1f}s): Itina-type sa 10-Slot Tables at ina-update ang Google Drive...")
             out_sync_status.write("✍️ Step 2/3: Itina-type base sa Petsa papunta sa 9-Parish Summary, 10-Slot Tables, PARISH MONITORING REPORT Remarks, at Consolidation...")
-            n_cnt, n_msg = sync_outreach_tasks_from_notion_to_excel_and_db(out_month, eff_w_drive, out_parish, selected_year, custom_sheet_url=active_outreach_drive_url)
+            n_cnt, n_msg = sync_outreach_tasks_from_google_drive_to_excel_and_db(out_month, eff_w_drive, out_parish, selected_year, custom_sheet_url=active_outreach_drive_url)
             st.cache_data.clear()
             _el_os = time.perf_counter() - _t0_os
             out_sync_prog.progress(100, text=f"✅ Step 3/3 (⏱️ {_el_os:.1f}s): Tapos na ang pag-sync at pag-push sa Google Drive!")
@@ -24548,7 +24509,7 @@ def render_workflow_queue_section(df_source: pd.DataFrame, category_label: str, 
 
     def _refresh_wf_queue_only():
         load_google_form_sheet_data.clear()
-        _ensure_notion_records_loaded(force_reload=True)
+        _ensure_ministry_records_loaded(force_reload=True)
 
     c_auto1, c_auto2 = st.columns([1.8, 1.4])
     with c_auto1:
@@ -24674,7 +24635,7 @@ def render_workflow_queue_section(df_source: pd.DataFrame, category_label: str, 
                 )
                 if _auto_gen and not str(_auto_gen).startswith("⚠️"):
                     st.session_state[draft_state_key] = _auto_gen
-                    update_notion_page_record(n_tok, page_id, ai_draft=_auto_gen, admin_status=admin_status)
+                    save_gdrive_workflow_status_update(n_tok, page_id, ai_draft=_auto_gen, admin_status=admin_status)
                     auto_drafted_this_run += 1
             except Exception:
                 pass
@@ -24743,7 +24704,7 @@ def render_workflow_queue_section(df_source: pd.DataFrame, category_label: str, 
                             try:
                                 generated = generate_ai_ministry_draft(category_label, sender_name, parish, topic, details, item_lang, selected_model)
                                 st.session_state[draft_state_key] = generated
-                                update_notion_page_record(n_tok, page_id, ai_draft=generated, admin_status=admin_status)
+                                save_gdrive_workflow_status_update(n_tok, page_id, ai_draft=generated, admin_status=admin_status)
                                 _refresh_wf_queue_only()
                                 st.success("Nagawa at na-save ang AI Draft!")
                             except Exception as ex:
@@ -24772,7 +24733,7 @@ def render_workflow_queue_section(df_source: pd.DataFrame, category_label: str, 
                     with ca2:
                         if st.button("📤 Ipasa sa Parokyang Ito", key=f"ass_btn_{page_id}", use_container_width=True):
                             actor_tag = f"Assigned by Master Admin to {target_parish}"
-                            update_notion_page_record(
+                            save_gdrive_workflow_status_update(
                                 n_tok,
                                 page_id,
                                 ai_draft=edited_draft,
@@ -24793,7 +24754,7 @@ def render_workflow_queue_section(df_source: pd.DataFrame, category_label: str, 
                                 res_mail = send_email_via_gmail(email, f"Tugon mula sa Church of the Temple of God (CTG) — {topic}", clean_body)
                                 if "Matagumpay" in res_mail:
                                     approver_note = f"Approved & Sent by Master Admin (Draft: {handled_by or parish})"
-                                    update_notion_page_record(
+                                    save_gdrive_workflow_status_update(
                                         n_tok, page_id, ai_draft=clean_body, admin_status="Approved & Sent", approved_by=approver_note
                                     )
                                     backup_action_to_admin_cloud("Approved & Sent via Gmail", sender_name, parish, topic, details, clean_body, approver_note)
@@ -24805,12 +24766,12 @@ def render_workflow_queue_section(df_source: pd.DataFrame, category_label: str, 
                                 st.error("Walang valid email address ang nag-request.")
                     with cb2:
                         if st.button("💾 I-save ang Draft", key=f"save_btn_{page_id}", use_container_width=True):
-                            update_notion_page_record(n_tok, page_id, ai_draft=edited_draft)
+                            save_gdrive_workflow_status_update(n_tok, page_id, ai_draft=edited_draft)
                             _refresh_wf_queue_only()
                             st.success("✅ Na-save ang Draft!")
                     with cb3:
                         if st.button("❌ Reject / Archive", key=f"rej_btn_{page_id}", use_container_width=True):
-                            update_notion_page_record(n_tok, page_id, ai_draft=edited_draft, admin_status="Rejected / Archived", approved_by="Rejected by Master Admin")
+                            save_gdrive_workflow_status_update(n_tok, page_id, ai_draft=edited_draft, admin_status="Rejected / Archived", approved_by="Rejected by Master Admin")
                             _refresh_wf_queue_only()
                             st.warning("Na-reject / Archive.")
 
@@ -24819,7 +24780,7 @@ def render_workflow_queue_section(df_source: pd.DataFrame, category_label: str, 
                         st.code(f"Para kay: {sender_name} ({contact_no})\n\n{edited_draft}", language="text")
                         if st.button("✅ Markahan bilang 'Approved & Sent via SMS'", key=f"sms_sent_{page_id}"):
                             approver_note = f"Approved & Sent via SMS by Master Admin (Draft: {handled_by or parish})"
-                            update_notion_page_record(
+                            save_gdrive_workflow_status_update(
                                 n_tok, page_id, ai_draft=edited_draft, admin_status="Approved & Sent", approved_by=approver_note
                             )
                             backup_action_to_admin_cloud("Approved & Sent via SMS", sender_name, parish, topic, details, edited_draft, approver_note)
@@ -24830,7 +24791,7 @@ def render_workflow_queue_section(df_source: pd.DataFrame, category_label: str, 
                     with p1:
                         if st.button("💾 I-save Muna ang Draft", key=f"p_save_{page_id}", use_container_width=True):
                             actor_tag = f"Draft in progress by {st.session_state.assigned_parish}"
-                            update_notion_page_record(
+                            save_gdrive_workflow_status_update(
                                 n_tok,
                                 page_id,
                                 ai_draft=edited_draft,
@@ -24844,7 +24805,7 @@ def render_workflow_queue_section(df_source: pd.DataFrame, category_label: str, 
                                 st.warning("Mag-type muna ng iyong tugon bago ipasa kay Master Admin.")
                             else:
                                 actor_tag = f"Submitted by {st.session_state.assigned_parish}"
-                                update_notion_page_record(
+                                save_gdrive_workflow_status_update(
                                     n_tok,
                                     page_id,
                                     ai_draft=edited_draft,
@@ -24964,7 +24925,7 @@ def _run_python_first_deterministic_router(prompt_text: str) -> tuple[bool, str]
 
 
 def _build_local_ministry_fallback_response(prompt_text: str, pref_lang: str, parish_scope: str) -> str:
-    """Provides an instant, accurate, data-grounded response from the live Weekly Report, Census, Drive, and Notion databases
+    """Provides an instant, accurate, data-grounded response from the live Weekly Report, Census, Drive, and Ministry Inbox databases
     whenever the Gemini API is rate-limited or unreachable, ensuring 0 errors for the user."""
     _ = (pref_lang, parish_scope)
     handled, direct_res = _run_python_first_deterministic_router(prompt_text)
@@ -25011,8 +24972,8 @@ def _build_local_ministry_fallback_response(prompt_text: str, pref_lang: str, pa
             "Bigyan Mo po sila ng kapayapaan ng kalooban, kalakasan ng katawan, at matibay na pananampalataya. Sa pangalan ng ating Panginoon, Amen."
         )
 
-    if any(k in p_low for k in ["pending", "inbox", "requests", "notion"]):
-        not_txt = query_notion_crm(prompt_text)
+    if any(k in p_low for k in ["pending", "inbox", "requests", "crm"]):
+        not_txt = query_authorized_ministry_inbox(prompt_text)
         return f"### 📥 Kasalukuyang Rekord sa Parish Inbox & CRM ({scope_lbl})\n\n```text\n{not_txt}\n```"
 
     if any(k in p_low for k in ["house visitation", "outreach", "missionary"]):
@@ -25149,7 +25110,7 @@ def render_ctg_gabay_ai_assistant_section(show_top_banner: bool = True, key_pref
             quick_clicked_prompt = "Magbigay ng isang nakaka-comfort na Bible verse at maikling panalangin para sa pamilyang dumadaan sa pagsubok."
     with qb7:
         if st.button("📥 Tingnan ang Pending Requests sa Inbox", use_container_width=True, key=f"{key_prefix}_qb5"):
-            quick_clicked_prompt = f"Ano ang mga kasalukuyang Prayer Requests, Questions, o Counselling sa Notion CRM para sa {auth_ctx['assigned_parish']}?"
+            quick_clicked_prompt = f"Ano ang mga kasalukuyang Prayer Requests, Questions, o Counselling sa Church CRM & Parish Inbox para sa {auth_ctx['assigned_parish']}?"
     with qb8:
         if st.button("🏠 Gabay sa House Visitation & Outreach", use_container_width=True, key=f"{key_prefix}_qb6"):
             quick_clicked_prompt = "Magbigay ng 5 madaling hakbang at gabay para sa aming House Visitation (10 families requirement) at Missionary Work ngayong linggo."
@@ -25162,7 +25123,7 @@ def render_ctg_gabay_ai_assistant_section(show_top_banner: bool = True, key_pref
         f"Tandaan na ang opisyal na pangalan ng simbahan ay 'Church of the Temple of God' at ang araw ng pagsamba (Sabbath Worship Service) ay tuwing SABADO (Saturday).\n"
         f"- {lang_rule}\n"
         f"- SECURITY MANDATE: Huwag kailanman maglalabas ng datos mula sa parokyang wala sa [{allowed_scope_str}], at huwag magpapakita ng passwords, API keys, o OAuth tokens.\n"
-        f"- PYTHON TOOLS FIRST: Gamitin ang `search_authorized_family_records`, `count_authorized_members`, `count_active_inactive_members`, `analyze_uploaded_member_encoding_quality`, `calculate_attendance_percentages`, `generate_parish_summary`, `query_weekly_monitoring_reports`, `retrieve_authorized_drive_documents`, at `query_notion_crm` para sa eksaktong datos.\n"
+        f"- PYTHON TOOLS FIRST: Gamitin ang `search_authorized_family_records`, `count_authorized_members`, `count_active_inactive_members`, `analyze_uploaded_member_encoding_quality`, `calculate_attendance_percentages`, `generate_parish_summary`, `query_weekly_monitoring_reports`, `retrieve_authorized_drive_documents`, at `query_authorized_ministry_inbox` para sa eksaktong datos.\n"
         f"- Huwag kailanman manghuhula ng bilang; gamitin ang eksaktong numero mula sa Python tools."
     )
 
@@ -25175,7 +25136,7 @@ def render_ctg_gabay_ai_assistant_section(show_top_banner: bool = True, key_pref
         generate_parish_summary,
         query_weekly_monitoring_reports,
         retrieve_authorized_drive_documents,
-        query_notion_crm,
+        query_authorized_ministry_inbox,
         search_web_for_answers,
     ]
 
@@ -27132,9 +27093,9 @@ elif app_mode == "📥 Parish Inbox & Action Hub":
     _now_in_ts = time.time()
     if _now_in_ts - float(st.session_state.get("_last_inbox_autosync_ts", 0.0)) >= 300.0:
         st.session_state["_last_inbox_autosync_ts"] = _now_in_ts
-        _ensure_notion_records_loaded(force_reload=True)
+        _ensure_ministry_records_loaded(force_reload=True)
     else:
-        _ensure_notion_records_loaded()
+        _ensure_ministry_records_loaded()
     render_title_with_logo(
         f"📥 Parish Inbox & Action Hub — {st.session_state.assigned_parish}",
         "Auto-synced sa Google Drive / Google Forms para sa Prayer Requests, Church Questions, at Counselling."
@@ -27158,12 +27119,12 @@ elif app_mode == "📥 Parish Inbox & Action Hub":
                 if st.button("💾 Save & Sync", type="primary", use_container_width=True, key="btn_save_inbox_gdrive"):
                     _save_gdrive_form_url("GDRIVE_INBOX_FORM_SHEET_URL", new_inbox_url)
                     load_google_form_sheet_data.clear()
-                    _ensure_notion_records_loaded(force_reload=True)
+                    _ensure_ministry_records_loaded(force_reload=True)
                     st.success("✅ Na-save at na-sync ang Parish Inbox Google Sheet!")
                     st.rerun()
             if st.button("🔄 Refresh from Google Drive", key="btn_refresh_inbox_gdrive"):
                 load_google_form_sheet_data.clear()
-                _ensure_notion_records_loaded(force_reload=True)
+                _ensure_ministry_records_loaded(force_reload=True)
                 st.rerun()
 
     df_crm, df_p, df_q, df_co = df_crm_global, df_p_global, df_q_global, df_co_global
@@ -27213,7 +27174,7 @@ elif app_mode == "⚙️ Additional Census Tools & Data Management":
 # =====================================================================
 elif app_mode == "📈 Live Activity & Update Dashboard":
     render_breadcrumbs(["CTG Ministries Database", "4. Admin Control & Queue", "Live Activity & Update Monitor"])
-    _ensure_notion_records_loaded()
+    _ensure_ministry_records_loaded()
     if st.session_state.user_role != "Master Admin":
         st.error("Ang pahinang ito ay para lamang sa Master Admin.")
         st.stop()
@@ -27315,7 +27276,7 @@ elif app_mode == "📈 Live Activity & Update Dashboard":
         st.markdown("### 📋 Kumpletong Master Log ng Lahat ng Transaksyon at Impormasyon ng Nag-request")
         st.dataframe(global_records_df, use_container_width=True, hide_index=True)
     else:
-        st.info("Wala pang nakatalang aktibidad sa Notion databases.")
+        st.info("Wala pang nakatalang aktibidad sa Ministry Inbox / Church CRM.")
     st.stop()
 
 # =====================================================================
@@ -27323,7 +27284,7 @@ elif app_mode == "📈 Live Activity & Update Dashboard":
 # =====================================================================
 elif app_mode == "🛡️ Master Admin Controller & Approval Queue":
     render_breadcrumbs(["CTG Ministries Database", "4. Admin Control & Queue", "Master Admin Approval Queue"])
-    _ensure_notion_records_loaded()
+    _ensure_ministry_records_loaded()
     render_title_with_logo(
         "Master Admin Controller & Approval Hub",
         "Ipasa ang mga request sa kaukulang Parokya, tingnan kung sino ang nag-submit, at i-approve/i-send sa Gmail o SMS."
@@ -27467,15 +27428,15 @@ elif app_mode == "🛡️ Master Admin Controller & Approval Queue":
 # =====================================================================
 # 3. CHURCH CRM: VISITORS & MEMBERS (4 HIWALAY NA GOOGLE FORMS SA GOOGLE DRIVE)
 # =====================================================================
-elif app_mode in ["🤝 Church CRM: Visitors & Members", "🤝 Notion CRM (Visitors & Members)"]:
+elif app_mode == "🤝 Church CRM: Visitors & Members":
     _g4_bc_crm = "4. Admin Control & Queue" if st.session_state.user_role == "Master Admin" else "4. Parish CRM & Inbox"
     render_breadcrumbs(["CTG Ministries Database", _g4_bc_crm, "Church CRM: Visitors & Members"])
     _now_crm_ts = time.time()
     if _now_crm_ts - float(st.session_state.get("_last_crm_autosync_ts", 0.0)) >= 300.0:
         st.session_state["_last_crm_autosync_ts"] = _now_crm_ts
-        _ensure_notion_records_loaded(force_reload=True)
+        _ensure_ministry_records_loaded(force_reload=True)
     else:
-        _ensure_notion_records_loaded()
+        _ensure_ministry_records_loaded()
     render_title_with_logo(
         "🤝 Church CRM: Visitors & Members",
         "Auto-synced sa Google Drive / Google Forms (First-Time Visitors, Returning Visitors, Active Members, Indoctrination)."
@@ -27499,12 +27460,12 @@ elif app_mode in ["🤝 Church CRM: Visitors & Members", "🤝 Notion CRM (Visit
                 if st.button("💾 Save & Sync", type="primary", use_container_width=True, key="btn_save_crm_gdrive"):
                     _save_gdrive_form_url("GDRIVE_CRM_FORM_SHEET_URL", in_crm)
                     load_google_form_sheet_data.clear()
-                    _ensure_notion_records_loaded(force_reload=True)
+                    _ensure_ministry_records_loaded(force_reload=True)
                     st.success("✅ Na-save at na-sync ang Church CRM Google Sheet!")
                     st.rerun()
             if st.button("🔄 Refresh from Google Drive", key="btn_refresh_crm_gdrive"):
                 load_google_form_sheet_data.clear()
-                _ensure_notion_records_loaded(force_reload=True)
+                _ensure_ministry_records_loaded(force_reload=True)
                 st.rerun()
 
     crm_cats = load_all_crm_category_DataFrames()

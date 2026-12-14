@@ -1,1 +1,1 @@
-from app import retrieve_authorized_drive_documents, query_notion_crm
+from app import retrieve_authorized_drive_documents, query_authorized_ministry_inbox

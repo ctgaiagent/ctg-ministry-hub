@@ -147,7 +147,7 @@ class TestUINavigationRedesign(unittest.TestCase):
             self.assertNotIn("marriage_portal", all_ids)  # Master Admin ONLY (removed from all Parish Leaders Admin)
             self.assertNotIn("master_approval_queue", all_ids)
             self.assertNotIn("live_activity", all_ids)
-            self.assertIn("notion_crm", all_ids)
+            self.assertIn("church_crm", all_ids)
             self.assertIn("add_member", all_ids)
             self.assertNotIn("data_management", all_ids)
             self.assertIn("baptismal_portal", all_ids)
@@ -473,11 +473,11 @@ class TestUINavigationRedesign(unittest.TestCase):
         self.assertNotIn("hist_left_col, ctrl_right_col", vis_code)
         self.assertIn('"🎛️ 4. Control Panel (Export & Printable)"', vis_code)
 
-        # 3. Leaders Admin have add_member and notion_crm, while data_management is Master Admin only
+        # 3. Leaders Admin have add_member and church_crm, while data_management is Master Admin only
         ldr_groups = get_role_navigation_groups(user_role="Parish Leader", login_role="Parish Leader")
         ldr_pids = {it["page_id"] for g in ldr_groups for it in g["items"]}
         self.assertIn("add_member", ldr_pids)
-        self.assertIn("notion_crm", ldr_pids)
+        self.assertIn("church_crm", ldr_pids)
         self.assertNotIn("data_management", ldr_pids)
 
         # 4. PARISH CENSUS — FAMILY STATUS & REGISTRATION CENTER is not a dropdown expander
@@ -1814,7 +1814,7 @@ class TestUINavigationRedesign(unittest.TestCase):
         """Verifies v37_rev39:
         1. _extract_structured_outreach_items_from_drive_df extracts exact House Visitation, Missionary Work,
            and Indoctrination entries (matching the 3 Malanas rows in Screenshots 3.38.59 PM, 3.39.06 PM, 3.39.14 PM).
-        2. sync_outreach_tasks_from_notion_to_excel_and_db auto-encodes the items into BOTH the date-resolved
+        2. sync_outreach_tasks_from_google_drive_to_excel_and_db auto-encodes the items into BOTH the date-resolved
            (parish, month, week) AND the active target view (parish, target_month, target_week) so that
            '☑️ I-check, I-edit at I-push' AND '✏️ Interactive 10-Slot Direct Editor & Submission Form' are
            automatically populated even when testing with December 2026 dates while viewing January 1st Week.
@@ -1835,7 +1835,7 @@ class TestUINavigationRedesign(unittest.TestCase):
         self.assertIn("🖥️ Pumili ng Seksyon / View na Gustong Tingnan sa Dashboard (Visitation, Mission, & Indoctrination):", app_src)
         self.assertIn("outreach_green_10slot_parish_sel", app_src)
 
-        # Build isolated namespace to test _extract_structured_outreach_items_from_drive_df & sync_outreach_tasks_from_notion_to_excel_and_db
+        # Build isolated namespace to test _extract_structured_outreach_items_from_drive_df & sync_outreach_tasks_from_google_drive_to_excel_and_db
         sample_df = pd.DataFrame([
             {
                 "Timestamp": "2026-12-06 16:05:22",
@@ -1977,8 +1977,8 @@ class TestUINavigationRedesign(unittest.TestCase):
             self.assertEqual(ind_it["names"], "Judy Padilla Sr.")
             self.assertIn("Indoctrination book 6", ind_it["remarks"])
 
-            # Verify sync_outreach_tasks_from_notion_to_excel_and_db populates BOTH December 1st Week AND January 1st Week!
-            cnt_sync, _ = ns["sync_outreach_tasks_from_notion_to_excel_and_db"](
+            # Verify sync_outreach_tasks_from_google_drive_to_excel_and_db populates BOTH December 1st Week AND January 1st Week!
+            cnt_sync, _ = ns["sync_outreach_tasks_from_google_drive_to_excel_and_db"](
                 target_month="January", target_week="1st Week", target_parish="MALANAS PARISH", target_year="2027"
             )
             self.assertEqual(cnt_sync, 3)
