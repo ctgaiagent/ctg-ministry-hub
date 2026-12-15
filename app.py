@@ -1,5 +1,5 @@
 # pyright: reportUnusedVariable=false, reportUnusedImport=false, reportUnusedFunction=false, reportUnusedClass=false, reportUnreachable=false, reportGeneralTypeIssues=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportOptionalCall=false, reportOptionalIterable=false, reportOptionalContextManager=false, reportOptionalOperand=false, reportArgumentType=false, reportAssignmentType=false, reportReturnType=false, reportIndexIssue=false, reportOperatorIssue=false, reportCallIssue=false, reportAttributeAccessIssue=false, reportMissingImports=false, reportMissingModuleSource=false
-CTG_BUILD_RELEASE_VERSION = "v37_FINAL_2027_fix45"
+CTG_BUILD_RELEASE_VERSION = "v37_FINAL_2027_fix47"
 """
 ================================================================================
 ⛪ CHURCH OF THE TEMPLE OF GOD (CTG) — MINISTRY OPERATIONS & MONITORING HUB
@@ -130,7 +130,17 @@ from ui_components import (
     compute_weekly_monitoring_kpi_stats,
     render_weekly_monitoring_summary_cards,
     render_attendance_summary_cards,
+    render_metric_card,
     render_weekly_report_mobile_cards,
+)
+from parish_crm_inbox_helpers import (
+    OFFICIAL_GOOGLE_FORM_QUICK_LINKS,
+    build_parish_forward_email_content,
+    get_parish_gmail_address,
+    is_valid_email_address as _is_valid_parish_email,
+    load_parish_gmail_directory,
+    render_master_admin_parish_gmail_directory_panel,
+    render_module4_summary_and_guide,
 )
 import pandas as pd
 import streamlit as st
@@ -24710,8 +24720,18 @@ def render_workflow_queue_section(df_source: pd.DataFrame, category_label: str, 
                             except Exception as ex:
                                 st.error(str(ex))
 
+                subj_state_key = f"subj_val_{page_id}"
+                if subj_state_key not in st.session_state:
+                    st.session_state[subj_state_key] = f"Tugon mula sa Church of the Temple of God (CTG) — {topic}"
+                edited_subject = st.text_input(
+                    "📌 Email Subject (Puwedeng I-edit):",
+                    value=st.session_state[subj_state_key],
+                    key=f"subj_in_{page_id}",
+                ).strip() or f"Tugon mula sa Church of the Temple of God (CTG) — {topic}"
+                st.session_state[subj_state_key] = edited_subject
+
                 edited_draft = st.text_area(
-                    f"✏️ I-type o i-edit dito ang mensahe/sagot para kay {sender_name}:",
+                    f"✏️ I-type o i-edit dito ang AI Draft / sagot para kay {sender_name}:",
                     value=st.session_state[draft_state_key],
                     height=185,
                     key=f"editor_{page_id}"
@@ -24719,8 +24739,9 @@ def render_workflow_queue_section(df_source: pd.DataFrame, category_label: str, 
                 st.session_state[draft_state_key] = edited_draft
 
                 if is_master:
-                    st.markdown("**🅰️ Ipasa sa Partikular na Parokya (Hindi makikita ng ibang parokya):**")
-                    ca1, ca2 = st.columns([1.6, 1.2])
+                    st.markdown("**🅰️ Ipasa sa Partikular na Parokya o I-forward sa Gmail ng Ibang Parokya (Para Sila ang Gumawa ng Sagot):**")
+                    _p_gmail_dir_cur = load_parish_gmail_directory()
+                    ca1, ca2 = st.columns([1.2, 1.6])
                     with ca1:
                         default_p_idx = PARISH_ORDER.index(parish.upper()) if parish.upper() in PARISH_ORDER else 0
                         target_parish = st.selectbox(
@@ -24728,10 +24749,61 @@ def render_workflow_queue_section(df_source: pd.DataFrame, category_label: str, 
                             PARISH_ORDER,
                             index=default_p_idx,
                             key=f"ass_sel_{page_id}",
-                            label_visibility="collapsed"
                         )
+                    _saved_target_gmail = get_parish_gmail_address(target_parish, _p_gmail_dir_cur) or get_parish_gmail_address("OTHER PARISH / CUSTOM", _p_gmail_dir_cur)
                     with ca2:
-                        if st.button("📤 Ipasa sa Parokyang Ito", key=f"ass_btn_{page_id}", use_container_width=True):
+                        target_parish_gmail = st.text_input(
+                            "📧 Gmail ng Parokya (Auto-filled / Puwedeng Maglagay ng Ibang Parokya Gmail):",
+                            value=_saved_target_gmail,
+                            placeholder="hal. parokya.leader@gmail.com",
+                            key=f"ass_gmail_{page_id}_{target_parish}",
+                        ).strip()
+                    admin_fwd_note = st.text_input(
+                        "📝 Tagubilin ng Master Admin sa Parokya (Optional):",
+                        placeholder="Hal. Paki-sagot po ito at paki-edit ang AI draft para kay kapatid.",
+                        key=f"ass_note_{page_id}",
+                    ).strip()
+                    ca_b1, ca_b2 = st.columns([1.5, 1.1])
+                    with ca_b1:
+                        if st.button("📧 Ipasa sa Parokya + I-send sa Kanilang Gmail", key=f"ass_gmail_btn_{page_id}", type="primary", use_container_width=True):
+                            _dest_emails = [e_x.strip() for e_x in target_parish_gmail.split(",") if e_x.strip()]
+                            if not _dest_emails or not all(_is_valid_parish_email(e_x) for e_x in _dest_emails):
+                                st.error("⚠️ Maglagay muna ng valid na Gmail address ng parokya (o i-save ito sa Parish Gmail Directory sa itaas).")
+                            else:
+                                fwd_subj, fwd_body = build_parish_forward_email_content(
+                                    target_parish=target_parish,
+                                    category_label=category_label,
+                                    sender_name=sender_name,
+                                    sender_email=email,
+                                    contact_no=contact_no,
+                                    address=address,
+                                    church_status=church_status,
+                                    sub_date=sub_date,
+                                    pref_contact=pref_contact,
+                                    topic=topic,
+                                    details=details,
+                                    ai_draft=edited_draft,
+                                    admin_instruction=admin_fwd_note,
+                                )
+                                fwd_results = [send_email_via_gmail(d_em, fwd_subj, fwd_body) for d_em in _dest_emails]
+                                ok_fwd = all("Matagumpay" in r_m for r_m in fwd_results)
+                                actor_tag = f"Forwarded via Gmail ({', '.join(_dest_emails)}) to {target_parish}"
+                                save_gdrive_workflow_status_update(
+                                    n_tok,
+                                    page_id,
+                                    ai_draft=edited_draft,
+                                    admin_status="Assigned to Parish Leader",
+                                    assigned_parish=target_parish,
+                                    approved_by=actor_tag,
+                                )
+                                backup_action_to_admin_cloud("Forwarded to Parish Gmail", sender_name, target_parish, topic, details, edited_draft, actor_tag)
+                                _refresh_wf_queue_only()
+                                if ok_fwd:
+                                    st.success(f"✅ Naipasa sa **{target_parish}** at naipadala na sa Gmail (`{', '.join(_dest_emails)}`) kasama ang buong detalye at AI draft!")
+                                else:
+                                    st.warning(f"⚠️ Na-assign sa **{target_parish}** sa app, ngunit may error sa Gmail sending: `{'; '.join(fwd_results)}`")
+                    with ca_b2:
+                        if st.button("📤 Ipasa sa App Queue Lang", key=f"ass_btn_{page_id}", use_container_width=True):
                             actor_tag = f"Assigned by Master Admin to {target_parish}"
                             save_gdrive_workflow_status_update(
                                 n_tok,
@@ -24745,13 +24817,13 @@ def render_workflow_queue_section(df_source: pd.DataFrame, category_label: str, 
                             _refresh_wf_queue_only()
                             st.info(f"Naipasa na sa **{target_parish}**! Sila lang ang makakakita nito.")
 
-                    st.markdown("**🅱️ Master Admin Final Approval & Pagpapadala (Gmail / SMS):**")
+                    st.markdown("**🅱️ Master Admin Final Approval & Pagpapadala sa Gmail ng Nag-request:**")
                     cb1, cb2, cb3 = st.columns([1.5, 1.2, 1.1])
                     with cb1:
                         if st.button("🚀 Approve & Send sa Gmail", key=f"app_send_{page_id}", type="primary", use_container_width=True):
                             if email and "@" in email:
                                 clean_body = re.sub(r"^\[Urgency Analysis:.*?\]\s*", "", edited_draft.strip(), flags=re.IGNORECASE)
-                                res_mail = send_email_via_gmail(email, f"Tugon mula sa Church of the Temple of God (CTG) — {topic}", clean_body)
+                                res_mail = send_email_via_gmail(email, edited_subject, clean_body)
                                 if "Matagumpay" in res_mail:
                                     approver_note = f"Approved & Sent by Master Admin (Draft: {handled_by or parish})"
                                     save_gdrive_workflow_status_update(
@@ -27103,7 +27175,13 @@ elif app_mode == "📥 Parish Inbox & Action Hub":
     cur_inbox_url = _get_saved_gdrive_form_url("GDRIVE_INBOX_FORM_SHEET_URL", GDRIVE_INBOX_FORM_SHEET_URL)
     is_master_inbox = (st.session_state.user_role == "Master Admin" and st.session_state.get("login_role", "Master Admin") == "Master Admin")
     if is_master_inbox:
-        st.markdown(f"📝 **[Buksan ang Parish Inbox Google Form]({DEFAULT_GDRIVE_INBOX_FORM_URL})** &nbsp;|&nbsp; ☁️ *Auto-connected sa Google Drive Responses Sheet (Master Admin Only)*")
+        st.markdown(
+            f"📝 **[Parish Inbox Google Form]({DEFAULT_GDRIVE_INBOX_FORM_URL})** &nbsp;|&nbsp; "
+            f"🔗 **[Form Link 1]({OFFICIAL_GOOGLE_FORM_QUICK_LINKS['form_1_short']})** &nbsp;|&nbsp; "
+            f"🔗 **[Form Link 2]({OFFICIAL_GOOGLE_FORM_QUICK_LINKS['form_2_short']})** &nbsp;|&nbsp; "
+            f"☁️ *Auto-connected sa Google Drive Responses Sheet (Master Admin Only)*"
+        )
+        render_master_admin_parish_gmail_directory_panel(st, key_prefix="inbox_parish_gmail_dir")
         with st.expander("🔗 Google Drive / Google Form Sheet Connection (Master Admin Only — Form 2: Parish Inbox)", expanded=(not cur_inbox_url and df_p_global.empty and df_q_global.empty and df_co_global.empty)):
             c_in1, c_in2 = st.columns([3.2, 1.0])
             with c_in1:
@@ -27128,6 +27206,22 @@ elif app_mode == "📥 Parish Inbox & Action Hub":
                 st.rerun()
 
     df_crm, df_p, df_q, df_co = df_crm_global, df_p_global, df_q_global, df_co_global
+    render_module4_summary_and_guide(
+        st_module=st,
+        section_title="Parish Inbox (Prayer Requests, Church Questions & Counselling)",
+        sources=[
+            ("Prayer Request", df_p),
+            ("Church Question", df_q),
+            ("Counselling Request", df_co),
+        ],
+        is_master=is_master_inbox,
+        allowed_parishes=get_allowed_parishes_for_current_user(),
+        normalize_match_fn=normalize_parish_match,
+        dev_mode=get_active_device_view_mode(),
+        render_metric_card_fn=render_metric_card,
+        render_mobile_cards_fn=render_weekly_report_mobile_cards,
+        key_prefix="m4_inbox_sum",
+    )
     tp, tq, tc = st.tabs([
         f"🙏 Prayer Requests ({len(df_p)})",
         f"📖 Church Questions ({len(df_q)})",
@@ -27444,7 +27538,13 @@ elif app_mode == "🤝 Church CRM: Visitors & Members":
     cur_crm_url = _get_saved_gdrive_form_url("GDRIVE_CRM_FORM_SHEET_URL", GDRIVE_CRM_FORM_SHEET_URL)
     is_master_crm = (st.session_state.user_role == "Master Admin" and st.session_state.get("login_role", "Master Admin") == "Master Admin")
     if is_master_crm:
-        st.markdown(f"📝 **[Buksan ang Church CRM Google Form]({DEFAULT_GDRIVE_CRM_FORM_URL})** &nbsp;|&nbsp; ☁️ *Auto-connected sa Google Drive Responses Sheet (Master Admin Only)*")
+        st.markdown(
+            f"📝 **[Church CRM Google Form]({DEFAULT_GDRIVE_CRM_FORM_URL})** &nbsp;|&nbsp; "
+            f"🔗 **[Form Link 1]({OFFICIAL_GOOGLE_FORM_QUICK_LINKS['form_1_short']})** &nbsp;|&nbsp; "
+            f"🔗 **[Form Link 2]({OFFICIAL_GOOGLE_FORM_QUICK_LINKS['form_2_short']})** &nbsp;|&nbsp; "
+            f"☁️ *Auto-connected sa Google Drive Responses Sheet (Master Admin Only)*"
+        )
+        render_master_admin_parish_gmail_directory_panel(st, key_prefix="crm_parish_gmail_dir")
         with st.expander("🔗 Google Drive / Google Form Sheet Connection (Master Admin Only — Form 1: Church CRM)", expanded=(not cur_crm_url and df_crm_global.empty)):
             c_cm1, c_cm2 = st.columns([3.2, 1.0])
             with c_cm1:
@@ -27474,6 +27574,23 @@ elif app_mode == "🤝 Church CRM: Visitors & Members":
     df_am = crm_cats.get("Active Member", pd.DataFrame())
     df_ind = crm_cats.get("Interested in Indoctrination", pd.DataFrame())
     df_all_crm = df_crm_global.copy() if isinstance(df_crm_global, pd.DataFrame) else pd.DataFrame()
+    render_module4_summary_and_guide(
+        st_module=st,
+        section_title="Church CRM (Visitors, Members & Indoctrination)",
+        sources=[
+            ("First-Time Visitor", df_ft),
+            ("Returning Visitor", df_ret),
+            ("Active Member", df_am),
+            ("Interested in Indoctrination", df_ind),
+        ],
+        is_master=is_master_crm,
+        allowed_parishes=get_allowed_parishes_for_current_user(),
+        normalize_match_fn=normalize_parish_match,
+        dev_mode=get_active_device_view_mode(),
+        render_metric_card_fn=render_metric_card,
+        render_mobile_cards_fn=render_weekly_report_mobile_cards,
+        key_prefix="m4_crm_sum",
+    )
 
     def _render_crm_category_panel(df_cat: pd.DataFrame, cat_title: str, key_slug: str):
         if df_cat is None or df_cat.empty:

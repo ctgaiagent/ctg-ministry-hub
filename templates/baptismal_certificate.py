@@ -320,20 +320,62 @@ def _render_2027_certificate_pil_image(
     _draw_on_line(672, 1286, pat_gp.upper(), max_chars=42, med_chars=32)
     _draw_on_line(672, 1360, mat_gp.upper(), max_chars=42, med_chars=32)
 
-    # Multi-line Sponsors baseline-snapped directly onto the 4 measured template lines (1444, 1502, 1560, 1618)
+    # Multi-line Sponsors: pixel-measured word wrap + auto-fit font across all 4 measured template lines
+    # Line 1 starts right after 'Sponsors :' (x=385..1505 -> 1120px); Lines 2-4 span full line width (x=152..1505 -> 1353px)
     if sponsors:
-        sp_lines: List[str] = []
-        raw_s = sponsors.replace("\n", ", ").strip().upper()
-        first_wrap = textwrap.wrap(raw_s, width=42)
-        if first_wrap:
-            sp_lines.append(first_wrap[0])
-            rest_text = " ".join(first_wrap[1:]).strip()
-            if rest_text:
-                sp_lines.extend(textwrap.wrap(rest_text, width=54)[:3])
+        raw_s = re.sub(r"\s+", " ", sponsors.replace("\r", " ").replace("\n", ", ")).strip(" ,").upper()
         y_sp_rule_lines = [1444, 1502, 1560, 1618]
-        for idx_s, s_ln in enumerate(sp_lines[:4]):
-            sx = x_val if idx_s == 0 else 358
-            _draw_on_line(sx, y_sp_rule_lines[idx_s], s_ln, max_chars=54, med_chars=44, max_x=1500, lift_px=6)
+        sp_x_starts = [385, 152, 152, 152]
+        sp_max_x = 1505
+        sp_line_widths = [sp_max_x - sx for sx in sp_x_starts]
+
+        def _wrap_words_to_pixel_lines(text_val: str, fnt_obj: Any, widths: List[int]) -> Tuple[List[str], bool]:
+            words = text_val.split()
+            lines_out: List[str] = []
+            w_idx = 0
+            for max_w in widths:
+                if w_idx >= len(words):
+                    break
+                cur_ln = ""
+                while w_idx < len(words):
+                    cand = f"{cur_ln} {words[w_idx]}".strip() if cur_ln else words[w_idx]
+                    if dr.textlength(cand, font=fnt_obj) <= max_w:
+                        cur_ln = cand
+                        w_idx += 1
+                    else:
+                        if not cur_ln:
+                            # Single very long token: force it onto this line so loop always advances
+                            cur_ln = words[w_idx]
+                            w_idx += 1
+                        break
+                if cur_ln:
+                    lines_out.append(cur_ln)
+            all_fit = (w_idx >= len(words))
+            if not all_fit and lines_out:
+                # Attach remaining words to last line only if caller exhausted min font size
+                lines_out[-1] = f"{lines_out[-1]} {' '.join(words[w_idx:])}".strip()
+            return lines_out, all_fit
+
+        chosen_fnt = _load_serif(38, bold=False)
+        chosen_lines: List[str] = []
+        for try_sz in range(38, 15, -1):
+            cand_fnt = _load_serif(try_sz, bold=False)
+            cand_lines, fits_all = _wrap_words_to_pixel_lines(raw_s, cand_fnt, sp_line_widths)
+            chosen_fnt = cand_fnt
+            chosen_lines = cand_lines
+            if fits_all:
+                break
+
+        # Final horizontal safety guard in case an extreme list still slightly exceeds last line width at min font
+        for idx_s, s_ln in enumerate(chosen_lines[:4]):
+            sx = sp_x_starts[idx_s]
+            max_w_s = sp_line_widths[idx_s]
+            line_fnt = chosen_fnt
+            cur_sz_s = getattr(line_fnt, "size", 24)
+            while cur_sz_s > 14 and dr.textlength(s_ln, font=line_fnt) > max_w_s:
+                cur_sz_s -= 1
+                line_fnt = _load_serif(cur_sz_s, bold=False)
+            dr.text((sx, y_sp_rule_lines[idx_s] - 6), s_ln, fill=dark, font=line_fnt, anchor="ls")
 
     _draw_on_line(x_val, 1699, civil_status.upper())
     _draw_on_line(x_val, 1774, sp_res.upper(), max_chars=48, med_chars=36)

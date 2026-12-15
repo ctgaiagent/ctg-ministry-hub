@@ -64,7 +64,7 @@ class TestWeeklyReportMobileResponsiveRedesign(unittest.TestCase):
             'if _pwr_mob_active_idx is None or _pwr_mob_active_idx == 0:',
             'if _pwr_mob_active_idx is None or _pwr_mob_active_idx == 7:',
             "AI Extraction Ready",
-            "v37_FINAL_2027_fix45",
+            "v37_FINAL_2027_fix47",
         ):
             self.assertIn(required_token, app_src)
 
