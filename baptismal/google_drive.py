@@ -214,10 +214,11 @@ class GoogleDriveManager:
             )
         return meta
 
-    def ensure_private_folder(self, folder_name: str, parent_id: str = "") -> str:
+    def ensure_private_folder(self, folder_name: str, parent_id: str = "", bypass_known_cache: bool = False) -> str:
         """Finds or creates a private folder without any public 'anyone' permission."""
-        if folder_name in KNOWN_BAPTISMAL_SUBFOLDER_IDS and parent_id in ("", DEFAULT_BAPTISMAL_ROOT_FOLDER_ID):
-            return KNOWN_BAPTISMAL_SUBFOLDER_IDS[folder_name]
+        known_fid = str(KNOWN_BAPTISMAL_SUBFOLDER_IDS.get(folder_name) or "").strip()
+        if not bypass_known_cache and known_fid and parent_id in ("", DEFAULT_BAPTISMAL_ROOT_FOLDER_ID):
+            return known_fid
         safe_q_name = folder_name.replace("'", "\\'")
         q = f"name = '{safe_q_name}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false"
         if parent_id:
@@ -249,10 +250,21 @@ class GoogleDriveManager:
             root_id = self.ensure_private_folder(DRIVE_ROOT_FOLDER_NAME)
         folder_map: Dict[str, str] = {"ROOT": root_id, **KNOWN_BAPTISMAL_SUBFOLDER_IDS}
         for sub_name, years in DRIVE_SUBFOLDERS_TREE.items():
-            sub_id = KNOWN_BAPTISMAL_SUBFOLDER_IDS.get(sub_name) or self.ensure_private_folder(sub_name, parent_id=root_id)
+            known_sub = str(KNOWN_BAPTISMAL_SUBFOLDER_IDS.get(sub_name) or "").strip()
+            sub_id = known_sub or self.ensure_private_folder(sub_name, parent_id=root_id, bypass_known_cache=True)
             folder_map[sub_name] = sub_id
             for yr in years:
-                yr_id = self.ensure_private_folder(yr, parent_id=sub_id)
+                try:
+                    yr_id = self.ensure_private_folder(yr, parent_id=sub_id)
+                except Exception as ex_yr:
+                    if known_sub and ("404" in str(ex_yr) or "notFound" in str(ex_yr) or "File not found" in str(ex_yr)):
+                        # Hardcoded subfolder ID was deleted/trashed in Drive — self-heal under root_id
+                        sub_id = self.ensure_private_folder(sub_name, parent_id=root_id, bypass_known_cache=True)
+                        folder_map[sub_name] = sub_id
+                        known_sub = ""
+                        yr_id = self.ensure_private_folder(yr, parent_id=sub_id)
+                    else:
+                        raise
                 folder_map[f"{sub_name}/{yr}"] = yr_id
         return folder_map
 
