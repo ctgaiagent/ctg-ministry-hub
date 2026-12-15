@@ -253,19 +253,23 @@ def _render_printable_certificate_or_image_modal(
     image_bytes: bytes = b"",
     title: str = "CTG Baptismal Print",
     button_only: bool = False,
+    orientation: str = "portrait",
 ) -> None:
-    """Renders a 1-click A4 browser Print button (plus optional inline PDF viewer) that prints cleanly in Chrome/Safari/Edge."""
+    """Renders a 1-click A4 browser Print button (Portrait or Landscape) that prints cleanly in Chrome/Safari/Edge."""
     safe_t = escape_html_text(title)
+    is_land = str(orientation or "").strip().lower() == "landscape"
+    page_sz_css = "A4 landscape" if is_land else "A4 portrait"
+    pw_mm, ph_mm = ("297mm", "210mm") if is_land else ("210mm", "297mm")
     if image_bytes:
         b64_img = base64.b64encode(image_bytes).decode("ascii")
         print_html_doc = (
             "<!DOCTYPE html><html><head><title>"
             + safe_t
             + "</title><style>"
-            "@page{size:A4 portrait;margin:0;}"
+            f"@page{{size:{page_sz_css};margin:0;}}"
             "html,body{margin:0;padding:0;background:#fff;}"
-            "img{width:210mm;max-width:100%;height:auto;display:block;margin:0 auto;}"
-            "@media print{html,body{width:210mm;height:297mm;overflow:hidden;}img{width:210mm;height:297mm;object-fit:contain;}}"
+            f"img{{width:{pw_mm};max-width:100%;height:auto;display:block;margin:0 auto;}}"
+            f"@media print{{html,body{{width:{pw_mm};height:{ph_mm};overflow:hidden;}}img{{width:{pw_mm};height:{ph_mm};object-fit:contain;}}}}"
             "</style></head><body>"
             "<img src='data:image/jpeg;base64,"
             + b64_img
@@ -830,23 +834,34 @@ def _render_parish_leader_admin_dashboard(
             st.info("Wala pang opisyal na certificate o dating copy na na-release ng Master Admin sa iyong parokya.")
         else:
             st.dataframe(rel_certs, use_container_width=True, hide_index=True)
-            ap_c1, ap_c2, ap_c3 = st.columns([1.4, 1.6, 1.0])
-            with ap_c1:
-                sel_cid = st.selectbox("Piliin ang Approved Certificate Copy para I-print o I-download:", [c["certificate_id"] for c in rel_certs])
-            with ap_c2:
-                avail_tpls_ap = cert_svc.get_available_templates()
-                sel_ap_tpl = st.selectbox(
-                    "🎨 Pumili ng Certificate Template (Para Makita Kung Maayos):",
-                    list(avail_tpls_ap.keys()),
-                    format_func=lambda k: avail_tpls_ap.get(k, k),
-                    key="p_appr_cert_tpl_sel",
-                )
-            with ap_c3:
-                sel_ap_orient = st.radio("📐 Layout:", ["portrait", "landscape"], horizontal=True, key="p_appr_cert_orient_sel")
+            sel_cid = st.selectbox(
+                "Piliin ang Approved Certificate Copy para I-print o I-download:",
+                [c["certificate_id"] for c in rel_certs],
+                format_func=lambda cid: next(
+                    (
+                        f"{c['certificate_id']} — {c.get('child_name') or c.get('record_id')} | Released: {c.get('release_date') or c.get('issuance_date')} ({c.get('certified_issued_by') or 'Certified Issued by GAA'})"
+                        for c in rel_certs
+                        if c["certificate_id"] == cid
+                    ),
+                    cid,
+                ),
+                key="p_appr_sel_cid",
+            )
             if sel_cid:
                 try:
                     cert_row_ap = next((c for c in rel_certs if c["certificate_id"] == sel_cid), rel_certs[0])
+                    raw_lo_ap = str(cert_row_ap.get("layout_orientation") or "landscape::TEMPLATE_2027_CERTIFICATION_LANDSCAPE")
+                    if "::" in raw_lo_ap:
+                        sel_ap_orient, sel_ap_tpl = raw_lo_ap.split("::", 1)
+                    else:
+                        sel_ap_orient, sel_ap_tpl = "landscape", "TEMPLATE_2027_CERTIFICATION_LANDSCAPE"
                     rec_ap = hist_svc.get_record_by_id(cert_row_ap["record_id"]) or {}
+                    st.caption(
+                        f"🆔 **Certificate ID:** `{sel_cid}` • "
+                        f"🏅 **{cert_row_ap.get('certified_issued_by') or 'Certified Issued by GAA'}** • "
+                        f"📅 **Date Requested:** `{cert_row_ap.get('request_date') or '—'}` • "
+                        f"📅 **Date Released:** `{cert_row_ap.get('release_date') or cert_row_ap.get('issuance_date') or '—'}`"
+                    )
                     if rec_ap:
                         st.markdown(
                             render_baptismal_certificate_html_preview(
@@ -864,19 +879,37 @@ def _render_parish_leader_admin_dashboard(
                         template_key_override=sel_ap_tpl,
                         orientation_override=sel_ap_orient,
                     )
+                    img_bytes_ap = (
+                        render_baptismal_certificate_image_bytes(
+                            record=rec_ap,
+                            certificate_id=sel_cid,
+                            issuance_date=str(cert_row_ap.get("issuance_date") or ""),
+                            orientation=sel_ap_orient,
+                            template_key=sel_ap_tpl,
+                        )
+                        if rec_ap
+                        else b""
+                    )
+                    _render_printable_certificate_or_image_modal(
+                        pdf_bytes=pdf_bytes,
+                        image_bytes=img_bytes_ap,
+                        title=sel_cid,
+                        button_only=True,
+                        orientation=sel_ap_orient,
+                    )
                     dl_ap1, dl_ap2 = st.columns(2)
                     with dl_ap1:
                         st.download_button(
-                            "⬇️ Download Official Certified Baptismal Certificate (PDF)",
+                            f"⬇️ Download Official Certified Baptismal Certificate ({sel_cid}.pdf)",
                             data=pdf_bytes,
                             file_name=f"{sel_cid}.pdf",
                             mime="application/pdf",
                             type="primary",
                             use_container_width=True,
+                            key=f"dl_p_appr_pdf_{_safe_bap_slug(sel_cid)}",
                         )
                     with dl_ap2:
                         st.caption("🔒 Excel (.xlsx) certificate file ay para lamang sa Master Admin.")
-                    _render_printable_certificate_or_image_modal(pdf_bytes=pdf_bytes, title=sel_cid)
                 except Exception as ex:
                     st.error(redact_sensitive_text(ex))
 
@@ -2055,65 +2088,283 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
                     st.rerun()
 
     with tab_reqs_share:
-        st.subheader("📨 Historical Record & Certified Certificate Requests")
+        st.subheader("📨 Baptismal Certificate Requests & Simple 1-2-3 Release Flow")
+        _cert_land_url = OFFICIAL_2027_TEMPLATE_DRIVE_LINKS.get("TEMPLATE_2027_CERTIFICATION_LANDSCAPE", "")
+        st.info(
+            "📌 **Simple Certificate Issuance Flow:** (1) Piliin ang Request ng Parish Leader → "
+            "(2) Awtomatikong ise-search at idi-display ang Baptismal Record + **Automatic Certification of Baptismal 2027 Template** "
+            f"([Google Drive Template]({_cert_land_url})) → (3) Piliin ang Parokya na pagpapasahan at i-click ang **Release Certificate** "
+            "(auto ID: **`COB-YYYYMMDD-0001`** • **`Certified Issued by GAA`**)."
+        )
+
+        if st.session_state.get("_m_last_released_cert_notice"):
+            st.success(st.session_state.pop("_m_last_released_cert_notice"))
+
         reqs = temp_svc.list_requests(actor_account_id=account_id)
         if not reqs:
-            st.info("Wala pang requests mula sa 9 Parish Leader Admins.")
+            st.info("Wala pang baptismal certificate requests mula sa 9 Parish Leader Admins.")
         else:
-            st.dataframe(reqs, use_container_width=True, hide_index=True)
-            sel_req_id = st.selectbox("Select Request ID:", [r["request_id"] for r in reqs])
-            sel_req_obj = next(r for r in reqs if r["request_id"] == sel_req_id)
-            st.caption(
-                f"**Type:** `{sel_req_obj.get('request_type')}` • **Parish:** `{sel_req_obj.get('assigned_parish')}` • "
-                f"**Person:** `{sel_req_obj.get('requested_person_name')}` • "
-                f"**Current Status:** `{sel_req_obj.get('status')}`"
-            )
-            verified_rec_id = st.text_input(
-                "Verified Record ID o Huling Number (hal. 743 o HIST-00743 o BAP-2026-...):",
-                value=str(sel_req_obj.get("target_record_id") or ""),
-            )
-            new_req_status = st.selectbox("Update Request Status:", CANONICAL_REQUEST_STATUSES)
-            rev_notes = st.text_input("Master Admin Review Notes:")
-            avail_tpls_rq = cert_svc.get_available_templates()
-            rq_c1, rq_c2 = st.columns([1.8, 1.0])
-            with rq_c1:
-                tpl_rel = st.selectbox(
-                    "🎨 Baptismal Certificate Template (para sa ire-release na Copy):",
-                    list(avail_tpls_rq.keys()),
-                    format_func=lambda k: avail_tpls_rq.get(k, k),
-                    key="req_release_tpl_sel",
-                )
-            with rq_c2:
-                orient_rel = st.radio("Certificate Layout (if issuing & releasing):", ["portrait", "landscape"], horizontal=True)
+            st.markdown("#### 1️⃣ Mga Request Mula sa Parish Leaders (I-click / Piliin ang Request)")
+            req_display_rows = [
+                {
+                    "Request ID": r.get("request_id", ""),
+                    "Date of Request": str(r.get("created_at") or "")[:19].replace("T", " "),
+                    "Requesting Parish": r.get("assigned_parish", ""),
+                    "Requested By": r.get("requester_username", ""),
+                    "Name of Baptized Person": r.get("requested_person_name", ""),
+                    "Approx. Baptism Date": r.get("approx_baptism_date", ""),
+                    "Purpose / Details": r.get("purpose", ""),
+                    "Status": r.get("status", ""),
+                    "Issued Certificate ID": r.get("approved_certificate_id") or "—",
+                }
+                for r in reqs
+            ]
+            st.dataframe(req_display_rows, use_container_width=True, hide_index=True)
 
-            b_st, b_rel, b_rj = st.columns(3)
-            if b_st.button("🔄 Update Status Only", use_container_width=True):
-                temp_svc.update_request_status(account_id, sel_req_id, new_req_status, rev_notes, resolve_quick_record_id(verified_rec_id))
-                st.success(f"Request `{sel_req_id}` updated to `{new_req_status}`.")
-                st.rerun()
-            if b_rel.button("🏅 Approve, Generate & Release Official Printable Certificate sa Requester", type="primary", use_container_width=True):
-                if not verified_rec_id.strip():
-                    st.error("Ilagay muna ang verified Record ID (o huling number, hal. 743).")
-                else:
-                    try:
-                        cert_out = cert_svc.approve_and_release_certificate_for_request(
-                            admin_account_id=account_id,
-                            request_id=sel_req_id,
-                            record_id=resolve_quick_record_id(verified_rec_id.strip()),
-                            orientation=orient_rel,
-                            review_notes=rev_notes,
-                            template_key=tpl_rel,
-                        )
-                        st.success(
-                            f"✅ Official Certificate `{cert_out['certificate_id']}` generated, approved, and released to **`{sel_req_obj.get('assigned_parish')}`** para ma-print na nila!"
-                        )
+            sel_req_id = st.selectbox(
+                "🎯 Piliin ang Request na Ipo-proseso:",
+                [r["request_id"] for r in reqs],
+                format_func=lambda rid: next(
+                    (
+                        f"{r['request_id']} — {r.get('requested_person_name', '')} | {r.get('assigned_parish', '')} | {r.get('status', '')} ({str(r.get('created_at') or '')[:10]})"
+                        for r in reqs
+                        if r["request_id"] == rid
+                    ),
+                    rid,
+                ),
+                key="m_simple_req_sel",
+            )
+            sel_req_obj = next(r for r in reqs if r["request_id"] == sel_req_id)
+
+            st.markdown(
+                f"<div style='background:#132036;border:1px solid #2A3F5F;border-left:4px solid #3B82F6;border-radius:8px;padding:10px 14px;margin-bottom:10px;font-size:0.86rem;'>"
+                f"<b>📋 Request Details:</b> <code>{escape_html_text(sel_req_id)}</code> &bull; "
+                f"<b>Requested Person:</b> {escape_html_text(sel_req_obj.get('requested_person_name', ''))} &bull; "
+                f"<b>From Parish:</b> {escape_html_text(sel_req_obj.get('assigned_parish', ''))} ({escape_html_text(sel_req_obj.get('requester_username', ''))})<br>"
+                f"<b>Date of Request:</b> <code>{escape_html_text(str(sel_req_obj.get('created_at') or '')[:19].replace('T', ' '))}</code> &bull; "
+                f"<b>Father/Mother:</b> {escape_html_text(sel_req_obj.get('father_name') or '—')} / {escape_html_text(sel_req_obj.get('mother_name') or '—')} &bull; "
+                f"<b>Purpose:</b> {escape_html_text(sel_req_obj.get('purpose') or '—')}"
+                f"</div>",
+                unsafe_allow_html=True,
+            )
+
+            # STEP 2: AUTO-SEARCH & DISPLAY MATCHING BAPTISMAL RECORDS
+            st.markdown("#### 2️⃣ Auto-Search & Display Baptismal Record")
+            sr_c1, sr_c2 = st.columns([2.0, 1.0])
+            with sr_c1:
+                auto_q_default = str(sel_req_obj.get("requested_person_name") or "").strip()
+                req_search_q = st.text_input(
+                    "🔎 I-search ang Pangalan o Record ID (Auto-filled mula sa Request):",
+                    value=auto_q_default,
+                    key=f"m_req_auto_search_{sel_req_id}",
+                ).strip()
+            with sr_c2:
+                manual_rid_in = st.text_input(
+                    "🆔 O Direct Record ID (hal. 743 / HIST-00743):",
+                    value=str(sel_req_obj.get("target_record_id") or ""),
+                    key=f"m_req_manual_rid_{sel_req_id}",
+                ).strip()
+
+            matched_recs: List[Dict[str, Any]] = []
+            if manual_rid_in:
+                m_one = hist_svc.get_record_by_id(resolve_quick_record_id(manual_rid_in))
+                if m_one:
+                    matched_recs.append(m_one)
+            if req_search_q:
+                try:
+                    sr_res = hist_svc.search_records(name_query=req_search_q, limit=25)
+                    for item_r in (sr_res or []):
+                        if not any(x.get("Record ID") == item_r.get("Record ID") for x in matched_recs):
+                            matched_recs.append(item_r)
+                except Exception:
+                    pass
+                # Fallback by last name / first word if full-name search returns 0
+                if not matched_recs and " " in req_search_q:
+                    for tok_q in [t for t in req_search_q.split() if len(t) >= 3]:
+                        try:
+                            for item_r in (hist_svc.search_records(name_query=tok_q, limit=15) or []):
+                                if not any(x.get("Record ID") == item_r.get("Record ID") for x in matched_recs):
+                                    matched_recs.append(item_r)
+                        except Exception:
+                            pass
+                        if matched_recs:
+                            break
+
+            chosen_rec_obj: Optional[Dict[str, Any]] = None
+            verified_rec_id = ""
+            if matched_recs:
+                st.caption(f"✅ Nahanap na Baptismal Record(s): **{len(matched_recs)}**")
+                st.dataframe(
+                    [
+                        {
+                            "Record ID": r.get("Record ID", ""),
+                            "Name of the Child": r.get("Name of the Child", ""),
+                            "Date of Baptism": r.get("Date of Baptism", ""),
+                            "Parish": r.get("Parish", ""),
+                            "Name of the Father": r.get("Name of the Father", ""),
+                            "Name of the Mother": r.get("Name of the Mother", ""),
+                            "Book No.": r.get("Book Number", ""),
+                            "Page No.": r.get("Page Number", ""),
+                        }
+                        for r in matched_recs
+                    ],
+                    use_container_width=True,
+                    hide_index=True,
+                )
+                rec_id_opts = [str(r.get("Record ID") or "") for r in matched_recs if r.get("Record ID")]
+                verified_rec_id = st.selectbox(
+                    "✅ Piliin ang Eksaktong Baptismal Record na I-re-release:",
+                    rec_id_opts,
+                    format_func=lambda xid: next(
+                        (
+                            f"{r.get('Record ID')} — {r.get('Name of the Child')} (Baptized: {r.get('Date of Baptism')} • {r.get('Parish')} • Book {r.get('Book Number')} / Page {r.get('Page Number')})"
+                            for r in matched_recs
+                            if str(r.get("Record ID")) == xid
+                        ),
+                        xid,
+                    ),
+                    key=f"m_req_pick_rec_{sel_req_id}",
+                )
+                chosen_rec_obj = next((r for r in matched_recs if str(r.get("Record ID")) == verified_rec_id), matched_recs[0])
+            else:
+                st.warning("Walang eksaktong tugma sa auto-search. Subukan ang apelyido o ilagay ang Record ID sa kanan.")
+
+            # STEP 3: AUTOMATIC LANDSCAPE CERTIFICATION PREVIEW + SELECT PARISH & RELEASE
+            if chosen_rec_obj and verified_rec_id:
+                st.markdown("#### 3️⃣ Automatic Certificate Preview & Release sa Napiling Parokya")
+                next_cob_preview_id = cert_svc.generate_next_cob_certificate_id()
+                today_ph_iso = datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d")
+
+                st.caption(
+                    f"📜 **Automatic Official Issuance Template:** `Certification of Baptismal as of 2027 (A4 Landscape)` • "
+                    f"🆔 **Next Certificate ID:** `{next_cob_preview_id}` • 🏅 **`Certified Issued by GAA`**"
+                )
+                st.markdown(
+                    render_baptismal_certificate_html_preview(
+                        record=chosen_rec_obj,
+                        certificate_id=next_cob_preview_id,
+                        issuance_date=today_ph_iso,
+                        template_key="TEMPLATE_2027_CERTIFICATION_LANDSCAPE",
+                        orientation="landscape",
+                    ),
+                    unsafe_allow_html=True,
+                )
+
+                rel_c1, rel_c2 = st.columns([1.2, 1.8])
+                with rel_c1:
+                    req_p_def = str(sel_req_obj.get("assigned_parish") or OFFICIAL_NINE_PARISHES[0]).strip()
+                    p_def_idx = OFFICIAL_NINE_PARISHES.index(req_p_def) if req_p_def in OFFICIAL_NINE_PARISHES else 0
+                    target_release_parish = st.selectbox(
+                        "🏛️ Piliin ang Parokya na Pagpapasahan ng Certificate:",
+                        OFFICIAL_NINE_PARISHES,
+                        index=p_def_idx,
+                        key=f"m_req_target_parish_{sel_req_id}",
+                    )
+                with rel_c2:
+                    rev_notes = st.text_input(
+                        "📝 Release Notes (Optional):",
+                        placeholder="Hal. Verified from Master Registry — Certified Issued by GAA",
+                        key=f"m_req_rev_notes_{sel_req_id}",
+                    )
+
+                b_rel, b_rj = st.columns([2.2, 1.0])
+                with b_rel:
+                    if st.button(
+                        f"🏅 Release Certificate ({next_cob_preview_id} → {target_release_parish})",
+                        type="primary",
+                        use_container_width=True,
+                        key=f"btn_simple_release_cert_{sel_req_id}",
+                    ):
+                        try:
+                            cert_out = cert_svc.approve_and_release_certificate_for_request(
+                                admin_account_id=account_id,
+                                request_id=sel_req_id,
+                                record_id=verified_rec_id,
+                                orientation="landscape",
+                                review_notes=rev_notes,
+                                upload_to_drive=bool(drive_mgr is not None and drive_mgr.is_connected()),
+                                template_key="TEMPLATE_2027_CERTIFICATION_LANDSCAPE",
+                                target_parish_override=target_release_parish,
+                                certified_issued_by="Certified Issued by GAA",
+                            )
+                            st.session_state["_m_last_released_cert_notice"] = (
+                                f"✅ Na-release na ang Baptismal Certificate **`{cert_out['certificate_id']}`** "
+                                f"(`{cert_out.get('certified_issued_by', 'Certified Issued by GAA')}`) "
+                                f"para kay **{cert_out.get('child_name', chosen_rec_obj.get('Name of the Child', ''))}** "
+                                f"at naipasa na sa **`{target_release_parish}`** (Date Released: `{cert_out.get('release_date', '')}`)!"
+                            )
+                            st.session_state["_m_last_released_cert_obj"] = {
+                                "certificate_id": cert_out["certificate_id"],
+                                "record": chosen_rec_obj,
+                                "issuance_date": cert_out["issuance_date"],
+                                "pdf_bytes": cert_out.get("pdf_bytes", b""),
+                            }
+                            st.rerun()
+                        except Exception as ex:
+                            st.error(redact_sensitive_text(ex))
+                with b_rj:
+                    if st.button("❌ Reject Request", use_container_width=True, key=f"btn_simple_reject_req_{sel_req_id}"):
+                        temp_svc.reject_request(account_id, sel_req_id, rev_notes)
+                        st.warning(f"Request `{sel_req_id}` rejected.")
                         st.rerun()
-                    except Exception as ex:
-                        st.error(redact_sensitive_text(ex))
-            if b_rj.button("❌ Reject Request", use_container_width=True):
-                temp_svc.reject_request(account_id, sel_req_id, rev_notes)
-                st.warning(f"Request `{sel_req_id}` rejected.")
-                st.rerun()
+
+        if isinstance(st.session_state.get("_m_last_released_cert_obj"), dict):
+            _lrc = st.session_state["_m_last_released_cert_obj"]
+            _lrc_cid = str(_lrc.get("certificate_id") or "")
+            _lrc_pdf = _lrc.get("pdf_bytes") or b""
+            _lrc_rec = _lrc.get("record") or {}
+            _lrc_img = (
+                render_baptismal_certificate_image_bytes(
+                    record=_lrc_rec,
+                    certificate_id=_lrc_cid,
+                    issuance_date=str(_lrc.get("issuance_date") or ""),
+                    orientation="landscape",
+                    template_key="TEMPLATE_2027_CERTIFICATION_LANDSCAPE",
+                )
+                if _lrc_rec
+                else b""
+            )
+            with st.expander(f"🖨️ Print / Download Recently Released Certificate ({_lrc_cid})", expanded=True):
+                _render_printable_certificate_or_image_modal(
+                    pdf_bytes=bytes(_lrc_pdf),
+                    image_bytes=bytes(_lrc_img),
+                    title=_lrc_cid,
+                    button_only=True,
+                    orientation="landscape",
+                )
+                if _lrc_pdf:
+                    st.download_button(
+                        f"⬇️ Download Released Certificate PDF ({_lrc_cid}.pdf)",
+                        data=bytes(_lrc_pdf),
+                        file_name=f"{_safe_bap_slug(_lrc_cid)}.pdf",
+                        mime="application/pdf",
+                        type="primary",
+                        use_container_width=True,
+                        key=f"dl_lrc_pdf_{_safe_bap_slug(_lrc_cid)}",
+                    )
+
+        st.divider()
+        st.markdown("#### 📒 Official Baptismal Certificate Issuance Record Log (`COB-YYYYMMDD-0001` • `Certified Issued by GAA`)")
+        iss_parish_flt = st.selectbox(
+            "🏛️ Filter Issuance Record by Parish:",
+            ["ALL"] + OFFICIAL_NINE_PARISHES,
+            key="m_issuance_log_parish_flt",
+        )
+        iss_rows = cert_svc.list_issuance_records(parish_filter=iss_parish_flt)
+        if not iss_rows:
+            st.info("Wala pang naitatalang nai-release na Baptismal Certificate.")
+        else:
+            st.dataframe(iss_rows, use_container_width=True, hide_index=True)
+            import pandas as _pd_iss
+            iss_csv = _pd_iss.DataFrame(iss_rows).to_csv(index=False).encode("utf-8-sig")
+            st.download_button(
+                "📥 Download Certificate Issuance Record Log (.csv)",
+                data=iss_csv,
+                file_name=f"CTG_Baptismal_Certificate_Issuance_Log_{datetime.now().strftime('%Y%m%d')}.csv",
+                mime="text/csv",
+                use_container_width=True,
+                key="dl_m_bap_issuance_log_csv",
+            )
 
     with tab_new_reg:
         st.subheader("✍️ Direct New Baptism Registration (9 Official Parishes)")
@@ -2123,9 +2374,12 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
         avail_tpl_map_m = cert_svc.get_available_templates()
         m_nt1, m_nt2, m_nt3 = st.columns([1.8, 1.0, 1.2])
         with m_nt1:
+            _m_tpl_keys = list(avail_tpl_map_m.keys())
+            _m_port_idx = _m_tpl_keys.index("TEMPLATE_2027_OFFICIAL_REGISTRY_PORTRAIT") if "TEMPLATE_2027_OFFICIAL_REGISTRY_PORTRAIT" in _m_tpl_keys else 0
             sel_m_new_tpl = st.selectbox(
                 "🎨 Pumili ng Baptismal Certificate Template para sa Bagong Nabinyagan:",
-                list(avail_tpl_map_m.keys()),
+                _m_tpl_keys,
+                index=_m_port_idx,
                 format_func=lambda k: avail_tpl_map_m.get(k, k),
                 key="m_new_bap_tpl_sel",
             )
@@ -2399,10 +2653,12 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
 
     with tab_cert_gen:
         st.subheader("📜 Official Baptismal Certificate Generator & Archive")
-        _tpl1_drive_url = OFFICIAL_2027_TEMPLATE_DRIVE_LINKS.get("TEMPLATE_2027_OFFICIAL_REGISTRY_PORTRAIT", "")
+        _tpl_land_url = OFFICIAL_2027_TEMPLATE_DRIVE_LINKS.get("TEMPLATE_2027_CERTIFICATION_LANDSCAPE", "")
+        _tpl_port_url = OFFICIAL_2027_TEMPLATE_DRIVE_LINKS.get("TEMPLATE_2027_OFFICIAL_REGISTRY_PORTRAIT", "")
         st.success(
-            "☁️ **Official 2027 Baptismal Template (Auto-Linked sa Google Drive — Pinalitan na ang lahat ng lumang template):**\n"
-            f"- 📄 **Official Template (A4 Portrait):** [Official Sacramental Baptismal Registry as of 2027]({_tpl1_drive_url})"
+            "☁️ **Official 2027 Baptismal Templates (Auto-Linked sa Google Drive):**\n"
+            f"- 🏅 **Official Issuance Template (A4 Landscape — Auto-Used on Release):** [Certification of Baptismal as of 2027]({_tpl_land_url})\n"
+            f"- 📄 **Official Registry Template (A4 Portrait):** [Official Sacramental Baptismal Registry as of 2027]({_tpl_port_url})"
         )
 
         with st.expander("☁️ 1. Sacramental Certificate Template Manager (Download, I-save sa Google Drive, o Palitan ng Custom Template)", expanded=True):
@@ -2464,7 +2720,7 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
                 key="cg_template_selector",
             )
         with cg_c3:
-            orient = st.radio("Layout Orientation:", ["portrait", "landscape"], horizontal=True)
+            orient = st.radio("Layout Orientation:", ["landscape", "portrait"], horizontal=True)
 
         heading_in = st.text_input("Certificate Heading:", value="CERTIFICATE OF BAPTISM")
         wording_in = st.text_area(

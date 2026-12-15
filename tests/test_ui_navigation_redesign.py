@@ -1478,7 +1478,7 @@ class TestUINavigationRedesign(unittest.TestCase):
             render_baptismal_certificate_html_preview,
             render_baptismal_certificate_pdf,
         )
-        self.assertEqual(len(OFFICIAL_BAPTISMAL_CERTIFICATE_TEMPLATES), 1)
+        self.assertEqual(len(OFFICIAL_BAPTISMAL_CERTIFICATE_TEMPLATES), 2)
         sample_rec = {
             "Parish": "Lipay Norte Parish",
             "Name of the Child": "Juan Dela Cruz",

@@ -48,6 +48,45 @@ class CertificateService:
         self.audit = audit or AuditLogger(db)
         self.drive = drive
         self.records_svc = HistoricalRecordsService(db, authz=authz)
+        self._ensure_issuance_record_columns()
+
+    def _ensure_issuance_record_columns(self) -> None:
+        """Non-destructively ensures rich Issuance Record columns exist on generated_certificates."""
+        extra_cols = [
+            ("certified_issued_by", "TEXT DEFAULT 'Certified Issued by GAA'"),
+            ("requester_name", "TEXT DEFAULT ''"),
+            ("requesting_parish", "TEXT DEFAULT ''"),
+            ("released_to_parish", "TEXT DEFAULT ''"),
+            ("request_date", "TEXT DEFAULT ''"),
+            ("release_date", "TEXT DEFAULT ''"),
+            ("child_name", "TEXT DEFAULT ''"),
+            ("date_of_baptism", "TEXT DEFAULT ''"),
+            ("request_details", "TEXT DEFAULT ''"),
+        ]
+        for col_name, col_def in extra_cols:
+            try:
+                self.db.execute(f"ALTER TABLE generated_certificates ADD COLUMN {col_name} {col_def}")
+            except Exception:
+                pass
+
+    def generate_next_cob_certificate_id(self, issuance_date_str: str = "") -> str:
+        """Generates sequential official Certificate ID in format COB-YYYYMMDD-0001 (e.g. COB-20261215-0001)."""
+        d_clean = "".join(ch for ch in str(issuance_date_str or "") if ch.isdigit())
+        if len(d_clean) != 8:
+            d_clean = datetime.now(timezone(timedelta(hours=8))).strftime("%Y%m%d")
+        prefix = f"COB-{d_clean}-"
+        rows = self.db.fetch_all(
+            "SELECT certificate_id FROM generated_certificates WHERE certificate_id LIKE %s",
+            (f"{prefix}%",),
+        )
+        max_seq = 0
+        for r in (rows or []):
+            cid_val = str(r.get("certificate_id") or "").strip()
+            if cid_val.startswith(prefix):
+                tail = cid_val[len(prefix):]
+                if tail.isdigit():
+                    max_seq = max(max_seq, int(tail))
+        return f"{prefix}{max_seq + 1:04d}"
 
     def get_available_templates(self) -> Dict[str, str]:
         """Returns ONLY the new official 2027 Baptismal Certificate Template (legacy/old files excluded)."""
@@ -73,7 +112,7 @@ class CertificateService:
         self,
         actor_account_id: str,
         record_id: str,
-        orientation: str = "portrait",
+        orientation: str = "landscape",
         is_reissue: bool = False,
         reissue_reason: str = "",
         custom_heading: str = "CERTIFICATE OF BAPTISM",
@@ -83,7 +122,12 @@ class CertificateService:
         authorized_account_id: str = "",
         assigned_parish: str = "",
         release_to_requester: bool = False,
-        template_key: str = "TEMPLATE_2027_OFFICIAL_REGISTRY_PORTRAIT",
+        template_key: str = "TEMPLATE_2027_CERTIFICATION_LANDSCAPE",
+        certified_issued_by: str = "Certified Issued by GAA",
+        requester_name: str = "",
+        requesting_parish: str = "",
+        request_date: str = "",
+        request_details: str = "",
     ) -> Dict[str, Any]:
         resolved_rec_id = resolve_quick_record_id(record_id)
         if self.authz.is_parish_leader_admin(actor_account_id):
@@ -108,8 +152,11 @@ class CertificateService:
             raise ValueError("Reissue reason is required when reissuing a certificate.")
 
         now = datetime.now(timezone.utc)
-        cert_id = f"CTG-CERT-{now.strftime('%Y%m%d')}-{secrets.token_hex(3).upper()}"
-        issuance_date = now.strftime("%Y-%m-%d")
+        now_ph = datetime.now(timezone(timedelta(hours=8)))
+        issuance_date = now_ph.strftime("%Y-%m-%d")
+        release_date_ph = now_ph.strftime("%Y-%m-%d %I:%M %p PHT")
+        cert_id = self.generate_next_cob_certificate_id(issuance_date)
+        eff_cert_by = str(certified_issued_by or "Certified Issued by GAA").strip() or "Certified Issued by GAA"
         issuance_status = "REISSUED" if is_reissue else "ORIGINAL"
         is_master = self.authz.is_master_admin(actor_account_id)
 
@@ -132,6 +179,8 @@ class CertificateService:
             eff_tpl_key = "TEMPLATE_2027_OFFICIAL_REGISTRY_PORTRAIT"
         else:
             eff_tpl_key = normalize_template_key(eff_tpl_key)
+        if eff_tpl_key == "TEMPLATE_2027_CERTIFICATION_LANDSCAPE":
+            orientation = "landscape"
 
         pdf_bytes = render_baptismal_certificate_pdf(
             record=record,
@@ -181,14 +230,20 @@ class CertificateService:
         eff_parish = assigned_parish.strip() or str(record.get("Parish") or "").strip()
         stored_orient = f"{orientation.lower()}::{eff_tpl_key}"
 
+        child_nm_rec = str(record.get("Name of the Child") or record.get("Name of Child") or "").strip()
+        bap_dt_rec = str(record.get("Date of Baptism") or "").strip()
+        eff_req_parish = str(requesting_parish or eff_parish).strip()
+        eff_req_date = str(request_date or issuance_date).strip()
         self.db.execute(
             """
             INSERT INTO generated_certificates (
                 certificate_id, record_id, request_id, authorized_account_id,
                 assigned_parish, issued_by, issuance_date, issuance_status,
                 approval_status, approved_by, approved_at, is_released_to_requester,
-                reissue_reason, drive_file_id, pdf_sha256, layout_orientation, created_at
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                reissue_reason, drive_file_id, pdf_sha256, layout_orientation, created_at,
+                certified_issued_by, requester_name, requesting_parish, released_to_parish,
+                request_date, release_date, child_name, date_of_baptism, request_details
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             """,
             (
                 cert_id,
@@ -196,7 +251,7 @@ class CertificateService:
                 request_id.strip() or None,
                 authorized_account_id.strip() or None,
                 eff_parish,
-                actor_account_id,
+                eff_cert_by,
                 issuance_date,
                 issuance_status,
                 "APPROVED_AND_ISSUED" if is_master else "GENERATED",
@@ -208,6 +263,15 @@ class CertificateService:
                 pdf_sha256,
                 stored_orient,
                 now.isoformat(),
+                eff_cert_by,
+                str(requester_name or "").strip(),
+                eff_req_parish,
+                eff_parish,
+                eff_req_date,
+                release_date_ph,
+                child_nm_rec,
+                bap_dt_rec,
+                str(request_details or "").strip(),
             ),
         )
         self.audit.log_event(
@@ -220,7 +284,12 @@ class CertificateService:
         return {
             "certificate_id": cert_id,
             "record_id": resolved_rec_id,
+            "child_name": child_nm_rec,
+            "date_of_baptism": bap_dt_rec,
             "issuance_date": issuance_date,
+            "release_date": release_date_ph,
+            "certified_issued_by": eff_cert_by,
+            "released_to_parish": eff_parish,
             "issuance_status": issuance_status,
             "template_key": eff_tpl_key,
             "is_released_to_requester": bool(rel_flag),
@@ -307,10 +376,12 @@ class CertificateService:
         admin_account_id: str,
         request_id: str,
         record_id: str,
-        orientation: str = "portrait",
+        orientation: str = "landscape",
         review_notes: str = "",
         upload_to_drive: bool = False,
-        template_key: str = "TEMPLATE_2027_OFFICIAL_REGISTRY_PORTRAIT",
+        template_key: str = "TEMPLATE_2027_CERTIFICATION_LANDSCAPE",
+        target_parish_override: str = "",
+        certified_issued_by: str = "Certified Issued by GAA",
     ) -> Dict[str, Any]:
         self.authz.require_master_admin(admin_account_id, action="approve_and_release_certificate")
         req = self.db.fetch_one("SELECT * FROM certificate_requests WHERE request_id = %s", (request_id,))
@@ -318,16 +389,44 @@ class CertificateService:
             raise ValueError(f"Certificate request '{request_id}' not found.")
 
         resolved_rec_id = resolve_quick_record_id(record_id)
+        req_parish = str(req.get("assigned_parish") or "").strip()
+        target_parish = str(target_parish_override or req_parish).strip() or req_parish
+        target_acc_id = str(req.get("requester_account_id") or "").strip()
+
+        # If Master Admin selected a specific parish to pass the certificate to, resolve that parish's active leader account
+        if target_parish and target_parish.lower() != req_parish.lower():
+            p_acc = self.db.fetch_one(
+                "SELECT account_id FROM baptismal_accounts WHERE role = 'Parish Leader Admin' AND LOWER(assigned_parish) = LOWER(%s) AND is_active = 1 LIMIT 1",
+                (target_parish,),
+            )
+            if p_acc and p_acc.get("account_id"):
+                target_acc_id = str(p_acc["account_id"])
+
+        req_date_str = str(req.get("created_at") or "")[:19].replace("T", " ")
+        req_details_txt = " | ".join(
+            x for x in [
+                f"Requested: {req.get('requested_person_name', '')}" if req.get("requested_person_name") else "",
+                f"Purpose: {req.get('purpose', '')}" if req.get("purpose") else "",
+                f"Notes: {review_notes.strip()}" if review_notes.strip() else "",
+            ]
+            if x
+        )
+
         cert_res = self.generate_certificate(
             actor_account_id=admin_account_id,
             record_id=resolved_rec_id,
             orientation=orientation,
             upload_to_drive=upload_to_drive,
             request_id=request_id,
-            authorized_account_id=req["requester_account_id"],
-            assigned_parish=req.get("assigned_parish", ""),
+            authorized_account_id=target_acc_id,
+            assigned_parish=target_parish,
             release_to_requester=True,
             template_key=template_key,
+            certified_issued_by=certified_issued_by,
+            requester_name=str(req.get("requester_username") or target_acc_id),
+            requesting_parish=req_parish,
+            request_date=req_date_str,
+            request_details=req_details_txt,
         )
         now_iso = datetime.now(timezone.utc).isoformat()
         self.db.execute(
@@ -383,8 +482,9 @@ class CertificateService:
             is_target_user = cert.get("authorized_account_id") == actor_account_id
             if acc["role"] == "Parish Leader Admin":
                 actor_parish = self.authz.get_authenticated_parish(actor_account_id)
-                is_same_parish = cert.get("assigned_parish") == actor_parish
-                if not (is_released and is_target_user and is_same_parish):
+                cert_parish_s = str(cert.get("released_to_parish") or cert.get("assigned_parish") or "").strip().lower()
+                is_same_parish = bool(actor_parish and cert_parish_s == actor_parish.strip().lower())
+                if not (is_released and is_same_parish and (is_target_user or not cert.get("authorized_account_id") or is_same_parish)):
                     self.audit.log_event(
                         actor_account_id,
                         "ACCESS_DENIED",
@@ -432,10 +532,12 @@ class CertificateService:
                 return self.db.fetch_all(
                     """
                     SELECT * FROM generated_certificates
-                    WHERE authorized_account_id = %s AND assigned_parish = %s AND is_released_to_requester = 1
+                    WHERE is_released_to_requester = 1
+                      AND (LOWER(COALESCE(released_to_parish, assigned_parish, '')) = LOWER(%s)
+                           OR (authorized_account_id = %s AND LOWER(COALESCE(assigned_parish, '')) = LOWER(%s)))
                     ORDER BY created_at DESC
                     """,
-                    (actor_account_id, parish),
+                    (parish, actor_account_id, parish),
                 )
             return []
         if record_id:
@@ -444,3 +546,54 @@ class CertificateService:
                 (resolve_quick_record_id(record_id),),
             )
         return self.db.fetch_all("SELECT * FROM generated_certificates ORDER BY created_at DESC")
+
+
+    def list_issuance_records(self, parish_filter: str = "ALL") -> List[Dict[str, Any]]:
+        """Returns the complete Certificate Issuance Log with Requester, Record Details, Request Date,
+        Release Date, COB Certificate ID, Released Parish, and Certified Issued by GAA."""
+        rows = self.db.fetch_all(
+            """
+            SELECT
+                gc.certificate_id,
+                gc.record_id,
+                gc.request_id,
+                COALESCE(NULLIF(gc.child_name, ''), cr.requested_person_name, '') AS child_name,
+                COALESCE(gc.date_of_baptism, '') AS date_of_baptism,
+                COALESCE(NULLIF(gc.requester_name, ''), cr.requester_username, 'Master Admin Direct') AS requested_by,
+                COALESCE(NULLIF(gc.requesting_parish, ''), cr.assigned_parish, gc.assigned_parish, '') AS requesting_parish,
+                COALESCE(NULLIF(gc.released_to_parish, ''), gc.assigned_parish, '') AS released_to_parish,
+                COALESCE(NULLIF(gc.request_details, ''), cr.purpose, '') AS request_details,
+                COALESCE(NULLIF(gc.request_date, ''), SUBSTR(cr.created_at, 1, 19), gc.issuance_date) AS date_of_request,
+                COALESCE(NULLIF(gc.release_date, ''), gc.issuance_date) AS date_of_release,
+                COALESCE(NULLIF(gc.certified_issued_by, ''), 'Certified Issued by GAA') AS certified_issued_by,
+                gc.issuance_status,
+                gc.is_released_to_requester,
+                gc.layout_orientation
+            FROM generated_certificates gc
+            LEFT JOIN certificate_requests cr ON gc.request_id = cr.request_id
+            ORDER BY gc.created_at DESC
+            """
+        )
+        out: List[Dict[str, Any]] = []
+        pf_low = str(parish_filter or "ALL").strip().lower()
+        for r in (rows or []):
+            rel_p = str(r.get("released_to_parish") or "").strip()
+            req_p = str(r.get("requesting_parish") or "").strip()
+            if pf_low not in ("", "all") and pf_low not in rel_p.lower() and pf_low not in req_p.lower():
+                continue
+            out.append({
+                "Certificate ID": str(r.get("certificate_id") or ""),
+                "Certified Issued By": str(r.get("certified_issued_by") or "Certified Issued by GAA"),
+                "Name of Child": str(r.get("child_name") or ""),
+                "Date of Baptism": str(r.get("date_of_baptism") or ""),
+                "Record ID": str(r.get("record_id") or ""),
+                "Request ID": str(r.get("request_id") or "DIRECT"),
+                "Requested By": str(r.get("requested_by") or ""),
+                "Requesting Parish": req_p,
+                "Released To Parish": rel_p,
+                "Request Details": str(r.get("request_details") or ""),
+                "Date of Request": str(r.get("date_of_request") or ""),
+                "Date of Release": str(r.get("date_of_release") or ""),
+                "Status": "Released" if int(r.get("is_released_to_requester") or 0) == 1 else str(r.get("issuance_status") or "Issued"),
+            })
+        return out

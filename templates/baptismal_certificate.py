@@ -32,16 +32,21 @@ PARCHMENT_BG_HEX = "#FDFCF8"
 SLATE_HEX = "#334155"
 
 OFFICIAL_BAPTISMAL_CERTIFICATE_TEMPLATES: Dict[str, str] = {
-    "TEMPLATE_2027_OFFICIAL_REGISTRY_PORTRAIT": "Official Sacramental Baptismal Registry as of 2027 (New Official Template)",
+    "TEMPLATE_2027_CERTIFICATION_LANDSCAPE": "Certification of Baptismal as of 2027 (Official Certificate Issuance — A4 Landscape)",
+    "TEMPLATE_2027_OFFICIAL_REGISTRY_PORTRAIT": "Official Sacramental Baptismal Registry as of 2027 (A4 Portrait Registry)",
 }
 
 OFFICIAL_2027_TEMPLATE_DRIVE_LINKS: Dict[str, str] = {
+    "TEMPLATE_2027_CERTIFICATION_LANDSCAPE": "https://drive.google.com/file/d/1w2fLwqiFdAhemmaUBbATTfli_Bb6MIoV/view?usp=drive_link",
     "TEMPLATE_2027_OFFICIAL_REGISTRY_PORTRAIT": "https://drive.google.com/file/d/1J6bOXHVj1RU67y-3IqdIZX-Q8NHNha9W/view?usp=drivesdk",
 }
 
 OFFICIAL_2027_TEMPLATE_DRIVE_IDS: Dict[str, str] = {
+    "TEMPLATE_2027_CERTIFICATION_LANDSCAPE": "1w2fLwqiFdAhemmaUBbATTfli_Bb6MIoV",
     "TEMPLATE_2027_OFFICIAL_REGISTRY_PORTRAIT": "1J6bOXHVj1RU67y-3IqdIZX-Q8NHNha9W",
 }
+
+OFFICIAL_CERTIFIED_ISSUED_BY = "Certified Issued by GAA"
 
 _BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _BG_PORTRAIT_PATH = os.path.join(_BASE_DIR, "templates", "assets", "baptismal_2027_registry_portrait_bg.png")
@@ -96,17 +101,19 @@ def _load_serif(size: int, bold: bool = False, italic: bool = False) -> ImageFon
 def _load_sans(size: int, bold: bool = False) -> ImageFont.FreeTypeFont:
     candidates = (
         [
-            os.path.join(_BUNDLED_FONTS_DIR, "LiberationSerif-Bold.ttf"),
-            os.path.join(_CWD_FONTS_DIR, "LiberationSerif-Bold.ttf"),
             "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
             "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+            "/Library/Fonts/Arial Bold.ttf",
+            os.path.join(_BUNDLED_FONTS_DIR, "LiberationSerif-Bold.ttf"),
         ]
         if bold
         else [
-            os.path.join(_BUNDLED_FONTS_DIR, "LiberationSerif-Regular.ttf"),
-            os.path.join(_CWD_FONTS_DIR, "LiberationSerif-Regular.ttf"),
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
             "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/System/Library/Fonts/Supplemental/Arial.ttf",
+            "/Library/Fonts/Arial.ttf",
+            os.path.join(_BUNDLED_FONTS_DIR, "LiberationSerif-Regular.ttf"),
         ]
     )
     for p in candidates:
@@ -154,6 +161,8 @@ def normalize_template_key(raw_key: str) -> str:
     if k in OFFICIAL_BAPTISMAL_CERTIFICATE_TEMPLATES:
         return k
     ku = k.upper()
+    if "LANDSCAPE" in ku or "CERTIFICATION" in ku:
+        return "TEMPLATE_2027_CERTIFICATION_LANDSCAPE"
     return "TEMPLATE_2027_OFFICIAL_REGISTRY_PORTRAIT"
 
 
@@ -244,6 +253,7 @@ def _render_2027_certificate_pil_image(
 
     if t_key == "TEMPLATE_2027_CERTIFICATION_LANDSCAPE":
         # Template 2: Certification of Baptismal as of 2027 (A4 Landscape 2339 x 1654)
+        # Matches Certification of baptismal as of 2027 Example Template.pdf (Arial/Sans 71px centered white text)
         if os.path.exists(_BG_LANDSCAPE_PATH):
             im = Image.open(_BG_LANDSCAPE_PATH).convert("RGBA")
         else:
@@ -252,28 +262,82 @@ def _render_2027_certificate_pil_image(
         dr = ImageDraw.Draw(im)
 
         f_body = _load_sans(70, bold=False)
-        f_name = _load_sans(72 if len(child_name) <= 28 else 58, bold=False)
-        f_date_iss = _load_serif(24, bold=False)
+        name_upper = child_name.upper() if child_name else " "
+        name_sz = 70
+        f_name = _load_sans(name_sz, bold=False)
+        while name_sz > 42 and dr.textlength(name_upper, font=f_name) > (W - 360):
+            name_sz -= 2
+            f_name = _load_sans(name_sz, bold=False)
 
-        place_line = parish or "Caba, La Union"
-        if "LA UNION" not in place_line.upper() and "MANILA" not in place_line.upper() and "APAYAO" not in place_line.upper() and "ISABELA" not in place_line.upper():
-            place_line = f"{place_line}, La Union"
+        # Format baptism date cleanly like Example ("November 13, 1974")
+        disp_bap_date = str(date_bap or "").strip()
+        if disp_bap_date:
+            for _dfmt in ("%Y-%m-%d", "%m/%d/%Y", "%d/%m/%Y", "%B %d, %Y", "%b %d, %Y"):
+                try:
+                    _dt_b = datetime.strptime(disp_bap_date, _dfmt)
+                    disp_bap_date = f"{_dt_b.strftime('%B')} {_dt_b.day}, {_dt_b.year}"
+                    break
+                except Exception:
+                    pass
 
+        # Format Place / Parish cleanly like Example ("Caba, La Union")
+        _PARISH_LOCATION_MAP = {
+            "CABA": "Caba, La Union",
+            "LIPAY NORTE": "Lipay Norte, San Gabriel, La Union",
+            "POBLACION": "Poblacion, San Gabriel, La Union",
+            "MALANAS": "Malanas, Balaoan, La Union",
+            "DUPLAS": "Duplas, Sudipen, La Union",
+            "SANTIAGO": "Santiago, Bauang, La Union",
+            "MANILA": "Manila, Philippines",
+            "ANDABUEN": "Andabuen, Benito Soliven, Isabela",
+            "APAYAO": "Conner, Apayao",
+            "HONGKONG": "Hong Kong",
+        }
+        raw_place = _first_non_empty(rec, "Place of Baptism", "Parish")
+        place_line = ""
+        if raw_place:
+            rp_up = re.sub(r"\s+PARISH\s*$", "", raw_place.strip(), flags=re.IGNORECASE).strip().upper()
+            if "," in raw_place:
+                place_line = raw_place.strip()
+            elif rp_up in _PARISH_LOCATION_MAP:
+                place_line = _PARISH_LOCATION_MAP[rp_up]
+            else:
+                matched_loc = next((loc for k_loc, loc in _PARISH_LOCATION_MAP.items() if k_loc in rp_up), "")
+                place_line = matched_loc or f"{raw_place.strip().title()}, La Union"
+        else:
+            place_line = "Caba, La Union"
+
+        place_sz = 70
+        f_place = _load_sans(place_sz, bold=False)
+        while place_sz > 44 and dr.textlength(place_line, font=f_place) > (W - 360):
+            place_sz -= 2
+            f_place = _load_sans(place_sz, bold=False)
+
+        # Exact Y-centers measured from Certification of baptismal as of 2027 Example Template.pdf
         lines_white = [
-            ("This Certifies that", 452, f_body),
-            (child_name.upper() if child_name else " ", 550, f_name),
-            ("was baptised", 648, f_body),
-            ("on", 746, f_body),
-            (date_bap or " ", 844, f_body),
-            ("at", 942, f_body),
-            ("Church of the Temple of God", 1038, f_body),
-            (place_line, 1134, f_body),
+            ("This Certifies that", 460, f_body),
+            (name_upper, 558, f_name),
+            ("was baptised", 656, f_body),
+            ("on", 755, f_body),
+            (disp_bap_date or " ", 853, f_body),
+            ("at", 952, f_body),
+            ("Church of the Temple of God", 1048, f_body),
+            (place_line, 1144, f_place),
         ]
+        cx_text = W // 2 + 12  # Matches exact center alignment of the Example PDF
         for txt, cy, fnt in lines_white:
-            dr.text((W // 2, cy), txt, fill=(255, 255, 255, 255), font=fnt, anchor="mm")
+            dr.text((cx_text, cy), txt, fill=(255, 255, 255, 255), font=fnt, anchor="mm")
 
-        # Dynamic Date Issued right under Bishop/SH/Presiding Elder
-        dr.text((W // 2, int(H * 0.8365)), _format_issue_date_upper(issuance_date), fill=(18, 18, 18, 255), font=f_date_iss, anchor="mm")
+        # Dynamic Date Issued right under Bishop/SH/Presiding Elder (measured y=1390)
+        f_date_iss = _load_serif(25, bold=False)
+        dr.text((W // 2 + 8, 1390), _format_issue_date_upper(issuance_date), fill=(18, 18, 18, 255), font=f_date_iss, anchor="mm")
+
+        # Subtle official Certificate ID (COB-YYYYMMDD-0001) & Certified Issued by GAA in bottom corners
+        f_meta = _load_serif(22, bold=True)
+        cert_id_clean = str(certificate_id or "").strip()
+        if cert_id_clean:
+            dr.text((135, H - 72), f"Certificate ID: {cert_id_clean}", fill=(24, 34, 46, 255), font=f_meta, anchor="lm")
+        dr.text((W - 135, H - 72), OFFICIAL_CERTIFIED_ISSUED_BY, fill=(24, 34, 46, 255), font=f_meta, anchor="rm")
         return im.convert("RGB")
 
     # Template 1: Official Sacramental Baptismal Registry as of 2027 (A4 Portrait 1654 x 2339)
