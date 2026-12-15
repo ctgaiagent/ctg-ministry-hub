@@ -43,6 +43,7 @@ from templates.baptismal_certificate import (
     OFFICIAL_BAPTISMAL_CERTIFICATE_TEMPLATES,
     build_official_baptismal_certificate_excel_template_bytes,
     render_baptismal_certificate_html_preview,
+    render_baptismal_certificate_image_bytes,
     render_baptismal_certificate_pdf,
     render_blank_baptismal_template_pdf,
 )
@@ -247,34 +248,62 @@ def _safe_bap_slug(raw_val: Any, fallback: str = "CERT") -> str:
     return cleaned[:64] if cleaned else fallback
 
 
-def _render_printable_certificate_or_image_modal(pdf_bytes: bytes = b"", image_bytes: bytes = b"", title: str = "CTG Baptismal Print") -> None:
-    """Renders an inline PDF/Image viewer with a 1-click browser Print dialog button."""
-    if pdf_bytes:
+def _render_printable_certificate_or_image_modal(
+    pdf_bytes: bytes = b"",
+    image_bytes: bytes = b"",
+    title: str = "CTG Baptismal Print",
+    button_only: bool = False,
+) -> None:
+    """Renders a 1-click A4 browser Print button (plus optional inline PDF viewer) that prints cleanly in Chrome/Safari/Edge."""
+    safe_t = escape_html_text(title)
+    if image_bytes:
+        b64_img = base64.b64encode(image_bytes).decode("ascii")
+        print_html_doc = (
+            "<!DOCTYPE html><html><head><title>"
+            + safe_t
+            + "</title><style>"
+            "@page{size:A4 portrait;margin:0;}"
+            "html,body{margin:0;padding:0;background:#fff;}"
+            "img{width:210mm;max-width:100%;height:auto;display:block;margin:0 auto;}"
+            "@media print{html,body{width:210mm;height:297mm;overflow:hidden;}img{width:210mm;height:297mm;object-fit:contain;}}"
+            "</style></head><body>"
+            "<img src='data:image/jpeg;base64,"
+            + b64_img
+            + "' onload='setTimeout(function(){window.focus();window.print();},250);'/>"
+            "</body></html>"
+        )
+        b64_doc = base64.b64encode(print_html_doc.encode("utf-8")).decode("ascii")
+        btn_label = f"🖨️ Print Baptismal Certificate Now — A4 ({safe_t})" if pdf_bytes or button_only else f"🖨️ Print Scanned Book Page Now ({safe_t})"
+        components.html(
+            f"""
+            <div style="margin:4px 0 8px 0;">
+                <button onclick="const w=window.open('','_blank');if(w){{w.document.open();w.document.write(atob('{b64_doc}'));w.document.close();}}else{{alert('Please allow pop-ups in your browser to print the certificate.');}}"
+                        style="width:100%;background:#1D4ED8;color:#FFFFFF;border:1px solid #3B82F6;padding:10px 18px;border-radius:8px;font-size:14px;font-weight:700;cursor:pointer;">
+                    {btn_label}
+                </button>
+            </div>
+            """,
+            height=58,
+        )
+        if pdf_bytes and not button_only:
+            b64_pdf = base64.b64encode(pdf_bytes).decode("ascii")
+            components.html(
+                f'<iframe src="data:application/pdf;base64,{b64_pdf}" width="100%" height="560" style="border:1px solid #334155;border-radius:8px;"></iframe>',
+                height=575,
+            )
+    elif pdf_bytes:
         b64_pdf = base64.b64encode(pdf_bytes).decode("ascii")
         components.html(
             f"""
             <div style="margin-bottom:8px;">
-                <button onclick="const w=window.open('');w.document.write('<iframe src=\'data:application/pdf;base64,{b64_pdf}\' style=\'width:100%;height:100vh;border:none;\'></iframe>');setTimeout(()=>w.print(),700);"
-                        style="background:#0F2C59;color:#FFFFFF;border:2px solid #D4AF37;padding:8px 18px;border-radius:8px;font-weight:700;cursor:pointer;">
-                    🖨️ Print Official Certificate Now ({escape_html_text(title)})
+                <button onclick="const w=window.open('','_blank');if(w){{w.document.write('<iframe src=\'data:application/pdf;base64,{b64_pdf}\' style=\'width:100%;height:100vh;border:none;\'></iframe>');setTimeout(()=>w.print(),700);}}"
+                        style="width:100%;background:#1D4ED8;color:#FFFFFF;border:1px solid #3B82F6;padding:10px 18px;border-radius:8px;font-size:14px;font-weight:700;cursor:pointer;">
+                    🖨️ Print Official Certificate Now ({safe_t})
                 </button>
             </div>
-            <iframe src="data:application/pdf;base64,{b64_pdf}" width="100%" height="580" style="border:1px solid #CBD5E1;border-radius:8px;"></iframe>
+            <iframe src="data:application/pdf;base64,{b64_pdf}" width="100%" height="580" style="border:1px solid #334155;border-radius:8px;"></iframe>
             """,
-            height=640,
-        )
-    elif image_bytes:
-        b64_img = base64.b64encode(image_bytes).decode("ascii")
-        components.html(
-            f"""
-            <div style="margin-bottom:8px;">
-                <button onclick="const w=window.open('');w.document.write('<img src=\'data:image/jpeg;base64,{b64_img}\' style=\'max-width:100%;\'/>');setTimeout(()=>w.print(),400);"
-                        style="background:#0F2C59;color:#FFFFFF;border:2px solid #D4AF37;padding:8px 18px;border-radius:8px;font-weight:700;cursor:pointer;">
-                    🖨️ Print Scanned Book Page Now ({escape_html_text(title)})
-                </button>
-            </div>
-            """,
-            height=55,
+            height=645,
         )
 
 
@@ -490,13 +519,19 @@ def _render_parish_leader_admin_dashboard(
                 key="dl_p_blank_new_bap_tpl_pdf",
             )
 
+        if st.session_state.get("_p_clear_form_notice"):
+            st.success(st.session_state.pop("_p_clear_form_notice"))
+        _p_up_rev = int(st.session_state.get("_p_reg_up_rev", 0) or 0)
         _render_ai_new_baptism_auto_encoder("p_reg", default_parish=assigned_parish)
+        if st.button("🧹 Clear Form / Bagong I-e-encode (Burahin Lahat ng Naka-type)", use_container_width=True, key="btn_p_clear_bap_form_top"):
+            _queue_clear_baptism_encoding_form("p_reg")
         with st.form("parish_new_baptism_form"):
             payload = _render_pdf_order_baptism_encoding_fields("p_reg", locked_parish=assigned_parish)
             up_imgs = st.file_uploader(
                 "📸 I-upload ang Baptismal Image(s) o File(s) (Ipapasa sa Master Admin para I-review at I-approve — JPG, PNG, WEBP, PDF):",
                 type=["jpg", "jpeg", "png", "webp", "pdf"],
                 accept_multiple_files=True,
+                key=f"p_reg_up_imgs_{_p_up_rev}",
             )
             if up_imgs:
                 st.caption("✨ *Auto-Image Fixer Aktibo: Awtomatikong inaayos ang rotation, linaw, at sukat bago ipasa sa Master Admin.*")
@@ -505,7 +540,7 @@ def _render_parish_leader_admin_dashboard(
                 _p_form_sig_up = st.file_uploader(
                     "✍️ Signature Image para sa Template (Optional — PNG/JPG):",
                     type=["png", "jpg", "jpeg"],
-                    key="p_form_sig_img_up",
+                    key=f"p_form_sig_img_up_{_p_up_rev}",
                 )
             with _pfs2:
                 _p_form_sig_txt = st.text_input(
@@ -589,7 +624,7 @@ def _render_parish_leader_admin_dashboard(
                 with st.expander(f"📜 Live Baptismal Certificate Preview sa Napiling Template ({prev_rec_p.get('Name of the Child') or prev_rid_p})", expanded=True):
                     _psig_c1, _psig_c2 = st.columns(2)
                     with _psig_c1:
-                        _p_sig_up = st.file_uploader("✍️ Mag-upload ng Signature Image (PNG/JPG — Auto-ilagay sa A4 Certificate):", type=["png", "jpg", "jpeg"], key="p_bap_sig_img_up")
+                        _p_sig_up = st.file_uploader("✍️ Mag-upload ng Signature Image (PNG/JPG — Auto-ilagay sa A4 Certificate):", type=["png", "jpg", "jpeg"], key=f"p_bap_sig_img_up_{_p_up_rev}")
                     with _psig_c2:
                         _p_sig_txt = st.text_input("✍️ O I-type ang Signature Name (Calligraphic):", value=str(prev_rec_p.get("Cura Parocco") or "T. T. Abaquita"), key="p_bap_sig_txt_in")
                     _p_sig_bytes = _p_sig_up.getvalue() if _p_sig_up is not None else b""
@@ -614,15 +649,41 @@ def _render_parish_leader_admin_dashboard(
                         signature_image_bytes=_p_sig_bytes,
                         signature_text=_p_sig_txt,
                     )
-                    if isinstance(pv_pdf_b, (bytes, bytearray)) and len(pv_pdf_b) > 0:
-                        st.download_button(
-                            "⬇️ Download Populated Certificate Preview (PDF)",
-                            data=bytes(pv_pdf_b),
-                            file_name=f"Baptismal_Certificate_{safe_p_rid}.pdf",
-                            mime="application/pdf",
-                            use_container_width=True,
-                            key=f"dl_p_prev_new_bap_pdf_{safe_p_rid}",
+                    pv_img_b = render_baptismal_certificate_image_bytes(
+                        record=prev_rec_p,
+                        certificate_id=f"PREVIEW-{safe_p_rid}",
+                        issuance_date=today_str_p,
+                        orientation=sel_p_new_orient,
+                        template_key=sel_p_new_tpl,
+                        signature_image_bytes=_p_sig_bytes,
+                        signature_text=_p_sig_txt,
+                    )
+                    if isinstance(pv_img_b, (bytes, bytearray)) and len(pv_img_b) > 0:
+                        _render_printable_certificate_or_image_modal(
+                            pdf_bytes=bytes(pv_pdf_b) if isinstance(pv_pdf_b, (bytes, bytearray)) else b"",
+                            image_bytes=bytes(pv_img_b),
+                            title=str(prev_rec_p.get("Name of the Child") or safe_p_rid),
+                            button_only=True,
                         )
+                    p_act1, p_act2 = st.columns(2)
+                    with p_act1:
+                        if isinstance(pv_pdf_b, (bytes, bytearray)) and len(pv_pdf_b) > 0:
+                            st.download_button(
+                                "⬇️ Download Populated Certificate (PDF)",
+                                data=bytes(pv_pdf_b),
+                                file_name=f"Baptismal_Certificate_{safe_p_rid}.pdf",
+                                mime="application/pdf",
+                                type="primary",
+                                use_container_width=True,
+                                key=f"dl_p_prev_new_bap_pdf_{safe_p_rid}",
+                            )
+                    with p_act2:
+                        if st.button(
+                            "🧹 Clear & Mag-encode ng Susunod na Nabinyagan",
+                            use_container_width=True,
+                            key=f"btn_p_prev_clear_next_{safe_p_rid}",
+                        ):
+                            _queue_clear_baptism_encoding_form("p_reg")
             except Exception as _p_prev_ex:
                 st.error(f"⚠️ Certificate preview error: {redact_sensitive_text(_p_prev_ex)}")
 
@@ -1133,7 +1194,7 @@ def _render_ai_new_baptism_auto_encoder(prefix_key: str, default_parish: str = "
             up_photo = st.file_uploader(
                 "📷 O mag-upload ng photo/scan/PDF ng Baptism Form:",
                 type=["jpg", "jpeg", "png", "webp", "pdf"],
-                key=f"{prefix_key}_ai_photo",
+                key=f"{prefix_key}_ai_photo_{int(st.session_state.get(f'_{prefix_key}_up_rev', 0) or 0)}",
             )
             try:
                 from camera_prompts import get_prompt as _get_cam_prompt
@@ -1179,8 +1240,41 @@ def _render_ai_new_baptism_auto_encoder(prefix_key: str, default_parish: str = "
                 st.rerun()
 
 
+
+def _queue_clear_baptism_encoding_form(prefix_key: str) -> None:
+    """Schedules a safe pre-widget reset of all Baptismal encoding fields, uploads, signatures, and live preview."""
+    st.session_state["_bap_pending_clear_prefix"] = str(prefix_key or "").strip()
+    st.rerun()
+
+
+def _apply_pending_clear_baptism_encoding_form() -> None:
+    """Applies any queued Clear Form action BEFORE widgets are instantiated (zero StreamlitAPIException)."""
+    pending_pfx = str(st.session_state.pop("_bap_pending_clear_prefix", "") or "").strip()
+    if not pending_pfx:
+        return
+    # Clear all text/select fields belonging to this encoding form prefix
+    for k_st in list(st.session_state.keys()):
+        if str(k_st).startswith(f"{pending_pfx}_"):
+            st.session_state.pop(k_st, None)
+    # Bump uploader revision so st.file_uploader widgets reset completely to empty
+    rev_k = f"_{pending_pfx}_up_rev"
+    st.session_state[rev_k] = int(st.session_state.get(rev_k, 0) or 0) + 1
+    if pending_pfx == "p_reg":
+        st.session_state.pop("_p_new_bap_live_preview_payload", None)
+        st.session_state.pop("_p_last_submit_notice", None)
+        for sk in ("p_form_sig_txt_in", "p_bap_sig_txt_in"):
+            st.session_state.pop(sk, None)
+        st.session_state["_p_clear_form_notice"] = "✅ Na-clear na ang lahat ng na-encode! Handa na para sa susunod na bagong nabinyagan."
+    else:
+        st.session_state.pop("_m_new_bap_preview_payload", None)
+        for sk in ("m_form_sig_txt_in", "m_bap_sig_txt_in"):
+            st.session_state.pop(sk, None)
+        st.session_state["_m_clear_form_notice"] = "✅ Na-clear na ang lahat ng na-encode! Handa na para sa susunod na bagong nabinyagan."
+
+
 def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
     """Renders the complete Baptismal Records & Certification System."""
+    _apply_pending_clear_baptism_encoding_form()
     if not st.session_state.get("_bap_fix30_preview_cleared"):
         st.session_state.pop("_m_new_bap_preview_payload", None)
         st.session_state.pop("_p_new_bap_live_preview_payload", None)
@@ -2054,10 +2148,20 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
                 key="dl_m_new_blank_tpl_xlsx",
             )
 
+        if st.session_state.get("_m_clear_form_notice"):
+            st.success(st.session_state.pop("_m_clear_form_notice"))
+        _m_up_rev = int(st.session_state.get("_reg_f_up_rev", 0) or 0)
         _render_ai_new_baptism_auto_encoder("reg_f")
+        if st.button("🧹 Clear Form / Bagong I-e-encode (Burahin Lahat ng Naka-type)", use_container_width=True, key="btn_m_clear_bap_form_top"):
+            _queue_clear_baptism_encoding_form("reg_f")
         with st.form("new_baptism_reg_form"):
             payload = _render_pdf_order_baptism_encoding_fields("reg_f", locked_parish=None)
-            up_imgs = st.file_uploader("📸 Upload Baptismal Images (Auto-name kasunod ng BC_120261123_174501_0019 → 0020.JPG+ & Diretso Save sa Google Drive → BOOK 9):", type=["jpg", "jpeg", "png", "webp", "pdf"], accept_multiple_files=True)
+            up_imgs = st.file_uploader(
+                "📸 Upload Baptismal Images (Auto-name kasunod ng BC_120261123_174501_0019 → 0020.JPG+ & Diretso Save sa Google Drive → BOOK 9):",
+                type=["jpg", "jpeg", "png", "webp", "pdf"],
+                accept_multiple_files=True,
+                key=f"reg_f_up_imgs_{_m_up_rev}",
+            )
             if up_imgs:
                 st.caption("✨ *Auto-Image Fixer Aktibo: Awtomatikong inaayos ang rotation, linaw, at sukat bago i-upload sa Google Drive.*")
             _mfs1, _mfs2 = st.columns(2)
@@ -2065,7 +2169,7 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
                 _m_form_sig_up = st.file_uploader(
                     "✍️ Signature Image para sa Template (Optional — PNG/JPG):",
                     type=["png", "jpg", "jpeg"],
-                    key="m_form_sig_img_up",
+                    key=f"m_form_sig_img_up_{_m_up_rev}",
                 )
             with _mfs2:
                 _m_form_sig_txt = st.text_input(
@@ -2211,7 +2315,7 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
                 st.markdown(f"#### 📜 Live Baptismal Certificate Preview (`{m_prev_rec.get('Name of the Child') or m_prev_rid}`)")
                 _msig_c1, _msig_c2 = st.columns(2)
                 with _msig_c1:
-                    _m_sig_up = st.file_uploader("✍️ Mag-upload ng Signature Image (PNG/JPG — Auto-ilagay sa A4 Certificate):", type=["png", "jpg", "jpeg"], key="m_bap_sig_img_up")
+                    _m_sig_up = st.file_uploader("✍️ Mag-upload ng Signature Image (PNG/JPG — Auto-ilagay sa A4 Certificate):", type=["png", "jpg", "jpeg"], key=f"m_bap_sig_img_up_{_m_up_rev}")
                 with _msig_c2:
                     _m_sig_txt = st.text_input("✍️ O I-type ang Signature Name (Calligraphic):", value=str(m_prev_rec.get("Cura Parocco") or "T. T. Abaquita"), key="m_bap_sig_txt_in")
                 _m_sig_bytes = _m_sig_up.getvalue() if _m_sig_up is not None else b""
@@ -2268,8 +2372,28 @@ def render_baptismal_portal(embedded_in_hub: bool = False) -> None:
                             use_container_width=True,
                             key=f"dl_m_new_bap_cert_xlsx_{safe_m_cid}",
                         )
-                if m_pdf_bytes:
-                    _render_printable_certificate_or_image_modal(pdf_bytes=m_pdf_bytes, title=m_cid)
+                m_img_bytes = render_baptismal_certificate_image_bytes(
+                    record=m_prev_rec,
+                    certificate_id=m_cid,
+                    issuance_date=m_idate,
+                    orientation=sel_m_new_orient,
+                    template_key=sel_m_new_tpl,
+                    signature_image_bytes=_m_sig_bytes,
+                    signature_text=_m_sig_txt,
+                )
+                if m_img_bytes or m_pdf_bytes:
+                    _render_printable_certificate_or_image_modal(
+                        pdf_bytes=m_pdf_bytes,
+                        image_bytes=bytes(m_img_bytes) if isinstance(m_img_bytes, (bytes, bytearray)) else b"",
+                        title=str(m_prev_rec.get("Name of the Child") or m_cid),
+                        button_only=True,
+                    )
+                if st.button(
+                    "🧹 Clear & Mag-encode ng Susunod na Nabinyagan",
+                    use_container_width=True,
+                    key=f"btn_m_prev_clear_next_{safe_m_cid}",
+                ):
+                    _queue_clear_baptism_encoding_form("reg_f")
             except Exception as _m_prev_ex:
                 st.error(f"⚠️ Certificate preview/download error: {redact_sensitive_text(_m_prev_ex)}")
 

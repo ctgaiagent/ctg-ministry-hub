@@ -308,14 +308,14 @@ def _render_2027_certificate_pil_image(
             fnt = _load_serif(cur_sz, bold=False)
         dr.text((x, line_y - lift_px), txt, fill=dark, font=fnt, anchor="ls")
 
-    _draw_on_line(x_val, 694, date_bap.upper())
-    _draw_on_line(x_val, 768, child_name.upper())
-    _draw_on_line(x_val, 842, date_birth.upper())
-    _draw_on_line(x_val, 916, place_birth.upper(), max_chars=46, med_chars=36)
+    _draw_on_line(x_val, 693, date_bap.upper())
+    _draw_on_line(x_val, 767, child_name.upper())
+    _draw_on_line(x_val, 841, date_birth.upper())
+    _draw_on_line(x_val, 915, place_birth.upper(), max_chars=46, med_chars=36)
     _draw_on_line(x_val, 990, filiation.upper(), max_chars=18, med_chars=13, max_x=845)
     _draw_on_line(1180, 990, nationality.upper(), max_chars=16, med_chars=12)
-    _draw_on_line(x_val, 1064, father.upper())
-    _draw_on_line(x_val, 1138, mother.upper())
+    _draw_on_line(x_val, 1063, father.upper())
+    _draw_on_line(x_val, 1137, mother.upper())
     _draw_on_line(x_val, 1212, residence.upper(), max_chars=46, med_chars=36)
     _draw_on_line(672, 1286, pat_gp.upper(), max_chars=42, med_chars=32)
     _draw_on_line(672, 1360, mat_gp.upper(), max_chars=42, med_chars=32)
@@ -431,6 +431,35 @@ def render_baptismal_certificate_pdf(
     )
     buf = io.BytesIO()
     img.save(buf, format="PDF", resolution=200.0)
+    return buf.getvalue()
+
+
+
+
+def render_baptismal_certificate_image_bytes(
+    record: Dict[str, Any],
+    certificate_id: str,
+    issuance_date: str,
+    orientation: str = "portrait",
+    template_key: str = "TEMPLATE_2027_OFFICIAL_REGISTRY_PORTRAIT",
+    parish_priest_override: str = "",
+    signature_image_bytes: Optional[bytes] = None,
+    signature_text: str = "",
+    jpeg_quality: int = 94,
+) -> bytes:
+    """Renders the populated 2027 Baptismal Certificate as high-res print-ready A4 JPEG bytes."""
+    _ = orientation
+    pil_im = _render_2027_certificate_pil_image(
+        record=record,
+        certificate_id=certificate_id,
+        issuance_date=issuance_date,
+        template_key=template_key,
+        parish_priest_override=parish_priest_override,
+        signature_image_bytes=signature_image_bytes,
+        signature_text=signature_text,
+    )
+    buf = io.BytesIO()
+    pil_im.save(buf, format="JPEG", quality=jpeg_quality, optimize=True)
     return buf.getvalue()
 
 
