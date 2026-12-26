@@ -1,5 +1,15 @@
+[server]
+headless = true
+fileWatcherType = "none"
+maxUploadSize = 200
+enableXsrfProtection = true
+
+[browser]
+gatherUsageStats = false
+
 [runner]
 magicEnabled = false
+fastReruns = true
 
 [theme]
 base = "dark"

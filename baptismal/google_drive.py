@@ -26,7 +26,12 @@ import io
 import os
 import json
 import sys
+import threading
 import time
+
+_BAP_THREAD_LOCAL = threading.local()
+_BAP_VAULT_INIT_LOCK = threading.Lock()
+_BAP_VAULT_INIT_DONE = False
 from typing import Any, Callable, Dict, List, Optional
 
 from .config import (
@@ -76,19 +81,23 @@ class GoogleDriveManager:
         # 1. Main CTG Ministry Hub candidate services (includes Cloud Vault Drive token from Master Excel)
         hub_mod = self._get_hub_app_module()
         if hub_mod is not None:
-            try:
-                # Ensure vault token is extracted if Master Census Excel exists on disk
-                if hasattr(hub_mod, "_extract_vault_token_from_excel_bytes"):
-                    for xl_cand in ("CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx", "CTG_HEADS_TOTAL_UPDATED FIXED.xlsx"):
-                        if os.path.exists(xl_cand):
-                            try:
-                                with open(xl_cand, "rb") as xf:
-                                    hub_mod._extract_vault_token_from_excel_bytes(xf.read())
-                                break
-                            except Exception:
-                                pass
-            except Exception:
-                pass
+            global _BAP_VAULT_INIT_DONE
+            if not _BAP_VAULT_INIT_DONE:
+                with _BAP_VAULT_INIT_LOCK:
+                    if not _BAP_VAULT_INIT_DONE:
+                        try:
+                            if hasattr(hub_mod, "_extract_vault_token_from_excel_bytes"):
+                                for xl_cand in ("CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx", "CTG_HEADS_TOTAL_UPDATED FIXED.xlsx"):
+                                    if os.path.exists(xl_cand):
+                                        try:
+                                            with open(xl_cand, "rb") as xf:
+                                                hub_mod._extract_vault_token_from_excel_bytes(xf.read())
+                                            break
+                                        except Exception:
+                                            pass
+                        except Exception:
+                            pass
+                        _BAP_VAULT_INIT_DONE = True
             try:
                 hub_svcs = hub_mod.get_all_candidate_google_drive_services() or []
                 for s in hub_svcs:
@@ -106,9 +115,17 @@ class GoogleDriveManager:
                 from googleapiclient.discovery import build  # type: ignore
 
                 sa_info = sa_raw if isinstance(sa_raw, dict) else json.loads(str(sa_raw))
-                creds = service_account.Credentials.from_service_account_info(sa_info, scopes=self.DRIVE_SCOPES)
-                svc_sa = build("drive", "v3", credentials=creds, cache_discovery=False)
-                svc_sa._ctg_rt_token = "SERVICE_ACCOUNT"
+                _tl_cache = getattr(_BAP_THREAD_LOCAL, "svc_cache", None)
+                if _tl_cache is None:
+                    _tl_cache = {}
+                    _BAP_THREAD_LOCAL.svc_cache = _tl_cache
+                _sa_key = ("SA", str(sa_info.get("client_email", "")), str(sa_info.get("private_key_id", "")))
+                svc_sa = _tl_cache.get(_sa_key)
+                if svc_sa is None:
+                    creds = service_account.Credentials.from_service_account_info(sa_info, scopes=self.DRIVE_SCOPES)
+                    svc_sa = build("drive", "v3", credentials=creds, cache_discovery=False)
+                    svc_sa._ctg_rt_token = "SERVICE_ACCOUNT"
+                    _tl_cache[_sa_key] = svc_sa
                 candidates.append(svc_sa)
             except Exception:
                 pass
@@ -122,15 +139,23 @@ class GoogleDriveManager:
                 from google.oauth2.credentials import Credentials  # type: ignore
                 from googleapiclient.discovery import build  # type: ignore
 
-                creds = Credentials(
-                    token=None,
-                    refresh_token=rt,
-                    token_uri="https://oauth2.googleapis.com/token",
-                    client_id=cid,
-                    client_secret=csec,
-                )
-                svc_oauth = build("drive", "v3", credentials=creds, cache_discovery=False)
-                svc_oauth._ctg_rt_token = rt
+                _tl_cache = getattr(_BAP_THREAD_LOCAL, "svc_cache", None)
+                if _tl_cache is None:
+                    _tl_cache = {}
+                    _BAP_THREAD_LOCAL.svc_cache = _tl_cache
+                _oa_key = ("OA", cid, csec, rt)
+                svc_oauth = _tl_cache.get(_oa_key)
+                if svc_oauth is None:
+                    creds = Credentials(
+                        token=None,
+                        refresh_token=rt,
+                        token_uri="https://oauth2.googleapis.com/token",
+                        client_id=cid,
+                        client_secret=csec,
+                    )
+                    svc_oauth = build("drive", "v3", credentials=creds, cache_discovery=False)
+                    svc_oauth._ctg_rt_token = rt
+                    _tl_cache[_oa_key] = svc_oauth
                 candidates.append(svc_oauth)
             except Exception:
                 pass

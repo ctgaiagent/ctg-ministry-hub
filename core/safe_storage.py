@@ -99,3 +99,29 @@ def clear_storage_caches() -> None:
     with _STORAGE_LOCK:
         _JSON_MEMO.clear()
         _TEXT_MEMO.clear()
+
+
+def atomic_write_bytes(path: str, payload: bytes) -> bool:
+    """Atomically writes raw bytes via same-directory temp file + os.replace() under _STORAGE_LOCK."""
+    if not path:
+        return False
+    abs_path = os.path.abspath(path)
+    parent_dir = os.path.dirname(abs_path) or "."
+    os.makedirs(parent_dir, exist_ok=True)
+    with _STORAGE_LOCK:
+        tmp_path = ""
+        try:
+            fd, tmp_path = tempfile.mkstemp(prefix=".ctg_bin_", suffix=".tmp", dir=parent_dir)
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(payload)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_path, abs_path)
+            return True
+        except Exception:
+            if tmp_path and os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except Exception:
+                    pass
+            return False

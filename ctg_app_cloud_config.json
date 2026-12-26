@@ -1,9 +1,10 @@
 {
   "SAVED_PERFORMANCE_REPORTS": {},
   "_v37_rev35_parish_operations_reset_done": true,
-  "_outreach_auto_pull_paused_after_reset": true,
+  "_outreach_auto_pull_paused_after_reset": false,
   "_v37_rev37_parish_operations_reset_done": true,
   "_v37_rev38_parish_operations_reset_done": true,
   "_v37_rev39_outreach_sigs_restored": true,
-  "_v37_rev40_parish_operations_and_notifications_reset_done": true
+  "_v37_rev40_parish_operations_and_notifications_reset_done": true,
+  "_v37_fix49_final_clean_ready": true
 }

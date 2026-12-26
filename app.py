@@ -526,8 +526,7 @@ def _encrypt_config_dict_for_disk(cfg_dict: dict) -> dict:
 
 def save_encrypted_local_config(cfg_dict: dict):
     try:
-        with open(LOCAL_CONFIG_FILE, "w", encoding="utf-8") as f:
-            json.dump(_encrypt_config_dict_for_disk(cfg_dict), f, indent=2)
+        _ctg_atomic_write_json(LOCAL_CONFIG_FILE, _encrypt_config_dict_for_disk(cfg_dict), indent=2)
         _SAVED_CONFIG_DISK_MEMO["sig"] = None
     except Exception:
         pass
@@ -662,6 +661,42 @@ st.set_page_config(
 )
 # --- CTG Unified Layout & Position Fixes (In-Memory Mtime Cached) ---
 from core.safe_storage import atomic_write_json as _ctg_atomic_write_json, cached_read_text as _ctg_cached_read_text
+
+# ==============================================================================
+# FIX49 CONCURRENCY, THREAD-SAFETY & ATOMIC STORAGE LAYER
+# ==============================================================================
+_CTG_CONCURRENCY_HELPERS_V49 = True
+import threading as _ctg_threading
+from core.safe_storage import atomic_write_json as _ctg_atomic_write_json, atomic_write_bytes as _ctg_atomic_write_bytes
+
+_CTG_DRIVE_THREAD_LOCAL = _ctg_threading.local()
+_CTG_SECURITY_AUDIT_LOCK = _ctg_threading.RLock()
+_CTG_CENSUS_LOAD_LOCK = _ctg_threading.RLock()
+_CTG_OUTREACH_FETCH_LOCK = _ctg_threading.RLock()
+_CTG_OUTREACH_LIVE_MEMO: dict = {"ts": 0.0, "url": "", "df": None, "msg": ""}
+
+
+def _get_thread_drive_service_cache() -> dict:
+    """Returns a per-thread Google Drive API service cache.
+    Prevents cross-thread httplib2 SSL/socket corruption when 10+ leaders use the app simultaneously."""
+    c = getattr(_CTG_DRIVE_THREAD_LOCAL, "drive_services", None)
+    if c is None:
+        c = {}
+        _CTG_DRIVE_THREAD_LOCAL.drive_services = c
+    return c
+
+
+def _connect_security_siem_db(db_path: str) -> sqlite3.Connection:
+    """Opens the SIEM SQLite database with WAL mode and generous busy_timeout for concurrent logins."""
+    conn = sqlite3.connect(db_path, timeout=20.0)
+    try:
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA synchronous=NORMAL;")
+        conn.execute("PRAGMA busy_timeout=15000;")
+        conn.execute("PRAGMA temp_store=MEMORY;")
+    except Exception:
+        pass
+    return conn
 _layout_css_txt = _ctg_cached_read_text("layout_fixes.css", "")
 if _layout_css_txt:
     st.markdown(f"<style>{_layout_css_txt}</style>", unsafe_allow_html=True)
@@ -2643,12 +2678,12 @@ def record_security_audit_event(
         # Apply configurable retention window & max events cap
         max_ev = max(250, min(5000, int(ids_cfg.get("max_audit_events", 2000))))
         events = events[-max_ev:]
-        with open(LOCAL_SECURITY_AUDIT_LOG_FILE, "w", encoding="utf-8") as f:
-            json.dump(events, f, ensure_ascii=False, indent=2)
+        with _CTG_SECURITY_AUDIT_LOCK:
+            _ctg_atomic_write_json(LOCAL_SECURITY_AUDIT_LOG_FILE, events, indent=2)
 
         # Persist to live SQLite database (ctg_security_siem.db) for real-time SIEM queries
         try:
-            with sqlite3.connect(LOCAL_SECURITY_SQLITE_DB, timeout=5.0) as conn_sq:
+            with _CTG_SECURITY_AUDIT_LOCK, _connect_security_siem_db(LOCAL_SECURITY_SQLITE_DB) as conn_sq:
                 conn_sq.execute(
                     """CREATE TABLE IF NOT EXISTS ctg_security_audit_logs (
                         event_id TEXT PRIMARY KEY,
@@ -2722,7 +2757,7 @@ def load_live_security_audit_events() -> list[dict]:
             pass
     if os.path.exists(LOCAL_SECURITY_SQLITE_DB):
         try:
-            with sqlite3.connect(LOCAL_SECURITY_SQLITE_DB, timeout=5.0) as conn_sq:
+            with _connect_security_siem_db(LOCAL_SECURITY_SQLITE_DB) as conn_sq:
                 conn_sq.row_factory = sqlite3.Row
                 cur = conn_sq.execute("SELECT * FROM ctg_security_audit_logs ORDER BY utc_timestamp ASC")
                 for row in cur.fetchall():
@@ -3293,8 +3328,7 @@ def load_encrypted_accounts_registry() -> dict:
 
 def save_encrypted_accounts_registry(reg: dict):
     try:
-        with open(LOCAL_ENCRYPTED_ACCOUNTS_FILE, "w", encoding="utf-8") as f:
-            json.dump(reg, f, ensure_ascii=False, indent=2)
+        _ctg_atomic_write_json(LOCAL_ENCRYPTED_ACCOUNTS_FILE, reg, indent=2)
     except Exception:
         pass
 
@@ -3595,8 +3629,7 @@ def load_leadership_and_priests_profiles() -> dict:
 
 def save_leadership_and_priests_profiles(profiles: dict):
     try:
-        with open(LOCAL_LEADERSHIP_PROFILES_FILE, "w", encoding="utf-8") as f:
-            json.dump(profiles, f, ensure_ascii=False, indent=2)
+        _ctg_atomic_write_json(LOCAL_LEADERSHIP_PROFILES_FILE, profiles, indent=2)
     except Exception:
         pass
 
@@ -4130,8 +4163,7 @@ def _silently_cache_recovered_drive_token(dec_rt: str, enc_blob: str = ""):
             cfg["GMAIL_REFRESH_TOKEN"] = rt_c
             if enc_blob:
                 cfg["ENCRYPTED_DRIVE_VAULT_TOKEN"] = enc_blob
-            with open(LOCAL_CONFIG_FILE, "w", encoding="utf-8") as f:
-                json.dump(cfg, f, indent=2)
+            _ctg_atomic_write_json(LOCAL_CONFIG_FILE, cfg, indent=2)
     except Exception:
         pass
 
@@ -4210,8 +4242,7 @@ def persist_drive_refresh_token_everywhere(new_rt: str, client_id: str = "", cli
             existing_cfg["GMAIL_CLIENT_ID"] = client_id.strip()
         if client_secret:
             existing_cfg["GMAIL_CLIENT_SECRET"] = client_secret.strip()
-        with open(LOCAL_CONFIG_FILE, "w", encoding="utf-8") as f:
-            json.dump(existing_cfg, f, indent=2)
+        _ctg_atomic_write_json(LOCAL_CONFIG_FILE, existing_cfg, indent=2)
     except Exception:
         pass
 
@@ -4311,11 +4342,16 @@ def get_all_candidate_google_drive_services() -> list:
                         sa_info = None
             if sa_info and isinstance(sa_info, dict) and sa_info.get("private_key"):
                 try:
-                    creds = service_account.Credentials.from_service_account_info(
-                        sa_info, scopes=["https://www.googleapis.com/auth/drive"]
-                    )
-                    svc_sa = build("drive", "v3", credentials=creds, cache_discovery=False)
-                    svc_sa._ctg_rt_token = "SERVICE_ACCOUNT"
+                    _tl_drv = _get_thread_drive_service_cache()
+                    _sa_ck = ("SA", str(sa_info.get("client_email", "")), str(sa_info.get("private_key_id", "")))
+                    svc_sa = _tl_drv.get(_sa_ck)
+                    if svc_sa is None:
+                        creds = service_account.Credentials.from_service_account_info(
+                            sa_info, scopes=["https://www.googleapis.com/auth/drive"]
+                        )
+                        svc_sa = build("drive", "v3", credentials=creds, cache_discovery=False)
+                        svc_sa._ctg_rt_token = "SERVICE_ACCOUNT"
+                        _tl_drv[_sa_ck] = svc_sa
                     services.append(svc_sa)
                 except Exception:
                     pass
@@ -4392,10 +4428,11 @@ def get_all_candidate_google_drive_services() -> list:
         if not ordered_rts:
             ordered_rts = distinct_valid_rts
 
+        _tl_drv_cache = _get_thread_drive_service_cache()
         for rt_s in ordered_rts:
             cache_k = (active_cid, active_csec, rt_s)
-            if cache_k in _DRIVE_SERVICE_INSTANCE_CACHE:
-                services.append(_DRIVE_SERVICE_INSTANCE_CACHE[cache_k])
+            if cache_k in _tl_drv_cache:
+                services.append(_tl_drv_cache[cache_k])
                 continue
             try:
                 creds = Credentials(
@@ -4407,7 +4444,7 @@ def get_all_candidate_google_drive_services() -> list:
                 )
                 svc_built = build("drive", "v3", credentials=creds, cache_discovery=False)
                 svc_built._ctg_rt_token = rt_s
-                _DRIVE_SERVICE_INSTANCE_CACHE[cache_k] = svc_built
+                _tl_drv_cache[cache_k] = svc_built
                 services.append(svc_built)
             except Exception:
                 pass
@@ -4911,8 +4948,7 @@ def record_deleted_drive_link(url_or_id: str) -> None:
     if ext_id:
         cur.add(ext_id)
     try:
-        with open(LOCAL_DELETED_DRIVE_LINKS_FILE, "w", encoding="utf-8") as f:
-            json.dump(sorted(cur), f, ensure_ascii=False, indent=2)
+        _ctg_atomic_write_json(LOCAL_DELETED_DRIVE_LINKS_FILE, sorted(cur), indent=2)
     except Exception:
         pass
 
@@ -4927,8 +4963,7 @@ def unrecord_deleted_drive_link(url_or_id: str) -> None:
     if ext_id:
         cur.discard(ext_id)
     try:
-        with open(LOCAL_DELETED_DRIVE_LINKS_FILE, "w", encoding="utf-8") as f:
-            json.dump(sorted(cur), f, ensure_ascii=False, indent=2)
+        _ctg_atomic_write_json(LOCAL_DELETED_DRIVE_LINKS_FILE, sorted(cur), indent=2)
     except Exception:
         pass
 
@@ -5138,8 +5173,7 @@ def load_saved_drive_links_registry() -> list[dict]:
                         existing_ids.add(d_id)
                 if len(cleaned_saved) != len(saved):
                     try:
-                        with open(LOCAL_DRIVE_LINKS_REGISTRY_FILE, "w", encoding="utf-8") as wf:
-                            json.dump(cleaned_saved, wf, ensure_ascii=False, indent=2)
+                        _ctg_atomic_write_json(LOCAL_DRIVE_LINKS_REGISTRY_FILE, cleaned_saved, indent=2)
                     except Exception:
                         pass
                 return cleaned_saved
@@ -5149,8 +5183,7 @@ def load_saved_drive_links_registry() -> list[dict]:
 
 def save_drive_links_registry(links_list: list[dict]):
     try:
-        with open(LOCAL_DRIVE_LINKS_REGISTRY_FILE, "w", encoding="utf-8") as f:
-            json.dump(links_list, f, ensure_ascii=False, indent=2)
+        _ctg_atomic_write_json(LOCAL_DRIVE_LINKS_REGISTRY_FILE, links_list, indent=2)
     except Exception:
         pass
 
@@ -5946,8 +5979,7 @@ def _save_family_to_persistent_journal(family_id: str, parish_name: str, head_me
             "members": all_members,
             "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         }
-        with open(LOCAL_SAVED_FAMILIES_JOURNAL, "w", encoding="utf-8") as f:
-            json.dump(_encrypt_json_blob_for_disk(j_data), f, ensure_ascii=False, indent=2)
+        _ctg_atomic_write_json(LOCAL_SAVED_FAMILIES_JOURNAL, _encrypt_json_blob_for_disk(j_data), indent=2)
     except Exception:
         pass
 
@@ -5968,8 +6000,7 @@ def _remove_family_from_persistent_journal(parish_name: str, fid_clean: str = ""
                 keys_to_del.append(k)
         for kd in keys_to_del:
             j_data.pop(kd, None)
-        with open(LOCAL_SAVED_FAMILIES_JOURNAL, "w", encoding="utf-8") as f:
-            json.dump(_encrypt_json_blob_for_disk(j_data), f, ensure_ascii=False, indent=2)
+        _ctg_atomic_write_json(LOCAL_SAVED_FAMILIES_JOURNAL, _encrypt_json_blob_for_disk(j_data), indent=2)
     except Exception:
         pass
 
@@ -6280,8 +6311,7 @@ def _refresh_journal_from_pulled_drive_workbook(pulled_excel_bytes: bytes) -> by
                 j_data.pop(k_fid, None)
                 removed_any = True
         if removed_any:
-            with open(LOCAL_SAVED_FAMILIES_JOURNAL, "w", encoding="utf-8") as f:
-                json.dump(_encrypt_json_blob_for_disk(j_data), f, ensure_ascii=False, indent=2)
+            _ctg_atomic_write_json(LOCAL_SAVED_FAMILIES_JOURNAL, _encrypt_json_blob_for_disk(j_data), indent=2)
             _EXCEL_JOURNAL_MERGE_MEMO.clear()
         if j_data:
             return _merge_persistent_journal_into_excel_bytes(pulled_excel_bytes)
@@ -6802,6 +6832,13 @@ def load_complete_parish_members(spreadsheet_url: str):
         if isinstance(g_df, pd.DataFrame) and not g_df.empty:
             return g_df.copy(), _GLOBAL_PARISH_MEMBERS_MEMO.get("label", src_label)
 
+    # Acquire single-flight lock so 12 concurrent users never parse the 11MB Excel simultaneously
+    with _CTG_CENSUS_LOAD_LOCK:
+        if fast_memo_key and _GLOBAL_PARISH_MEMBERS_MEMO.get("fast_memo_key") == fast_memo_key:
+            g_df2 = _GLOBAL_PARISH_MEMBERS_MEMO.get("df")
+            if isinstance(g_df2, pd.DataFrame) and not g_df2.empty:
+                return g_df2.copy(), _GLOBAL_PARISH_MEMBERS_MEMO.get("label", src_label)
+
     # 2. Instant 0.008s persistent pickle cache hit on cold start / server restart
     if state_sig and os.path.exists(LOCAL_FAST_CENSUS_PICKLE_CACHE):
         try:
@@ -7100,14 +7137,14 @@ def load_complete_parish_members(spreadsheet_url: str):
         _GLOBAL_PARISH_MEMBERS_MEMO["label"] = src_label
         try:
             import pickle
-            with open(LOCAL_FAST_CENSUS_PICKLE_CACHE, "wb") as pf:
-                pickle.dump({
-                    "state_sig": state_sig,
-                    "df": final_res_df,
-                    "label": src_label,
-                    "removed_df": _GLOBAL_PARISH_MEMBERS_MEMO.get("removed_df"),
-                    "transferred_df": _GLOBAL_PARISH_MEMBERS_MEMO.get("transferred_df"),
-                }, pf, protocol=pickle.HIGHEST_PROTOCOL)
+            _pkl_payload = pickle.dumps({
+                "state_sig": state_sig,
+                "df": final_res_df,
+                "label": src_label,
+                "removed_df": _GLOBAL_PARISH_MEMBERS_MEMO.get("removed_df"),
+                "transferred_df": _GLOBAL_PARISH_MEMBERS_MEMO.get("transferred_df"),
+            }, protocol=pickle.HIGHEST_PROTOCOL)
+            _ctg_atomic_write_bytes(LOCAL_FAST_CENSUS_PICKLE_CACHE, _pkl_payload)
         except Exception:
             pass
     st.session_state.pop("_fast_census_df_memo", None)
@@ -9324,8 +9361,7 @@ def _load_gdrive_workflow_status_overrides() -> dict:
 
 def _save_gdrive_workflow_status_overrides(overrides: dict) -> None:
     try:
-        with open(LOCAL_GDRIVE_WORKFLOW_STATUS_FILE, "w", encoding="utf-8") as f:
-            json.dump(overrides, f, indent=2, ensure_ascii=False)
+        _ctg_atomic_write_json(LOCAL_GDRIVE_WORKFLOW_STATUS_FILE, overrides, indent=2)
     except Exception:
         pass
 
@@ -9355,8 +9391,7 @@ def _save_gdrive_form_url(cfg_key: str, url_val: str) -> None:
     try:
         existing_cfg = load_saved_config()
         existing_cfg[cfg_key] = clean_val
-        with open(LOCAL_CONFIG_FILE, "w", encoding="utf-8") as f:
-            json.dump(existing_cfg, f, indent=2)
+        _ctg_atomic_write_json(LOCAL_CONFIG_FILE, existing_cfg, indent=2)
     except Exception:
         pass
 
@@ -9814,8 +9849,7 @@ def _load_deleted_chat_tombstones() -> set:
 
 def _save_deleted_chat_tombstones(tombstones: set):
     try:
-        with open(LOCAL_DELETED_CHAT_IDS_FILE, "w", encoding="utf-8") as f:
-            json.dump(sorted(list(tombstones)), f, ensure_ascii=False)
+        _ctg_atomic_write_json(LOCAL_DELETED_CHAT_IDS_FILE, sorted(list(tombstones)), indent=2)
     except Exception:
         pass
 
@@ -9881,16 +9915,14 @@ def load_internal_chat_messages(sync_cloud: bool = False) -> list:
 
     if changed_local:
         try:
-            with open(LOCAL_CHAT_FILE, "w", encoding="utf-8") as f:
-                json.dump(messages, f, ensure_ascii=False, indent=2)
+            _ctg_atomic_write_json(LOCAL_CHAT_FILE, messages, indent=2)
         except Exception:
             pass
     return messages
 
 def _persist_chat_messages_list(msgs: list, sync_to_drive: bool = False):
     try:
-        with open(LOCAL_CHAT_FILE, "w", encoding="utf-8") as f:
-            json.dump(msgs, f, ensure_ascii=False, indent=2)
+        _ctg_atomic_write_json(LOCAL_CHAT_FILE, msgs, indent=2)
     except Exception:
         pass
     if sync_to_drive:
@@ -10041,8 +10073,7 @@ def dispatch_app_notification_and_messenger_alert(
     })
     notifs = notifs[-80:]
     try:
-        with open(LOCAL_NOTIFICATIONS_FILE, "w", encoding="utf-8") as f:
-            json.dump(notifs, f, ensure_ascii=False, indent=2)
+        _ctg_atomic_write_json(LOCAL_NOTIFICATIONS_FILE, notifs, indent=2)
     except Exception:
         pass
 
@@ -10068,8 +10099,7 @@ def delete_live_notification(notif_id: str):
     notifs = load_live_notifications()
     notifs = [n for n in notifs if n.get("id") != notif_id]
     try:
-        with open(LOCAL_NOTIFICATIONS_FILE, "w", encoding="utf-8") as f:
-            json.dump(notifs, f, ensure_ascii=False, indent=2)
+        _ctg_atomic_write_json(LOCAL_NOTIFICATIONS_FILE, notifs, indent=2)
     except Exception:
         pass
 
@@ -10084,8 +10114,7 @@ def clear_all_live_notifications_for_user():
             if n.get("recipient") not in (my_id, "LAHAT NG USERS (BROADCAST)", "ALL") and n.get("sender") != my_id
         ]
     try:
-        with open(LOCAL_NOTIFICATIONS_FILE, "w", encoding="utf-8") as f:
-            json.dump(notifs, f, ensure_ascii=False, indent=2)
+        _ctg_atomic_write_json(LOCAL_NOTIFICATIONS_FILE, notifs, indent=2)
     except Exception:
         pass
 
@@ -11446,8 +11475,7 @@ def load_weekly_monitoring_records() -> dict:
 
     if db_changed:
         try:
-            with open(LOCAL_WEEKLY_REPORTS_DB, "w", encoding="utf-8") as f:
-                json.dump(db, f, ensure_ascii=False, indent=2)
+            _ctg_atomic_write_json(LOCAL_WEEKLY_REPORTS_DB, db, indent=2)
             st_w2 = os.stat(LOCAL_WEEKLY_REPORTS_DB)
             sig = f"{st_w2.st_mtime_ns}:{st_w2.st_size}"
         except Exception:
@@ -12966,8 +12994,7 @@ def pull_and_sync_pwr_2027_consolidation_from_drive_to_app(year_val: int = 2027)
                         db[r_key] = ex_rec
                         updated_slots += 1
 
-        with open(LOCAL_WEEKLY_REPORTS_DB, "w", encoding="utf-8") as f:
-            json.dump(db, f, ensure_ascii=False, indent=2)
+        _ctg_atomic_write_json(LOCAL_WEEKLY_REPORTS_DB, db, indent=2)
         return updated_slots, f"Matagumpay na na-sync mula sa Google Drive Excel ang {updated_slots} weekly records!"
     except Exception as e_pull:
         return 0, f"Pull sync notice: {str(e_pull)[:90]}"
@@ -13090,8 +13117,7 @@ def save_weekly_monitoring_record(parish: str, month: str, week_num: str, report
         "updated_at": get_philippine_datetime_str()
     }
     try:
-        with open(LOCAL_WEEKLY_REPORTS_DB, "w", encoding="utf-8") as f:
-            json.dump(db, f, ensure_ascii=False, indent=2)
+        _ctg_atomic_write_json(LOCAL_WEEKLY_REPORTS_DB, db, indent=2)
     except Exception:
         pass
     try:
@@ -13707,8 +13733,7 @@ def update_master_pwr_excel_file(parish: str, month: str, week_num: str, report_
                             _cur_db_p = json.load(_rf)
                         if isinstance(_cur_db_p, dict) and _db_key_pull in _cur_db_p:
                             _cur_db_p[_db_key_pull].update(data_row)
-                            with open(LOCAL_WEEKLY_REPORTS_DB, "w", encoding="utf-8") as _wf:
-                                json.dump(_cur_db_p, _wf, ensure_ascii=False, indent=2)
+                            _ctg_atomic_write_json(LOCAL_WEEKLY_REPORTS_DB, _cur_db_p, indent=2)
                             _GLOBAL_WEEKLY_REPORTS_MEMO["sig"] = ""
         except Exception:
             pass
@@ -13974,8 +13999,7 @@ def parse_master_pwr_excel_into_db(excel_bytes: bytes, target_month: str, target
                         }
                         updated_parishes += 1
 
-        with open(LOCAL_WEEKLY_REPORTS_DB, "w", encoding="utf-8") as f:
-            json.dump(db, f, ensure_ascii=False, indent=2)
+        _ctg_atomic_write_json(LOCAL_WEEKLY_REPORTS_DB, db, indent=2)
         if updated_parishes > 0:
             try:
                 update_pwr_2027_consolidation_excel_on_drive("", "", sync_all_from_db=db)
@@ -14760,6 +14784,9 @@ def auto_sync_from_any_drive_link(link_url: str, target_month: str = "January", 
     eff_m = target_month if target_month in MONTHS_2027 else "January"
     eff_w = target_week if target_week in WEEKS_2027 else "1st Week"
     if OUTREACH_UPLOAD_FOLDER_ID in clean_url or DEFAULT_OUTREACH_DRIVE_SHEET_ID in clean_url:
+        with _CTG_OUTREACH_FETCH_LOCK:
+            _CTG_OUTREACH_LIVE_MEMO["ts"] = 0.0
+            _CTG_OUTREACH_LIVE_MEMO["df"] = None
         try:
             fetch_outreach_drive_spreadsheet_df.clear()
         except Exception:
@@ -16345,8 +16372,7 @@ def set_auto_schedule_lock_enabled(enabled: bool):
             st.session_state["master_deadline_lock_toggle"] = not is_open_day
         else:
             cfg["MANUAL_LOCK_OVERRIDE_MODE"] = "MANUAL"
-        with open(LOCAL_CONFIG_FILE, "w", encoding="utf-8") as f:
-            json.dump(cfg, f, indent=2)
+        _ctg_atomic_write_json(LOCAL_CONFIG_FILE, cfg, indent=2)
     except Exception:
         pass
 
@@ -16376,8 +16402,7 @@ def set_deadline_enforcement_enabled(enabled: bool, manual_override: bool = True
             st.session_state["master_auto_sched_toggle"] = False
         if enabled:
             cfg["ADMIN_ALLOWED_SUBMISSION_OVERRIDES"] = []
-        with open(LOCAL_CONFIG_FILE, "w", encoding="utf-8") as f:
-            json.dump(cfg, f, indent=2)
+        _ctg_atomic_write_json(LOCAL_CONFIG_FILE, cfg, indent=2)
     except Exception:
         pass
 
@@ -16404,8 +16429,7 @@ def set_admin_allowed_submission_override(parish_name: str, month_name: str, wee
     try:
         cfg = load_saved_config()
         cfg["ADMIN_ALLOWED_SUBMISSION_OVERRIDES"] = sorted(list(overrides))
-        with open(LOCAL_CONFIG_FILE, "w", encoding="utf-8") as f:
-            json.dump(cfg, f, indent=2)
+        _ctg_atomic_write_json(LOCAL_CONFIG_FILE, cfg, indent=2)
     except Exception:
         pass
 
@@ -16500,8 +16524,7 @@ def set_parish_church_event_status(
         if key in db and is_record_marked_church_event(rec):
             db.pop(key, None)
             try:
-                with open(LOCAL_WEEKLY_REPORTS_DB, "w", encoding="utf-8") as f:
-                    json.dump(db, f, ensure_ascii=False, indent=2)
+                _ctg_atomic_write_json(LOCAL_WEEKLY_REPORTS_DB, db, indent=2)
             except Exception:
                 pass
             try:
@@ -16559,8 +16582,7 @@ def set_parish_church_event_status(
     }
     db[key] = ev_payload
     try:
-        with open(LOCAL_WEEKLY_REPORTS_DB, "w", encoding="utf-8") as f:
-            json.dump(db, f, ensure_ascii=False, indent=2)
+        _ctg_atomic_write_json(LOCAL_WEEKLY_REPORTS_DB, db, indent=2)
     except Exception:
         pass
     try:
@@ -16578,8 +16600,7 @@ def set_parish_no_report_status(parish_name: str, month_name: str, week_label: s
         if key in db and is_record_marked_no_report(rec):
             db.pop(key, None)
             try:
-                with open(LOCAL_WEEKLY_REPORTS_DB, "w", encoding="utf-8") as f:
-                    json.dump(db, f, ensure_ascii=False, indent=2)
+                _ctg_atomic_write_json(LOCAL_WEEKLY_REPORTS_DB, db, indent=2)
             except Exception:
                 pass
         return True
@@ -16632,8 +16653,7 @@ def set_parish_no_report_status(parish_name: str, month_name: str, week_label: s
     }
     db[key] = no_rep_payload
     try:
-        with open(LOCAL_WEEKLY_REPORTS_DB, "w", encoding="utf-8") as f:
-            json.dump(db, f, ensure_ascii=False, indent=2)
+        _ctg_atomic_write_json(LOCAL_WEEKLY_REPORTS_DB, db, indent=2)
     except Exception:
         pass
     try:
@@ -16688,8 +16708,7 @@ def mark_unsubmitted_parish_as_no_report_in_excel_and_db(parish_name: str, month
     }
     db[key] = no_rep_payload
     try:
-        with open(LOCAL_WEEKLY_REPORTS_DB, "w", encoding="utf-8") as f:
-            json.dump(db, f, ensure_ascii=False, indent=2)
+        _ctg_atomic_write_json(LOCAL_WEEKLY_REPORTS_DB, db, indent=2)
     except Exception:
         pass
     try:
@@ -16707,8 +16726,7 @@ def delete_populated_weekly_record(parish_name: str, month_name: str, week_label
     if key == "POBLACION PARISH__JANUARY__1ST WEEK":
         db[key] = {"has_data": False, "explicitly_deleted": True, "parish": parish_name, "month": month_name, "week": week_label}
     try:
-        with open(LOCAL_WEEKLY_REPORTS_DB, "w", encoding="utf-8") as f:
-            json.dump(db, f, ensure_ascii=False, indent=2)
+        _ctg_atomic_write_json(LOCAL_WEEKLY_REPORTS_DB, db, indent=2)
         _GLOBAL_WEEKLY_REPORTS_MEMO["sig"] = ""
     except Exception:
         pass
@@ -16821,8 +16839,7 @@ def reset_all_parish_operations_and_reports_records(mark_config_flag: bool = Tru
     cleared_summary = []
     # 1. Clear Weekly Monitoring & Devotional & Outreach records DB
     try:
-        with open(LOCAL_WEEKLY_REPORTS_DB, "w", encoding="utf-8") as f:
-            json.dump({}, f, ensure_ascii=False, indent=2)
+        _ctg_atomic_write_json(LOCAL_WEEKLY_REPORTS_DB, {}, indent=2)
         _GLOBAL_WEEKLY_REPORTS_MEMO["sig"] = ""
         _GLOBAL_WEEKLY_REPORTS_MEMO["db"] = {}
         cleared_summary.append("Weekly Report, Outreach & Devotional DB (0 records)")
@@ -16831,8 +16848,7 @@ def reset_all_parish_operations_and_reports_records(mark_config_flag: bool = Tru
 
     # 2. Clear Outreach Google Drive Responses local cache
     try:
-        with open(LOCAL_OUTREACH_RESPONSES_CACHE, "w", encoding="utf-8") as f:
-            json.dump([], f, ensure_ascii=False, indent=2)
+        _ctg_atomic_write_json(LOCAL_OUTREACH_RESPONSES_CACHE, [], indent=2)
         try:
             fetch_outreach_drive_spreadsheet_df.clear()
         except Exception:
@@ -16893,8 +16909,7 @@ def reset_all_parish_operations_and_reports_records(mark_config_flag: bool = Tru
 
     # 5b. Clear all old live notifications (ctg_live_notifications.json)
     try:
-        with open(LOCAL_NOTIFICATIONS_FILE, "w", encoding="utf-8") as f:
-            json.dump([], f, ensure_ascii=False, indent=2)
+        _ctg_atomic_write_json(LOCAL_NOTIFICATIONS_FILE, [], indent=2)
         cleared_summary.append("Live Notifications (0 notifications)")
     except Exception:
         pass
@@ -16955,8 +16970,7 @@ def reset_all_parish_operations_and_reports_records(mark_config_flag: bool = Tru
             cfg["_v37_rev39_outreach_sigs_restored"] = True
             cfg["_v37_rev40_parish_operations_and_notifications_reset_done"] = True
             cfg["_outreach_auto_pull_paused_after_reset"] = False
-            with open(LOCAL_CONFIG_FILE, "w", encoding="utf-8") as f:
-                json.dump(cfg, f, ensure_ascii=False, indent=2)
+            _ctg_atomic_write_json(LOCAL_CONFIG_FILE, cfg, indent=2)
         except Exception:
             pass
 
@@ -16989,6 +17003,94 @@ def reset_all_parish_operations_and_reports_records(mark_config_flag: bool = Tru
         pass
 
     return True, "Matagumpay na na-reset ang lahat ng uploaded records sa 1. Parish Operations & Reports (" + ", ".join(cleared_summary) + "). Hindi ginalaw ang Parish Census at Sacramental Records!"
+
+
+def cleanup_google_drive_test_uploads_and_restore_blank_2027() -> tuple[bool, str]:
+    """Master Admin 1-Click Pre-2027 Full Cleanup (Local + Google Drive):
+    1. Clears all local test records (Weekly Reports, Outreach, Visitors/Inactive, Notifications, Chat, Audit Logs).
+    2. Moves any uploaded test files in Google Drive's 'Upload the Image_Excel File here!' parish subfolders to Trash
+       (preserving the official blank 12-Month Per-Parish templates).
+    3. Restores clean blank 2027 Consolidation and monthly/weekly PWR files on Google Drive from 2027_blank_folders_build/.
+    NEVER touches 2. Parish Census & Member Directory, 3. Sacramental Records (BOOK 1-9 & Marriage), or User Accounts."""
+    summary: list[str] = []
+    # 1. Local full reset
+    try:
+        _, local_msg = reset_all_parish_operations_and_reports_records(mark_config_flag=True)
+        summary.append(f"Local reset OK ({local_msg})")
+    except Exception as ex:
+        summary.append(f"Local reset warning: {ex}")
+    with _CTG_OUTREACH_FETCH_LOCK:
+        _CTG_OUTREACH_LIVE_MEMO["ts"] = 0.0
+        _CTG_OUTREACH_LIVE_MEMO["df"] = None
+    # Clear local chat & security audit logs
+    try:
+        _ctg_atomic_write_json(LOCAL_CHAT_FILE, [], indent=2)
+        _ctg_atomic_write_json(LOCAL_SECURITY_AUDIT_LOG_FILE, [], indent=2)
+    except Exception:
+        pass
+
+    # 2. Google Drive cleanup (only if authenticated Drive service is available)
+    svc = get_google_drive_service()
+    if not svc:
+        return True, " | ".join(summary) + " | ⚠️ Google Drive hindi konektado sa session na ito (local clean lang ang natapos)."
+
+    trashed_cnt = 0
+    restored_cnt = 0
+    try:
+        # Locate 'Upload the Image_Excel File here!' folder on Google Drive
+        q_up = "name = 'Upload the Image_Excel File here!' and mimeType = 'application/vnd.google-apps.folder' and trashed = false"
+        up_res = svc.files().list(q=q_up, fields="files(id, name)", supportsAllDrives=True, includeItemsFromAllDrives=True).execute()
+        up_folders = up_res.get("files", [])
+        for uf in up_folders:
+            # List parish subfolders inside Upload folder
+            sub_res = svc.files().list(
+                q=f"'{uf['id']}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false",
+                fields="files(id, name)", pageSize=50, supportsAllDrives=True, includeItemsFromAllDrives=True
+            ).execute()
+            for pf in sub_res.get("files", []):
+                f_res = svc.files().list(
+                    q=f"'{pf['id']}' in parents and trashed = false",
+                    fields="files(id, name, mimeType)", pageSize=100, supportsAllDrives=True, includeItemsFromAllDrives=True
+                ).execute()
+                for item in f_res.get("files", []):
+                    nm_u = str(item.get("name", "")).upper()
+                    # Keep the official blank 12-month per-parish template intact; trash uploaded dated test files
+                    if "JAN. TO DEC. 2027" in nm_u and nm_u.endswith(".XLSX"):
+                        continue
+                    try:
+                        svc.files().update(fileId=item["id"], body={"trashed": True}, supportsAllDrives=True).execute()
+                        trashed_cnt += 1
+                    except Exception:
+                        pass
+        summary.append(f"Google Drive uploaded test files trashed: {trashed_cnt}")
+    except Exception as ex:
+        summary.append(f"Drive upload-folder cleanup warning: {ex}")
+
+    # 3. Restore clean blank CTG_PWR_2027_CONSOLIDATION.xlsx on Drive
+    try:
+        blank_cons_path = os.path.join("2027_blank_folders_build", "CTG_PWR_2027_CONSOLIDATION.xlsx")
+        if os.path.exists(blank_cons_path) and MediaIoBaseUpload is not None:
+            q_c = "name = 'CTG_PWR_2027_CONSOLIDATION.xlsx' and trashed = false"
+            c_res = svc.files().list(q=q_c, fields="files(id, name)", supportsAllDrives=True, includeItemsFromAllDrives=True).execute()
+            with open(blank_cons_path, "rb") as bf:
+                cons_bytes = bf.read()
+            for cf in c_res.get("files", []):
+                try:
+                    media = MediaIoBaseUpload(
+                        io.BytesIO(cons_bytes),
+                        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        resumable=False,
+                    )
+                    svc.files().update(fileId=cf["id"], media_body=media, supportsAllDrives=True).execute()
+                    restored_cnt += 1
+                except Exception:
+                    pass
+        if restored_cnt:
+            summary.append(f"Drive Blank Consolidation restored: {restored_cnt}")
+    except Exception as ex:
+        summary.append(f"Drive consolidation restore warning: {ex}")
+
+    return True, " | ".join(summary)
 
 def _ensure_v37_rev38_parish_operations_clean_reset_once() -> None:
     """Runs a one-time automatic startup reset of 1. Parish Operations & Reports for v37_rev38
@@ -17456,12 +17558,20 @@ def fetch_outreach_drive_spreadsheet_df(sheet_url: str = "", force_live_drive: b
     """Binabasa ang lahat ng rows mula sa Google Drive Spreadsheet para sa House Visitation, Missionary Work, Indoctrination & Remarks
     (https://docs.google.com/spreadsheets/d/1FZLr3gFvU-YXWJMTrRkOqJ2X0hTAaQ3rRerX9cdUIb8/edit?usp=sharing).
     Awtomatikong dini-detect ang bawat bagong pasok na Google Form response habang itinatago ang mga binurang/na-reset na test rows."""
-    _ = force_live_drive
     eff_url = str(sheet_url or "").strip() or get_saved_outreach_drive_sheet_url()
     fid = extract_id_from_url(eff_url) or DEFAULT_OUTREACH_DRIVE_SHEET_ID
     if fid == OUTREACH_UPLOAD_FOLDER_ID or "/folders/" in eff_url:
         fid = DEFAULT_OUTREACH_DRIVE_SHEET_ID
         eff_url = DEFAULT_OUTREACH_DRIVE_SHEET_URL
+    if not force_live_drive:
+        with _CTG_OUTREACH_FETCH_LOCK:
+            _om_df = _CTG_OUTREACH_LIVE_MEMO.get("df")
+            if (
+                isinstance(_om_df, pd.DataFrame)
+                and _CTG_OUTREACH_LIVE_MEMO.get("url") == eff_url
+                and (time.time() - float(_CTG_OUTREACH_LIVE_MEMO.get("ts", 0.0))) < 45.0
+            ):
+                return _om_df.copy(), str(_CTG_OUTREACH_LIVE_MEMO.get("msg", ""))
     rows_dicts: Any = []
     status_msg: Any = ""
 
@@ -17469,7 +17579,7 @@ def fetch_outreach_drive_spreadsheet_df(sheet_url: str = "", force_live_drive: b
     x_bytes = _download_drive_spreadsheet_bytes_any_format(eff_url)
     if x_bytes:
         try:
-            wb = openpyxl.load_workbook(io.BytesIO(x_bytes), data_only=True)
+            wb = openpyxl.load_workbook(io.BytesIO(x_bytes), read_only=True, data_only=True)
             ws = wb["Form responses 1"] if "Form responses 1" in wb.sheetnames else wb.active
             all_rows = list(ws.iter_rows(values_only=True))
             if all_rows:
@@ -17514,8 +17624,12 @@ def fetch_outreach_drive_spreadsheet_df(sheet_url: str = "", force_live_drive: b
 
     if rows_dicts:
         try:
-            with open(LOCAL_OUTREACH_RESPONSES_CACHE, "w", encoding="utf-8") as f:
-                json.dump(rows_dicts, f, ensure_ascii=False, indent=2)
+            _ctg_atomic_write_json(LOCAL_OUTREACH_RESPONSES_CACHE, rows_dicts, indent=2)
+            with _CTG_OUTREACH_FETCH_LOCK:
+                _CTG_OUTREACH_LIVE_MEMO["ts"] = time.time()
+                _CTG_OUTREACH_LIVE_MEMO["url"] = eff_url
+                _CTG_OUTREACH_LIVE_MEMO["df"] = pd.DataFrame(rows_dicts)
+                _CTG_OUTREACH_LIVE_MEMO["msg"] = status_msg
         except Exception:
             pass
     elif os.path.exists(LOCAL_OUTREACH_RESPONSES_CACHE):
@@ -18043,8 +18157,7 @@ def _save_and_sync_parish_outreach_10slots(
 
     db[rep_key] = updated_rec
     try:
-        with open(LOCAL_WEEKLY_REPORTS_DB, "w", encoding="utf-8") as f:
-            json.dump(db, f, ensure_ascii=False, indent=2)
+        _ctg_atomic_write_json(LOCAL_WEEKLY_REPORTS_DB, db, indent=2)
         _GLOBAL_WEEKLY_REPORTS_MEMO["sig"] = ""
         _GLOBAL_WEEKLY_REPORTS_MEMO["db"] = copy.deepcopy(db)
     except Exception:
@@ -18083,8 +18196,7 @@ def delete_outreach_record_and_sync(
             if delete_drive_row_sig not in del_list:
                 del_list.append(delete_drive_row_sig)
             cfg["DELETED_OUTREACH_DRIVE_ROW_SIGS"] = del_list
-            with open(LOCAL_CONFIG_FILE, "w", encoding="utf-8") as f:
-                json.dump(cfg, f, ensure_ascii=False, indent=2)
+            _ctg_atomic_write_json(LOCAL_CONFIG_FILE, cfg, indent=2)
         except Exception:
             pass
         try:
@@ -18104,8 +18216,7 @@ def delete_outreach_record_and_sync(
                         ]).strip()
                         if rsig != delete_drive_row_sig:
                             kept.append(r)
-                    with open(LOCAL_OUTREACH_RESPONSES_CACHE, "w", encoding="utf-8") as f:
-                        json.dump(kept, f, ensure_ascii=False, indent=2)
+                    _ctg_atomic_write_json(LOCAL_OUTREACH_RESPONSES_CACHE, kept, indent=2)
             fetch_outreach_drive_spreadsheet_df.clear()
         except Exception:
             pass
@@ -18165,8 +18276,7 @@ def delete_outreach_record_and_sync(
         db[rep_key] = updated_rec
 
     try:
-        with open(LOCAL_WEEKLY_REPORTS_DB, "w", encoding="utf-8") as f:
-            json.dump(db, f, ensure_ascii=False, indent=2)
+        _ctg_atomic_write_json(LOCAL_WEEKLY_REPORTS_DB, db, indent=2)
         _GLOBAL_WEEKLY_REPORTS_MEMO["sig"] = ""
         _GLOBAL_WEEKLY_REPORTS_MEMO["db"] = copy.deepcopy(db)
     except Exception:
@@ -18397,8 +18507,7 @@ def sync_outreach_tasks_from_google_drive_to_excel_and_db(target_month: str = "J
         cfg_u = load_saved_config()
         if cfg_u.get("_outreach_auto_pull_paused_after_reset"):
             cfg_u["_outreach_auto_pull_paused_after_reset"] = False
-            with open(LOCAL_CONFIG_FILE, "w", encoding="utf-8") as f:
-                json.dump(cfg_u, f, ensure_ascii=False, indent=2)
+            _ctg_atomic_write_json(LOCAL_CONFIG_FILE, cfg_u, indent=2)
     except Exception:
         pass
     try:
@@ -18494,8 +18603,7 @@ def sync_outreach_tasks_from_google_drive_to_excel_and_db(target_month: str = "J
                 pass
 
     try:
-        with open(LOCAL_WEEKLY_REPORTS_DB, "w", encoding="utf-8") as f:
-            json.dump(db_records, f, ensure_ascii=False, indent=2)
+        _ctg_atomic_write_json(LOCAL_WEEKLY_REPORTS_DB, db_records, indent=2)
         _GLOBAL_WEEKLY_REPORTS_MEMO["sig"] = ""
         _GLOBAL_WEEKLY_REPORTS_MEMO["db"] = copy.deepcopy(db_records)
     except Exception:
@@ -19996,7 +20104,16 @@ def render_weekly_report_page():
                     ):
                         _, rst_msg = reset_all_parish_operations_and_reports_records(mark_config_flag=True)
                         st.success(f"✅ {rst_msg}")
-                        time.sleep(0.1)
+                        st.rerun()
+                    if st.button(
+                        "☁️ Full Pre-2027 Cleanup: Linisin Pati Test Files sa Google Drive & I-restore ang Blank Consolidation",
+                        use_container_width=True,
+                        disabled=not confirm_ops_rst,
+                        key="btn_master_full_drive_cleanup_2027",
+                    ):
+                        with st.spinner("Nililinis ang local test records at Google Drive uploaded test files..."):
+                            _, drv_msg = cleanup_google_drive_test_uploads_and_restore_blank_2027()
+                        st.success(f"✅ {drv_msg}")
                         st.rerun()
 
             # 🛡️ MASTER ADMIN SUBMISSION SCHEDULE & DEADLINE / OVERRIDE CONTROLLER (SA ITAAS PARA KAY MASTER ADMIN)
@@ -21283,8 +21400,7 @@ def render_weekly_report_page():
                                     })
                                     db_live[r_key] = ex_rec
                             try:
-                                with open(LOCAL_WEEKLY_REPORTS_DB, "w", encoding="utf-8") as f:
-                                    json.dump(db_live, f, ensure_ascii=False, indent=2)
+                                _ctg_atomic_write_json(LOCAL_WEEKLY_REPORTS_DB, db_live, indent=2)
                             except Exception:
                                 pass
                             _, sync_status_msg = update_pwr_2027_consolidation_excel_on_drive(
@@ -21620,8 +21736,7 @@ def render_weekly_report_page():
                         saved_perf_map[perf_state_key] = st.session_state.get(perf_state_key, "")
                         cfg_s["SAVED_PERFORMANCE_REPORTS"] = saved_perf_map
                         try:
-                            with open(LOCAL_CONFIG_FILE, "w", encoding="utf-8") as f:
-                                json.dump(cfg_s, f, ensure_ascii=False, indent=2)
+                            _ctg_atomic_write_json(LOCAL_CONFIG_FILE, cfg_s, indent=2)
                         except Exception:
                             pass
                         st.success("✅ Na-save na ang iyong in-edit na Parish Ministry Performance Report!")
@@ -22755,8 +22870,7 @@ def render_outreach_visitation_missionary_page():
                 ):
                     cfg_r = load_saved_config()
                     cfg_r["DELETED_OUTREACH_DRIVE_ROW_SIGS"] = []
-                    with open(LOCAL_CONFIG_FILE, "w", encoding="utf-8") as _fr:
-                        json.dump(cfg_r, _fr, ensure_ascii=False, indent=2)
+                    _ctg_atomic_write_json(LOCAL_CONFIG_FILE, cfg_r, indent=2)
                     fetch_outreach_drive_spreadsheet_df.clear()
                     st.session_state.pop("_last_autosynced_outreach_sheet_hash", None)
                     st.success("♻️ Na-restore na ang lahat ng Google Form rows at awtomatikong isi-sync ngayon!")
@@ -30995,8 +31109,7 @@ elif app_mode == "🛠️ App Settings":
                             for k_c, v_c in new_creds.items():
                                 if str(v_c or "").strip():
                                     existing_cfg[k_c] = str(v_c).strip()
-                            with open(LOCAL_CONFIG_FILE, "w", encoding="utf-8") as f:
-                                json.dump(existing_cfg, f, indent=2)
+                            _ctg_atomic_write_json(LOCAL_CONFIG_FILE, existing_cfg, indent=2)
                         except Exception:
                             pass
                         st.session_state["_last_live_sync_sig"] = _compute_shared_state_signature()

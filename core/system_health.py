@@ -59,7 +59,7 @@ def _check_sqlite_db(db_path: str) -> Dict[str, Any]:
     if not os.path.exists(db_path):
         return {"file": os.path.basename(db_path), "status": "Missing", "integrity": "N/A", "journal_mode": "N/A", "tables": 0}
     try:
-        conn = sqlite3.connect(db_path, timeout=5.0)
+        conn = sqlite3.connect(db_path, timeout=15.0)
         integrity = str((conn.execute("PRAGMA integrity_check").fetchone() or ("unknown",))[0])
         j_mode = str((conn.execute("PRAGMA journal_mode").fetchone() or ("unknown",))[0])
         tbl_cnt = int((conn.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table'").fetchone() or (0,))[0])
