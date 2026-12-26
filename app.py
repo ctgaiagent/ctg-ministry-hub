@@ -550,7 +550,11 @@ def load_saved_config() -> dict:
                 kb = _get_config_cipher_key()
                 dec_s = bytes(b ^ kb[i % len(kb)] for i, b in enumerate(enc)).decode("utf-8")
                 dec_d = json.loads(dec_s)
-                return dec_d if isinstance(dec_d, dict) else {}
+                if isinstance(dec_d, dict):
+                    _SAVED_CONFIG_DISK_MEMO["sig"] = _c_sig
+                    _SAVED_CONFIG_DISK_MEMO["data"] = dict(dec_d)
+                    return dict(dec_d)
+                return {}
             if isinstance(d, dict):
                 if any(old_k in str(d.get("WEEKLY_REPORT_FOLDER_URL", "")) for old_k in ("12snjykclzNzQW7L0WxQxh09_xSjswbz5", "12srjykclzNzQW7L6WxQxn09_xSjeo6z5")):
                     d["WEEKLY_REPORT_FOLDER_URL"] = "https://drive.google.com/drive/folders/12snjykcIzNzQW7L0WxQxh09_xSjswbz5?usp=sharing"
@@ -674,6 +678,10 @@ _CTG_SECURITY_AUDIT_LOCK = _ctg_threading.RLock()
 _CTG_CENSUS_LOAD_LOCK = _ctg_threading.RLock()
 _CTG_OUTREACH_FETCH_LOCK = _ctg_threading.RLock()
 _CTG_OUTREACH_LIVE_MEMO: dict = {"ts": 0.0, "url": "", "df": None, "msg": ""}
+_CTG_GLOBAL_CENSUS_DRIVE_SYNC: dict = {"last_check_ts": 0.0, "remote_mtime": "", "url": ""}
+_CTG_CHAT_TOMBSTONES_MEMO: dict = {"sig": None, "data": set()}
+_CTG_CHAT_MSGS_MEMO: dict = {"sig": None, "tomb_sig": None, "data": []}
+_CTG_OUTREACH_AUTOSYNC_GLOBAL: dict = {"last_ts": 0.0}
 
 
 def _get_thread_drive_service_cache() -> dict:
@@ -3985,7 +3993,6 @@ def render_master_admin_heads_editor_panel(context_key: str = "settings"):
                     }
                     save_leadership_and_priests_profiles(profiles)
                     st.success(f"✅ Matagumpay na na-save ang **{h_title}**!")
-                    time.sleep(0.1)
                     st.rerun()
 
 def extract_id_from_url(url: str) -> str:
@@ -6328,12 +6335,16 @@ def _check_and_pull_drive_excel_if_modified(spreadsheet_url: str, force_pull: bo
         return b"", ""
     now_ts = time.time()
     if not force_pull:
-        last_chk = float(st.session_state.get("_last_drive_mtime_check_ts", 0.0) or 0.0)
-        if (now_ts - last_chk) < 180.0:
-            return b"", ""
+        with _CTG_CENSUS_LOAD_LOCK:
+            last_chk = float(_CTG_GLOBAL_CENSUS_DRIVE_SYNC.get("last_check_ts", 0.0) or 0.0)
+            if (now_ts - last_chk) < 300.0 and _CTG_GLOBAL_CENSUS_DRIVE_SYNC.get("url") == eff_url:
+                return b"", ""
+            _CTG_GLOBAL_CENSUS_DRIVE_SYNC["last_check_ts"] = now_ts
+            _CTG_GLOBAL_CENSUS_DRIVE_SYNC["url"] = eff_url
         st.session_state["_last_drive_mtime_check_ts"] = now_ts
 
-    services = get_all_candidate_google_drive_services() if force_pull else ([get_google_drive_service()] if get_google_drive_service() else [])
+    _first_svc = None if force_pull else get_google_drive_service()
+    services = get_all_candidate_google_drive_services() if force_pull else ([_first_svc] if _first_svc else [])
     doc_id = extract_id_from_url(eff_url) if ("/folders/" not in eff_url) else ""
     for service in services:
         if service is None:
@@ -6346,27 +6357,39 @@ def _check_and_pull_drive_excel_if_modified(spreadsheet_url: str, force_pull: bo
         if not force_pull and rt_tok in st.session_state.get("_known_403_gmail_only_tokens", set()):
             continue
         try:
+            remote_mtime = ""
             if not force_pull:
                 meta = service.files().get(fileId=cur_doc_id, fields="id, modifiedTime", supportsAllDrives=True).execute()
                 remote_mtime = str(meta.get("modifiedTime", "") or "").strip()
-                last_mtime = str(st.session_state.get("_last_drive_excel_mtime", "") or "").strip()
-                if remote_mtime and remote_mtime == last_mtime and os.path.exists("CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx"):
-                    return b"", ""
+                with _CTG_CENSUS_LOAD_LOCK:
+                    last_mtime = str(_CTG_GLOBAL_CENSUS_DRIVE_SYNC.get("remote_mtime", "") or "").strip()
+                    has_local = os.path.exists("CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx")
+                    if remote_mtime and not last_mtime and has_local:
+                        _CTG_GLOBAL_CENSUS_DRIVE_SYNC["remote_mtime"] = remote_mtime
+                        st.session_state["_last_drive_excel_mtime"] = remote_mtime
+                        return b"", ""
+                    if remote_mtime and remote_mtime == last_mtime and has_local:
+                        st.session_state["_last_drive_excel_mtime"] = remote_mtime
+                        return b"", ""
             content = service.files().get_media(fileId=cur_doc_id, supportsAllDrives=True).execute()
             if _is_valid_census_excel_bytes(content):
                 _mark_token_as_verified_drive_working(rt_tok)
                 _extract_and_restore_rt_from_excel_bytes(content)
                 content = _prefer_local_formula_intact_over_stripped_cloud(_refresh_journal_from_pulled_drive_workbook(content) if force_pull else _merge_persistent_journal_into_excel_bytes(content))
                 try:
-                    meta_m = service.files().get(fileId=cur_doc_id, fields="modifiedTime", supportsAllDrives=True).execute()
-                    st.session_state["_last_drive_excel_mtime"] = str(meta_m.get("modifiedTime", "") or "").strip()
+                    if not remote_mtime:
+                        meta_m = service.files().get(fileId=cur_doc_id, fields="modifiedTime", supportsAllDrives=True).execute()
+                        remote_mtime = str(meta_m.get("modifiedTime", "") or "").strip()
+                    if remote_mtime:
+                        with _CTG_CENSUS_LOAD_LOCK:
+                            _CTG_GLOBAL_CENSUS_DRIVE_SYNC["remote_mtime"] = remote_mtime
+                        st.session_state["_last_drive_excel_mtime"] = remote_mtime
                 except Exception:
                     pass
                 st.session_state["last_census_excel_sync_ph"] = get_philippine_datetime_str()
                 for save_p in ["CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx", LOCAL_EXCEL_CACHE]:
                     try:
-                        with open(save_p, "wb") as f:
-                            f.write(content)
+                        _ctg_atomic_write_bytes(save_p, content)
                     except Exception:
                         pass
                 _clear_global_parish_members_memo()
@@ -6809,6 +6832,27 @@ def format_dataframe_for_parish_display(df_in: pd.DataFrame, parish_scope: str) 
     return df_in.drop(columns=drop_hk) if drop_hk else df_in
 
 def load_complete_parish_members(spreadsheet_url: str):
+    """Thread-safe single-flight Census loader: instant 0.0001s in-memory hit for all concurrent users,
+    and serialized cold-start loading so 12 simultaneous logins never parse the 11MB workbook concurrently."""
+    try:
+        _today_iso_fast = get_philippine_now().strftime("%Y-%m-%d")
+    except Exception:
+        _today_iso_fast = datetime.now().strftime("%Y-%m-%d")
+    _sig_fast = _get_live_census_state_signature()
+    _fmk_fast = f"{_today_iso_fast}_{_sig_fast}" if _sig_fast else ""
+    if _fmk_fast and _GLOBAL_PARISH_MEMBERS_MEMO.get("fast_memo_key") == _fmk_fast:
+        _g_fast = _GLOBAL_PARISH_MEMBERS_MEMO.get("df")
+        if isinstance(_g_fast, pd.DataFrame) and not _g_fast.empty:
+            return _g_fast.copy(), _GLOBAL_PARISH_MEMBERS_MEMO.get("label", "CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx")
+    with _CTG_CENSUS_LOAD_LOCK:
+        if _fmk_fast and _GLOBAL_PARISH_MEMBERS_MEMO.get("fast_memo_key") == _fmk_fast:
+            _g_fast2 = _GLOBAL_PARISH_MEMBERS_MEMO.get("df")
+            if isinstance(_g_fast2, pd.DataFrame) and not _g_fast2.empty:
+                return _g_fast2.copy(), _GLOBAL_PARISH_MEMBERS_MEMO.get("label", "CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx")
+        return _load_complete_parish_members_locked(spreadsheet_url)
+
+
+def _load_complete_parish_members_locked(spreadsheet_url: str):
     standard_cols = [
         "Parish", "Family ID", "Head of Family", "No.", "Full Name", "Relationship",
         "Sex", "Birthdate", "Age", "Category", "Civil Status", "Student/Working",
@@ -6832,12 +6876,7 @@ def load_complete_parish_members(spreadsheet_url: str):
         if isinstance(g_df, pd.DataFrame) and not g_df.empty:
             return g_df.copy(), _GLOBAL_PARISH_MEMBERS_MEMO.get("label", src_label)
 
-    # Acquire single-flight lock so 12 concurrent users never parse the 11MB Excel simultaneously
-    with _CTG_CENSUS_LOAD_LOCK:
-        if fast_memo_key and _GLOBAL_PARISH_MEMBERS_MEMO.get("fast_memo_key") == fast_memo_key:
-            g_df2 = _GLOBAL_PARISH_MEMBERS_MEMO.get("df")
-            if isinstance(g_df2, pd.DataFrame) and not g_df2.empty:
-                return g_df2.copy(), _GLOBAL_PARISH_MEMBERS_MEMO.get("label", src_label)
+
 
     # 2. Instant 0.008s persistent pickle cache hit on cold start / server restart
     if state_sig and os.path.exists(LOCAL_FAST_CENSUS_PICKLE_CACHE):
@@ -9839,10 +9878,17 @@ LOCAL_DELETED_CHAT_IDS_FILE = "ctg_deleted_chat_ids.json"
 def _load_deleted_chat_tombstones() -> set:
     if os.path.exists(LOCAL_DELETED_CHAT_IDS_FILE):
         try:
+            _st_t = os.stat(LOCAL_DELETED_CHAT_IDS_FILE)
+            _t_sig = (_st_t.st_mtime_ns, _st_t.st_size)
+            if _CTG_CHAT_TOMBSTONES_MEMO.get("sig") == _t_sig:
+                return set(_CTG_CHAT_TOMBSTONES_MEMO["data"])
             with open(LOCAL_DELETED_CHAT_IDS_FILE, "r", encoding="utf-8") as f:
                 data = json.load(f)
             if isinstance(data, list):
-                return set(str(x) for x in data if x)
+                _t_set = set(str(x) for x in data if x)
+                _CTG_CHAT_TOMBSTONES_MEMO["sig"] = _t_sig
+                _CTG_CHAT_TOMBSTONES_MEMO["data"] = _t_set
+                return set(_t_set)
         except Exception:
             pass
     return set()
@@ -9850,6 +9896,8 @@ def _load_deleted_chat_tombstones() -> set:
 def _save_deleted_chat_tombstones(tombstones: set):
     try:
         _ctg_atomic_write_json(LOCAL_DELETED_CHAT_IDS_FILE, sorted(list(tombstones)), indent=2)
+        _CTG_CHAT_TOMBSTONES_MEMO["sig"] = None
+        _CTG_CHAT_MSGS_MEMO["sig"] = None
     except Exception:
         pass
 
@@ -9863,8 +9911,21 @@ def _ensure_chat_msg_id(m: dict, idx: int = 0) -> str:
     return gen_id
 
 def load_internal_chat_messages(sync_cloud: bool = False) -> list:
-    """Fast, uncached local JSON read (0.0001s) with permanent tombstone filtering so deleted chats vanish immediately and never return."""
+    """Instant (0.00001s) mtime-memoized local JSON read with permanent tombstone filtering so deleted chats vanish immediately and never lag reruns."""
     tombstones = _load_deleted_chat_tombstones()
+    _chat_sig = None
+    _tomb_sig = _CTG_CHAT_TOMBSTONES_MEMO.get("sig")
+    if not sync_cloud:
+        if not os.path.exists(LOCAL_CHAT_FILE):
+            return []
+        try:
+            _st_c = os.stat(LOCAL_CHAT_FILE)
+            _chat_sig = (_st_c.st_mtime_ns, _st_c.st_size)
+            if _CTG_CHAT_MSGS_MEMO.get("sig") == _chat_sig and _CTG_CHAT_MSGS_MEMO.get("tomb_sig") == _tomb_sig:
+                return list(_CTG_CHAT_MSGS_MEMO["data"])
+        except Exception:
+            _chat_sig = None
+
     messages: Any = []
     changed_local: Any = False
 
@@ -9916,8 +9977,14 @@ def load_internal_chat_messages(sync_cloud: bool = False) -> list:
     if changed_local:
         try:
             _ctg_atomic_write_json(LOCAL_CHAT_FILE, messages, indent=2)
+            _st_c2 = os.stat(LOCAL_CHAT_FILE)
+            _chat_sig = (_st_c2.st_mtime_ns, _st_c2.st_size)
         except Exception:
             pass
+    if _chat_sig is not None:
+        _CTG_CHAT_MSGS_MEMO["sig"] = _chat_sig
+        _CTG_CHAT_MSGS_MEMO["tomb_sig"] = _tomb_sig
+        _CTG_CHAT_MSGS_MEMO["data"] = list(messages)
     return messages
 
 def _persist_chat_messages_list(msgs: list, sync_to_drive: bool = False):
@@ -17005,15 +17072,20 @@ def reset_all_parish_operations_and_reports_records(mark_config_flag: bool = Tru
     return True, "Matagumpay na na-reset ang lahat ng uploaded records sa 1. Parish Operations & Reports (" + ", ".join(cleared_summary) + "). Hindi ginalaw ang Parish Census at Sacramental Records!"
 
 
-def cleanup_google_drive_test_uploads_and_restore_blank_2027() -> tuple[bool, str]:
+def cleanup_google_drive_test_uploads_and_restore_blank_2027(
+    target_month_folder: str = "ALL_MODIFIED",
+    include_upload_folder: bool = True,
+) -> tuple[bool, str]:
     """Master Admin 1-Click Pre-2027 Full Cleanup (Local + Google Drive):
     1. Clears all local test records (Weekly Reports, Outreach, Visitors/Inactive, Notifications, Chat, Audit Logs).
-    2. Moves any uploaded test files in Google Drive's 'Upload the Image_Excel File here!' parish subfolders to Trash
+    2. Moves uploaded test files in Google Drive's 'Upload the Image_Excel File here!' parish subfolders to Trash
        (preserving the official blank 12-Month Per-Parish templates).
-    3. Restores clean blank 2027 Consolidation and monthly/weekly PWR files on Google Drive from 2027_blank_folders_build/.
+    3. Restores clean blank 'CTG_PWR_2027_CONSOLIDATION.xlsx' and 'PWR. 2027 MASTER TEMPLATE (JAN. TO DEC. 2027) - UPDATED.xlsx'.
+    4. Restores populated/test-modified weekly Excel files inside '2. CTG Ministry Hub (Weekly Report January-December 2027)'
+       monthly folders ('01. JANUARY 2027' through '12. DECEMBER 2027', e.g., PWR. January 1st Week.xlsx, PWR. January 2nd Week.xlsx)
+       back to clean blank 2027 templates from 2027_blank_folders_build/ — keeping all Drive File IDs & links 100% intact!
     NEVER touches 2. Parish Census & Member Directory, 3. Sacramental Records (BOOK 1-9 & Marriage), or User Accounts."""
     summary: list[str] = []
-    # 1. Local full reset
     try:
         _, local_msg = reset_all_parish_operations_and_reports_records(mark_config_flag=True)
         summary.append(f"Local reset OK ({local_msg})")
@@ -17022,73 +17094,159 @@ def cleanup_google_drive_test_uploads_and_restore_blank_2027() -> tuple[bool, st
     with _CTG_OUTREACH_FETCH_LOCK:
         _CTG_OUTREACH_LIVE_MEMO["ts"] = 0.0
         _CTG_OUTREACH_LIVE_MEMO["df"] = None
-    # Clear local chat & security audit logs
     try:
         _ctg_atomic_write_json(LOCAL_CHAT_FILE, [], indent=2)
         _ctg_atomic_write_json(LOCAL_SECURITY_AUDIT_LOG_FILE, [], indent=2)
+        _CTG_CHAT_MSGS_MEMO["sig"] = None
     except Exception:
         pass
 
-    # 2. Google Drive cleanup (only if authenticated Drive service is available)
     svc = get_google_drive_service()
     if not svc:
         return True, " | ".join(summary) + " | ⚠️ Google Drive hindi konektado sa session na ito (local clean lang ang natapos)."
 
     trashed_cnt = 0
-    restored_cnt = 0
-    try:
-        # Locate 'Upload the Image_Excel File here!' folder on Google Drive
-        q_up = "name = 'Upload the Image_Excel File here!' and mimeType = 'application/vnd.google-apps.folder' and trashed = false"
-        up_res = svc.files().list(q=q_up, fields="files(id, name)", supportsAllDrives=True, includeItemsFromAllDrives=True).execute()
-        up_folders = up_res.get("files", [])
-        for uf in up_folders:
-            # List parish subfolders inside Upload folder
-            sub_res = svc.files().list(
-                q=f"'{uf['id']}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false",
-                fields="files(id, name)", pageSize=50, supportsAllDrives=True, includeItemsFromAllDrives=True
+    restored_cons_cnt = 0
+    restored_weekly_cnt = 0
+    restored_weekly_names: list[str] = []
+
+    if include_upload_folder:
+        try:
+            q_up = "name contains 'Upload the Image' and mimeType = 'application/vnd.google-apps.folder' and trashed = false"
+            up_res = svc.files().list(
+                q=q_up, fields="files(id, name)", pageSize=10,
+                supportsAllDrives=True, includeItemsFromAllDrives=True
             ).execute()
-            for pf in sub_res.get("files", []):
-                f_res = svc.files().list(
-                    q=f"'{pf['id']}' in parents and trashed = false",
-                    fields="files(id, name, mimeType)", pageSize=100, supportsAllDrives=True, includeItemsFromAllDrives=True
+            for uf in up_res.get("files", []):
+                sub_res = svc.files().list(
+                    q=f"'{uf['id']}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false",
+                    fields="files(id, name)", pageSize=50,
+                    supportsAllDrives=True, includeItemsFromAllDrives=True
                 ).execute()
-                for item in f_res.get("files", []):
-                    nm_u = str(item.get("name", "")).upper()
-                    # Keep the official blank 12-month per-parish template intact; trash uploaded dated test files
-                    if "JAN. TO DEC. 2027" in nm_u and nm_u.endswith(".XLSX"):
-                        continue
+                for pf in sub_res.get("files", []):
+                    f_res = svc.files().list(
+                        q=f"'{pf['id']}' in parents and trashed = false",
+                        fields="files(id, name, mimeType)", pageSize=100,
+                        supportsAllDrives=True, includeItemsFromAllDrives=True
+                    ).execute()
+                    for item in f_res.get("files", []):
+                        nm_u = str(item.get("name", "")).upper()
+                        if "JAN. TO DEC. 2027" in nm_u and nm_u.endswith(".XLSX"):
+                            continue
+                        try:
+                            svc.files().update(fileId=item["id"], body={"trashed": True}, supportsAllDrives=True).execute()
+                            trashed_cnt += 1
+                        except Exception:
+                            pass
+            summary.append(f"Drive uploaded test files trashed: {trashed_cnt}")
+        except Exception as ex:
+            summary.append(f"Drive upload-folder cleanup warning: {ex}")
+
+    blank_root = os.path.join("2027_blank_folders_build", "2. CTG Ministry Hub (Weekly Report January-December 2027)")
+    if MediaIoBaseUpload is not None:
+        for tpl_name, local_rel in [
+            ("CTG_PWR_2027_CONSOLIDATION.xlsx", os.path.join("2027_blank_folders_build", "CTG_PWR_2027_CONSOLIDATION.xlsx")),
+            ("PWR. 2027 MASTER TEMPLATE (JAN. TO DEC. 2027) - UPDATED.xlsx", os.path.join(blank_root, "PWR. 2027 MASTER TEMPLATE (JAN. TO DEC. 2027) - UPDATED.xlsx")),
+        ]:
+            if not os.path.exists(local_rel):
+                continue
+            try:
+                safe_q_name = tpl_name.replace("'", "\'")
+                c_res = svc.files().list(
+                    q=f"name = '{safe_q_name}' and trashed = false",
+                    fields="files(id, name)", pageSize=10,
+                    supportsAllDrives=True, includeItemsFromAllDrives=True
+                ).execute()
+                with open(local_rel, "rb") as bf:
+                    tpl_bytes = bf.read()
+                for cf in c_res.get("files", []):
                     try:
-                        svc.files().update(fileId=item["id"], body={"trashed": True}, supportsAllDrives=True).execute()
-                        trashed_cnt += 1
+                        media = MediaIoBaseUpload(
+                            io.BytesIO(tpl_bytes),
+                            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                            resumable=False,
+                        )
+                        svc.files().update(fileId=cf["id"], media_body=media, supportsAllDrives=True).execute()
+                        restored_cons_cnt += 1
                     except Exception:
                         pass
-        summary.append(f"Google Drive uploaded test files trashed: {trashed_cnt}")
-    except Exception as ex:
-        summary.append(f"Drive upload-folder cleanup warning: {ex}")
+            except Exception:
+                pass
+        if restored_cons_cnt:
+            summary.append(f"Drive Blank Consolidation/Master restored: {restored_cons_cnt}")
 
-    # 3. Restore clean blank CTG_PWR_2027_CONSOLIDATION.xlsx on Drive
-    try:
-        blank_cons_path = os.path.join("2027_blank_folders_build", "CTG_PWR_2027_CONSOLIDATION.xlsx")
-        if os.path.exists(blank_cons_path) and MediaIoBaseUpload is not None:
-            q_c = "name = 'CTG_PWR_2027_CONSOLIDATION.xlsx' and trashed = false"
-            c_res = svc.files().list(q=q_c, fields="files(id, name)", supportsAllDrives=True, includeItemsFromAllDrives=True).execute()
-            with open(blank_cons_path, "rb") as bf:
-                cons_bytes = bf.read()
-            for cf in c_res.get("files", []):
-                try:
-                    media = MediaIoBaseUpload(
-                        io.BytesIO(cons_bytes),
-                        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                        resumable=False,
-                    )
-                    svc.files().update(fileId=cf["id"], media_body=media, supportsAllDrives=True).execute()
-                    restored_cnt += 1
-                except Exception:
-                    pass
-        if restored_cnt:
-            summary.append(f"Drive Blank Consolidation restored: {restored_cnt}")
-    except Exception as ex:
-        summary.append(f"Drive consolidation restore warning: {ex}")
+    if MediaIoBaseUpload is not None and os.path.isdir(blank_root):
+        try:
+            weekly_root_id = ""
+            try:
+                _w_url = st.session_state.get("custom_secrets", {}).get("WEEKLY_REPORT_FOLDER_URL", ACTIVE_WEEKLY_FOLDER_URL)
+                weekly_root_id = extract_id_from_url(str(_w_url or "")) or ""
+            except Exception:
+                weekly_root_id = ""
+            if not weekly_root_id:
+                q_wr = "name contains 'Weekly Report January-December 2027' and mimeType = 'application/vnd.google-apps.folder' and trashed = false"
+                wr_res = svc.files().list(
+                    q=q_wr, fields="files(id, name)", pageSize=5,
+                    supportsAllDrives=True, includeItemsFromAllDrives=True
+                ).execute()
+                if wr_res.get("files"):
+                    weekly_root_id = wr_res["files"][0]["id"]
+
+            if weekly_root_id:
+                m_res = svc.files().list(
+                    q=f"'{weekly_root_id}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false",
+                    fields="files(id, name)", pageSize=50,
+                    supportsAllDrives=True, includeItemsFromAllDrives=True
+                ).execute()
+                drive_month_folders = {str(mf.get("name", "")).strip(): mf["id"] for mf in m_res.get("files", [])}
+                only_modified = (target_month_folder == "ALL_MODIFIED")
+
+                local_month_dirs = sorted(
+                    d_nm for d_nm in os.listdir(blank_root)
+                    if os.path.isdir(os.path.join(blank_root, d_nm)) and "2027" in d_nm and d_nm[:2].isdigit()
+                )
+                for m_dir in local_month_dirs:
+                    if target_month_folder not in ("ALL_MODIFIED", "ALL_FORCE") and m_dir != target_month_folder:
+                        continue
+                    drv_mf_id = drive_month_folders.get(m_dir)
+                    if not drv_mf_id:
+                        continue
+                    wf_res = svc.files().list(
+                        q=f"'{drv_mf_id}' in parents and trashed = false",
+                        fields="files(id, name, size, modifiedTime)", pageSize=30,
+                        supportsAllDrives=True, includeItemsFromAllDrives=True
+                    ).execute()
+                    for drv_f in wf_res.get("files", []):
+                        fname = str(drv_f.get("name", "")).strip()
+                        local_blank_fp = os.path.join(blank_root, m_dir, fname)
+                        if not os.path.isfile(local_blank_fp):
+                            continue
+                        blank_sz = os.path.getsize(local_blank_fp)
+                        drv_sz = int(drv_f.get("size") or 0)
+                        drv_mt = str(drv_f.get("modifiedTime") or "")
+                        is_dirty = (abs(drv_sz - blank_sz) > 1024) or (drv_mt >= "2026-12-10T00:00:00Z")
+                        if only_modified and not is_dirty:
+                            continue
+                        try:
+                            with open(local_blank_fp, "rb") as bf:
+                                blank_bytes = bf.read()
+                            media = MediaIoBaseUpload(
+                                io.BytesIO(blank_bytes),
+                                mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                resumable=False,
+                            )
+                            svc.files().update(fileId=drv_f["id"], media_body=media, supportsAllDrives=True).execute()
+                            restored_weekly_cnt += 1
+                            restored_weekly_names.append(fname)
+                        except Exception:
+                            pass
+            if restored_weekly_cnt:
+                sample_lbl = ", ".join(restored_weekly_names[:5]) + ("..." if len(restored_weekly_names) > 5 else "")
+                summary.append(f"Drive Weekly PWR Files cleared/restored to blank: {restored_weekly_cnt} ({sample_lbl})")
+            else:
+                summary.append("Drive Weekly PWR Files: lahat ay malinis/blank na (0 modified)")
+        except Exception as ex:
+            summary.append(f"Drive weekly-folder restore warning: {ex}")
 
     return True, " | ".join(summary)
 
@@ -19834,7 +19992,6 @@ def render_weekly_report_page():
                             )
                         st.session_state["pwr_form_rev"] = st.session_state.get("pwr_form_rev", 0) + 1
                         st.success(f"✅ Na-update na sa PARISH WEEKLY REPORT at Monitoring Tables para sa **{v_parish}** ({v_month} {selected_year} - {v_week})! ({sync_msg})")
-                        time.sleep(0.1)
                         st.rerun()
                     except Exception as ex_ed:
                         dispatch_app_notification_and_messenger_alert(
@@ -20105,14 +20262,34 @@ def render_weekly_report_page():
                         _, rst_msg = reset_all_parish_operations_and_reports_records(mark_config_flag=True)
                         st.success(f"✅ {rst_msg}")
                         st.rerun()
+                    _drv_clean_choices = [
+                        "Smart Clean — Lahat ng Na-modify / May Test Data (Jan–Dec 2027) [Pinakamabilis]",
+                        "01. JANUARY 2027 (I-clear Lahat ng 5 Weeks ng January)",
+                        "02. FEBRUARY 2027", "03. MARCH 2027", "04. APRIL 2027",
+                        "05. MAY 2027", "06. JUNE 2027", "07. JULY 2027", "08. AUGUST 2027",
+                        "09. SEPTEMBER 2027", "10. OCTOBER 2027", "11. NOVEMBER 2027", "12. DECEMBER 2027",
+                        "Force Restore Lahat ng 52 Weeks (Jan–Dec 2027)",
+                    ]
+                    _sel_drv_clean = st.selectbox(
+                        "📂 Aling Google Drive Weekly Folder(s) ang I-clear pabalik sa Blank 2027 Template?",
+                        _drv_clean_choices,
+                        index=0,
+                        key="sel_master_drive_clean_scope_2027",
+                    )
                     if st.button(
-                        "☁️ Full Pre-2027 Cleanup: Linisin Pati Test Files sa Google Drive & I-restore ang Blank Consolidation",
+                        "☁️ Full Pre-2027 Cleanup: I-clear ang Local + Google Drive Weekly Files (01. JANUARY 2027, Consolidation & Uploads)",
                         use_container_width=True,
                         disabled=not confirm_ops_rst,
                         key="btn_master_full_drive_cleanup_2027",
                     ):
-                        with st.spinner("Nililinis ang local test records at Google Drive uploaded test files..."):
-                            _, drv_msg = cleanup_google_drive_test_uploads_and_restore_blank_2027()
+                        if _sel_drv_clean.startswith("Smart Clean"):
+                            _clean_mode = "ALL_MODIFIED"
+                        elif _sel_drv_clean.startswith("Force Restore"):
+                            _clean_mode = "ALL_FORCE"
+                        else:
+                            _clean_mode = _sel_drv_clean.split(" (")[0].strip()
+                        with st.spinner("Nililinis ang local records at ibinabalik sa blank 2027 template ang mga Google Drive Weekly files..."):
+                            _, drv_msg = cleanup_google_drive_test_uploads_and_restore_blank_2027(target_month_folder=_clean_mode)
                         st.success(f"✅ {drv_msg}")
                         st.rerun()
 
@@ -20183,7 +20360,6 @@ def render_weekly_report_page():
                                 st.session_state["_next_mon_view_month"] = nr_target_month
                                 st.session_state["_next_mon_view_week"] = nr_target_week
                                 st.success(f"✅ Nalagyan na ng '(No Report)' ang {nr_target_parish} para sa {nr_target_month} {selected_year} ({nr_target_week})!")
-                                time.sleep(0.1)
                                 st.rerun()
                         with nr_btn_2:
                             if st.button(f"♻️ Alisin ang '(No Report)' ({nr_target_parish} • {nr_target_month} {nr_target_week})", use_container_width=True, key="btn_clear_no_report"):
@@ -20196,7 +20372,6 @@ def render_weekly_report_page():
                                 st.session_state["_next_mon_view_month"] = nr_target_month
                                 st.session_state["_next_mon_view_week"] = nr_target_week
                                 st.success(f"♻️ Inalis na ang '(No Report)' sa {nr_target_parish} para sa {nr_target_month} {selected_year} ({nr_target_week})!")
-                                time.sleep(0.1)
                                 st.rerun()
 
                         marked_nr_parishes = [
@@ -20241,7 +20416,6 @@ def render_weekly_report_page():
                                 st.session_state["_next_mon_view_month"] = ev_target_month
                                 st.session_state["_next_mon_view_week"] = ev_target_week
                                 st.success(f"🏛️ Nalagyan na ng '(Church Event: {ev_title_input})' ang {ev_target_parish} para sa {ev_target_month} {selected_year} ({ev_target_week}) at awtomatikong binawasan ng 1 week ang # OF WEEKS!")
-                                time.sleep(0.1)
                                 st.rerun()
                         with ev_btn_2:
                             if st.button(f"♻️ Alisin ang '(Church Event)' & Ibalik ang Week Count ({ev_target_parish} • {ev_target_month} {ev_target_week})", use_container_width=True, key="btn_clear_church_event"):
@@ -20254,7 +20428,6 @@ def render_weekly_report_page():
                                 st.session_state["_next_mon_view_month"] = ev_target_month
                                 st.session_state["_next_mon_view_week"] = ev_target_week
                                 st.success(f"♻️ Inalis na ang '(Church Event)' sa {ev_target_parish} para sa {ev_target_month} {selected_year} ({ev_target_week}) at naibalik na ang # OF WEEKS!")
-                                time.sleep(0.1)
                                 st.rerun()
 
                         marked_ev_parishes = [
@@ -20309,7 +20482,6 @@ def render_weekly_report_page():
                                     )
                                 st.cache_data.clear()
                                 st.success("✅ Matagumpay na na-update ang mga Google Drive Links para sa Weekly Report at Consolidation!")
-                                time.sleep(0.1)
                                 st.rerun()
                         with lu_b2:
                             if st.button("🔄 I-pull at I-sync sa App ang mga In-adjust na Data Mula sa Google Drive", use_container_width=True, key="btn_pull_adm_wk_drive"):
@@ -20318,7 +20490,6 @@ def render_weekly_report_page():
                                     _, msg_f = sync_weekly_reports_from_google_drive_folder(in_wk_folder_url or ACTIVE_WEEKLY_FOLDER_URL, view_month, view_week)
                                     st.cache_data.clear()
                                     st.success(f"✅ {msg_p} | {msg_f}")
-                                    time.sleep(0.1)
                                     st.rerun()
 
                         # Edit or replace any saved Weekly Report link in-place
@@ -20342,7 +20513,6 @@ def render_weekly_report_page():
                                     save_drive_links_registry(reg_all_wk)
                                     st.cache_data.clear()
                                     st.success("✅ Na-update na ang Google Drive link sa listahan!")
-                                    time.sleep(0.1)
                                     st.rerun()
             if not is_master:
                 if _pwr_dev_mode == "Mobile Phone Preview":
@@ -21316,7 +21486,6 @@ def render_weekly_report_page():
                             with st.spinner("Inilalagay ang lahat ng isinumiteng datos ng 10 Parokya (Jan–Dec) sa CTG_PWR_2027_CONSOLIDATION.xlsx..."):
                                 _, msg_all = update_pwr_2027_consolidation_excel_on_drive("", "", sync_all_from_db=db_live)
                                 st.success(f"✅ {msg_all}")
-                                time.sleep(0.1)
                                 st.rerun()
 
                     cur_ed_rows = _compute_parish_month_8_activities_rows(pwr_ed_month, pwr_ed_parish)
@@ -21423,7 +21592,6 @@ def render_weekly_report_page():
                                     except Exception:
                                         pass
                             st.success(f"✅ Na-save na ang Report para sa **{pwr_ed_parish}** ({pwr_ed_month.upper()} {selected_year})! ({sync_status_msg})")
-                            time.sleep(0.1)
                             st.rerun()
 
                 # =================================================================
@@ -21818,7 +21986,6 @@ def render_weekly_report_page():
                             is_error=False
                         )
                         st.success(f"Binura na ang na-populate na data para sa {del_target_p} ({view_month} - {view_week})!")
-                        time.sleep(0.1)
                         st.rerun()
 
 def _format_grouped_ministry_percentages(pcts_dict: dict, is_hongkong: bool = False, lang: str = "English") -> str:
@@ -22231,7 +22398,6 @@ def render_encoder_and_viewer_access_manager_panel(context_key: str = "outreach"
                     acc_reg[sel_ev_slot]["updated_at"] = f"{get_philippine_datetime_str()} (by {st.session_state.get('logged_in_username', 'admin')})"
                     save_encrypted_accounts_registry(acc_reg)
                     st.success(f"✅ Na-update na ang access para sa **{sel_ev_slot}** (Username: `{acc_reg[sel_ev_slot].get('username')}`, Role: **{new_r_ev}**)!")
-                    time.sleep(0.1)
                     st.rerun()
 
 
@@ -22402,10 +22568,12 @@ def render_outreach_visitation_missionary_page():
     )
     # Automatic Google Drive Auto-Sync on page load (throttled every 60s so data stays fresh automatically)
     _now_out_ts = time.time()
-    if _now_out_ts - float(st.session_state.get("_last_outreach_autosync_ts", 0.0)) >= 300.0:
+    _global_out_ts = float(_CTG_OUTREACH_AUTOSYNC_GLOBAL.get("last_ts", 0.0) or 0.0)
+    if _now_out_ts - max(float(st.session_state.get("_last_outreach_autosync_ts", 0.0)), _global_out_ts) >= 300.0:
         try:
             st.session_state["_last_outreach_autosync_ts"] = _now_out_ts
-            _out_auto_df, _out_auto_msg = fetch_outreach_drive_spreadsheet_df(force_live_drive=True)
+            _CTG_OUTREACH_AUTOSYNC_GLOBAL["last_ts"] = _now_out_ts
+            _out_auto_df, _out_auto_msg = fetch_outreach_drive_spreadsheet_df(force_live_drive=False)
             if isinstance(_out_auto_df, pd.DataFrame) and not _out_auto_df.empty:
                 st.session_state["_last_outreach_autosync_status"] = f"☁️ Auto-Synced sa Google Drive ({len(_out_auto_df)} responses)"
         except Exception:
@@ -22557,7 +22725,6 @@ def render_outreach_visitation_missionary_page():
                 st.success(f"✅ {n_msg}")
             else:
                 st.info(f"ℹ️ {n_msg}")
-            time.sleep(0.1)
             st.rerun()
 
     # =====================================================================
@@ -22860,7 +23027,6 @@ def render_outreach_visitation_missionary_page():
                     push_status.update(label=f"✅ Matagumpay na na-check at na-push ang {pushed_rows_cnt} record(s) sa Google Drive Weekly Report & Consolidation!", state="complete", expanded=False)
                     st.session_state["pwr_form_rev"] = st.session_state.get("pwr_form_rev", 0) + 1
                     st.success(f"✅ Matagumpay na na-check, na-type sa App tables, at na-push sa Google Drive Weekly Report, Parish Monitoring Report & Consolidation ang {pushed_rows_cnt} record(s)! ({last_push_msg})")
-                    time.sleep(0.1)
                     st.rerun()
             with chk_b2:
                 if is_master and st.button(
@@ -22874,7 +23040,6 @@ def render_outreach_visitation_missionary_page():
                     fetch_outreach_drive_spreadsheet_df.clear()
                     st.session_state.pop("_last_autosynced_outreach_sheet_hash", None)
                     st.success("♻️ Na-restore na ang lahat ng Google Form rows at awtomatikong isi-sync ngayon!")
-                    time.sleep(0.1)
                     st.rerun()
 
     # =====================================================================
@@ -23202,7 +23367,6 @@ def render_outreach_visitation_missionary_page():
                         )
                         st.session_state["pwr_form_rev"] = st.session_state.get("pwr_form_rev", 0) + 1
                         st.success(f"✅ {d_msg}")
-                        time.sleep(0.1)
                         st.rerun()
             else:
                 st.caption("Wala pang naka-save na Outreach record para sa napiling parokya.")
@@ -23464,7 +23628,6 @@ with st.sidebar:
                 _sb_prog.progress(100, text=f"✅ Step 3/3 (⏱️ {_el_sb:.1f}s): Tapos na ang pag-sync!")
                 _sb_st.update(label=f"✅ Tapos na ang Google Drive Sync (⏱️ {_el_sb:.1f}s)", state="complete", expanded=False)
                 st.success(f"{msg} | {msg_c}")
-                time.sleep(0.1)
                 st.rerun()
         if st.session_state.get("last_weekly_drive_sync_msg"):
             st.success(st.session_state["last_weekly_drive_sync_msg"])
@@ -23765,7 +23928,6 @@ def render_ministry_messenger_page():
                         target_msg_id = msg_del_options[sel_msg_to_del][0]
                         delete_internal_chat_messages_by_ids({target_msg_id})
                         st.success("Binura na ang napiling mensahe!")
-                        time.sleep(0.1)
                         st.rerun()
                 with del_c3:
                     st.write("")
@@ -23773,7 +23935,6 @@ def render_ministry_messenger_page():
                         ids_filter = {m.get("id") for m in mon_list if m.get("id")}
                         delete_internal_chat_messages_by_ids(ids_filter)
                         st.success(f"Binura na ang {len(ids_filter)} mensahe!")
-                        time.sleep(0.1)
                         st.rerun()
 
 # =====================================================================
@@ -24192,7 +24353,6 @@ def render_parish_directory_and_census_view(page_heading: str, page_subtitle: st
                     _, lbl_s = fetch_live_excel_bytes(ACTIVE_SPREADSHEET_URL, force_cloud=True)
                     st.session_state["last_census_excel_sync_ph"] = get_philippine_datetime_str()
                     st.success(f"✅ Na-sync na ang pinakabagong datos para sa **{_cen_target_parish}** at lahat ng Leaders Admin ({lbl_s})!")
-                    time.sleep(0.1)
                     st.rerun()
             if st.button("💽 Backup to Hard Drive", use_container_width=True, key=f"cen_tools_hdd_bak_{_cen_slug}"):
                 ok_hd_c, msg_hd_c = sync_all_app_data_to_external_hard_drive()
@@ -24261,7 +24421,6 @@ def render_parish_directory_and_census_view(page_heading: str, page_subtitle: st
                         _, lbl_fresh = fetch_live_excel_bytes(ACTIVE_SPREADSHEET_URL, force_cloud=True)
                         st.session_state["last_census_excel_sync_ph"] = get_philippine_datetime_str()
                         st.success(f"✅ Na-pull at na-update na ang pinakabagong adjustments para sa Master Admin at lahat ng Leaders Admin ({lbl_fresh})!")
-                        time.sleep(0.1)
                         st.rerun()
             if is_hk_census_view:
                 edit_cols_order = [
@@ -24318,7 +24477,6 @@ def render_parish_directory_and_census_view(page_heading: str, page_subtitle: st
                                     except Exception:
                                         pass
                                 st.success(f"✅ {msg_b}")
-                                time.sleep(0.1)
                                 st.rerun()
                             else:
                                 st.error(msg_b)
@@ -24444,7 +24602,6 @@ def render_parish_directory_and_census_view(page_heading: str, page_subtitle: st
                             get_current_chat_identity()
                         )
                         st.success(f"✅ {msg}")
-                        time.sleep(0.1)
                         st.rerun()
                     else:
                         st.error(msg)
@@ -24533,7 +24690,6 @@ def render_parish_directory_and_census_view(page_heading: str, page_subtitle: st
                             st.success(f"✅ Matagumpay na na-sync ang Master Census Excel mula sa Google Drive ({lbl_cloud})!")
                         else:
                             st.info("ℹ️ Naka-load ang Master Census Database (CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx).")
-                        time.sleep(0.1)
                         st.rerun()
             with up_cen_c2:
                 uploaded_census_xlsx = st.file_uploader(
@@ -24550,7 +24706,6 @@ def render_parish_directory_and_census_view(page_heading: str, page_subtitle: st
                                 st.session_state["last_census_excel_sync_ph"] = get_philippine_datetime_str()
                                 st.cache_data.clear()
                                 st.success(f"✅ Matagumpay na naipasok ang `{uploaded_census_xlsx.name}`! ({msg_c})")
-                                time.sleep(0.1)
                                 st.rerun()
                             else:
                                 st.error("⚠️ Ang in-upload na Excel file ay walang 'HEAD OF FAMILY MASTER' o Parish Census sheets.")
@@ -26736,7 +26891,6 @@ def render_devotional_dashboard_portal() -> None:
                     st.success(f"✅ {s_msg}")
                 else:
                     st.info(f"ℹ️ {s_msg}")
-                time.sleep(0.1)
                 st.rerun()
     with c_nav:
         _, next_mw = get_next_and_prev_month_week_2027(sel_month, sel_week, 2027)
@@ -27109,7 +27263,6 @@ def render_devotional_dashboard_portal() -> None:
     ):
         _, msg_del_cur = delete_devotional_record_and_sync(p_full_ed, sel_month, sel_week, slot_no=None)
         st.success(f"🗑️ {msg_del_cur}")
-        time.sleep(0.1)
         st.rerun()
 
     # -----------------------------------------------------------------
@@ -27182,7 +27335,6 @@ def render_devotional_dashboard_portal() -> None:
                     dp_full, dm_nm, dw_nm, d_slot = del_history_map[sel_del_dev_lbl]
                     _, del_msg = delete_devotional_record_and_sync(dp_full, dm_nm, dw_nm, slot_no=d_slot)
                     st.success(f"✅ {del_msg}")
-                    time.sleep(0.1)
                     st.rerun()
         else:
             st.caption("Wala pang naitalang Devotional session sa 2027 para sa napiling parokya.")
@@ -28819,7 +28971,6 @@ if app_mode == "➕ Magdagdag ng Miyembro & Litrato":
                                 )
                                 if ok_ins:
                                     st.success(msg_ins)
-                                    time.sleep(0.1)
                                     st.rerun()
                                 else:
                                     st.error(msg_ins)
@@ -29115,7 +29266,6 @@ if app_mode == "➕ Magdagdag ng Miyembro & Litrato":
                                         st.success(f"✅ {msg_del}")
                                     else:
                                         st.warning(msg_del)
-                                    time.sleep(0.1)
                                     st.rerun()
 
         # =================================================================
@@ -29633,7 +29783,6 @@ if app_mode == "➕ Magdagdag ng Miyembro & Litrato":
                                     st.cache_data.clear()
                                     master_members_df, excel_filename = load_complete_parish_members(ACTIVE_SPREADSHEET_URL)
                                     st.success(f"✅ {final_pv_msg}")
-                                    time.sleep(0.1)
                                     st.rerun()
                                 else:
                                     st.error(final_pv_msg)
@@ -29763,14 +29912,12 @@ elif app_mode == "🛠️ App Settings":
                 st.session_state.ui_default_lang = new_ui_lang
                 st.session_state.ui_show_side_records = new_side_rec
                 st.success("Na-update na ang Theme at App Controller!")
-                time.sleep(0.1)
                 st.rerun()
         with col_btn_ui2:
             if st.button("🧹 I-clear ang App Cache & Refresh Data", use_container_width=True):
                 st.cache_data.clear()
                 st.cache_resource.clear()
                 st.success("Na-clear na ang cache at na-refresh ang data!")
-                time.sleep(0.1)
                 st.rerun()
 
     if tab_heads is not None:
@@ -29836,7 +29983,6 @@ elif app_mode == "🛠️ App Settings":
                                 record_security_audit_event("AUTH_PASSWORD_RESET", f"1-Time self credential setup completed for '{my_slot_key}' (new username='{new_u_self}')", severity="LOW", outcome="SUCCESS")
                                 st.session_state.logged_in_username = new_u_self
                                 st.success(f"✅ Matagumpay na na-save at na-encrypt ang iyong bagong Username (`{new_u_self}`) at Password!")
-                                time.sleep(0.1)
                                 st.rerun()
         else:
             st.markdown("#### 🛡️ Master Admin Control: Lahat ng User Accounts, Access Lock & Encrypted Password Manager")
@@ -29907,7 +30053,6 @@ elif app_mode == "🛠️ App Settings":
                         save_encrypted_accounts_registry(acc_reg)
                         record_security_audit_event("ADMIN_ACCOUNT_UPDATED", f"Updated account '{sel_acc_slot}' (user='{adm_new_u}', role='{adm_new_role}', active={adm_is_act})", "INFO")
                         st.success(f"✅ Matagumpay na na-update ang Account at 5-Tier RBAC Settings para sa **{sel_acc_slot}**!")
-                        time.sleep(0.1)
                         st.rerun()
 
             st.divider()
@@ -30316,7 +30461,6 @@ elif app_mode == "🛠️ App Settings":
                                         _, s_msg = auto_sync_from_any_drive_link(w_url.strip(), eff_m, eff_w, w_parish)
                                         st.cache_data.clear()
                                         st.success(f"✅ Naidagdag sa Weekly Report Links ang '{auto_lbl}'! ({s_msg})")
-                                        time.sleep(0.1)
                                         st.rerun()
                         else:
                             st.caption("I-paste ang maraming Google Drive links (isang link bawat linya, o `Label | Link`). Awtomatikong isasama ang lahat sa Weekly Report Links group!")
@@ -30358,7 +30502,6 @@ elif app_mode == "🛠️ App Settings":
                                         added_bulk += 1
                                 if added_bulk > 0:
                                     st.success(f"✅ Matagumpay na naidagdag ang **{added_bulk}** Weekly Report Links!")
-                                    time.sleep(0.1)
                                     st.rerun()
                                 else:
                                     st.warning("Walang nakitang valid na `https://...` Google Drive link.")
@@ -30411,7 +30554,6 @@ elif app_mode == "🛠️ App Settings":
                                 _, msg_w = auto_sync_from_any_drive_link(wk_chosen.get("url", ""), eff_m, eff_w, wk_chosen.get("parish", "Lahat ng Parokya (Master)"))
                                 st.cache_data.clear()
                                 st.success(f"✅ {msg_w}")
-                                time.sleep(0.1)
                                 st.rerun()
                         with wk_btn_c2:
                             if st.button("🗑️ Alisin ang Napiling Weekly Report Link", use_container_width=True, key="btn_del_sel_wk"):
@@ -30419,7 +30561,6 @@ elif app_mode == "🛠️ App Settings":
                                 saved_links_list.pop(wk_orig_idx)
                                 save_drive_links_registry(saved_links_list)
                                 st.success("Inalis na ang napiling Weekly Report link.")
-                                time.sleep(0.1)
                                 st.rerun()
                     else:
                         st.info("Walang Weekly Report link na tumugma sa kasalukuyang filter.")
@@ -30459,7 +30600,6 @@ elif app_mode == "🛠️ App Settings":
                                 _, c_sync_msg = auto_sync_from_any_drive_link(c_url.strip(), "January", "1st Week", c_parish)
                                 st.cache_data.clear()
                                 st.success(f"✅ Na-save at na-sync na ang '{final_c_lbl}' para sa Parish Census & Member Manager at Parish Directory! ({c_sync_msg})")
-                                time.sleep(0.1)
                                 st.rerun()
 
                     if census_links:
@@ -30506,7 +30646,6 @@ elif app_mode == "🛠️ App Settings":
                                 )
                                 st.cache_data.clear()
                                 st.success(f"✅ {msg_c_sync}")
-                                time.sleep(0.1)
                                 st.rerun()
                         with cen_btn_c2:
                             if st.button(
@@ -30518,7 +30657,6 @@ elif app_mode == "🛠️ App Settings":
                                 saved_links_list.pop(cen_orig_idx)
                                 save_drive_links_registry(saved_links_list)
                                 st.success("Inalis na ang napiling Parish Census / Directory link.")
-                                time.sleep(0.1)
                                 st.rerun()
                     else:
                         st.info("Walang nakalistang Parish Census & Member Directory link.")
@@ -30566,7 +30704,6 @@ elif app_mode == "🛠️ App Settings":
                                 _, o_msg = auto_sync_from_any_drive_link(o_url.strip(), "January", "1st Week", o_parish)
                                 st.cache_data.clear()
                                 st.success(f"✅ Naidagdag ang '{final_o_lbl}'! ({o_msg})")
-                                time.sleep(0.1)
                                 st.rerun()
 
                     if other_links:
@@ -30609,7 +30746,6 @@ elif app_mode == "🛠️ App Settings":
                                 )
                                 st.cache_data.clear()
                                 st.success(f"✅ {msg_o_sync}")
-                                time.sleep(0.1)
                                 st.rerun()
                         with oth_btn_c2:
                             if st.button(
@@ -30621,7 +30757,6 @@ elif app_mode == "🛠️ App Settings":
                                 saved_links_list.pop(oth_orig_idx)
                                 save_drive_links_registry(saved_links_list)
                                 st.success("Inalis na ang napiling Outreach / Ministry link.")
-                                time.sleep(0.1)
                                 st.rerun()
                     else:
                         st.info("Walang nakalistang Outreach o iba pang custom link (ang mga lumang link na hindi na ginagamit ay inalis na).")
@@ -30652,7 +30787,6 @@ elif app_mode == "🛠️ App Settings":
                                         st.cache_data.clear()
                                         st.cache_resource.clear()
                                         st.success(f"✅ Matagumpay na naipasok ang `{cen_up_file.name}` sa Parish Census & Member Manager at Parish Directory & Family Search! ({msg_u})")
-                                        time.sleep(0.1)
                                         st.rerun()
                                     else:
                                         st.error("⚠️ Ang in-upload na file ay walang 'HEAD OF FAMILY MASTER' o Parish sheets. Gamitin ang Panel B sa kanan kung Weekly Report ito.")
@@ -30714,7 +30848,6 @@ elif app_mode == "🛠️ App Settings":
                                                 save_weekly_monitoring_record(chosen_wk_p, chosen_wk_m, chosen_wk_w, ext_d.get("report_date", "01/02/27"), ext_d, drive_link=chosen_wk_url)
                                             st.cache_data.clear()
                                             st.success(f"✅ {msg_w} (Na-update ang Weekly Monitoring para sa {chosen_wk_m} - {chosen_wk_w}!)")
-                                        time.sleep(0.1)
                                         st.rerun()
                         else:
                             st.info("Magdagdag muna ng Weekly Report link sa Tab 1.")
@@ -30807,7 +30940,6 @@ elif app_mode == "🛠️ App Settings":
                             st.cache_data.clear()
                             st.cache_resource.clear()
                             st.success("✅ Matagumpay na na-save ang Google Drive Upload Links para sa Baptismal at Marriage Certificates!")
-                            time.sleep(0.1)
                             st.rerun()
 
                     st.divider()
@@ -31116,7 +31248,6 @@ elif app_mode == "🛠️ App Settings":
                         ok_fl_f, msg_fl_f = flush_all_pending_drive_uploads_and_excel(ACTIVE_SPREADSHEET_URL)
                         st.cache_data.clear()
                         st.success(f"✅ Na-save na ang mga credentials at na-sync sa Cloud Vault! ({msg_fl_f})")
-                        time.sleep(0.1)
                         st.rerun()
 
     if tab_health is not None:
