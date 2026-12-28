@@ -1243,7 +1243,7 @@ DIOCESE_1_PARISHES = [
 DIOCESE_2_KEY = "DIOCESE HEAD 2 - REGION 2"
 DIOCESE_2_LEADER_NAME = "MSGR. ELORDE A. WAYET"
 DIOCESE_2_PARISHES = [
-    "ANDABUEN PARISH", "APAYAO PARISH",
+    "SANTIAGO PARISH", "ANDABUEN PARISH",
 ]
 
 DIOCESE_ACCOUNT_KEYS = [DIOCESE_1_KEY, DIOCESE_2_KEY]
@@ -3361,6 +3361,10 @@ def load_encrypted_accounts_registry() -> dict:
                         reg[k].update(v)
         except Exception:
             pass
+    if DIOCESE_2_KEY in reg and isinstance(reg[DIOCESE_2_KEY], dict):
+        reg[DIOCESE_2_KEY]["covered_parishes"] = list(DIOCESE_2_PARISHES)
+    if DIOCESE_1_KEY in reg and isinstance(reg[DIOCESE_1_KEY], dict):
+        reg[DIOCESE_1_KEY]["covered_parishes"] = list(DIOCESE_1_PARISHES)
     return reg
 
 def save_encrypted_accounts_registry(reg: dict):
@@ -15809,7 +15813,7 @@ def extract_weekly_report_via_ai_vision(file_bytes: bytes, mime_type: str, model
     return default_res
 
 # 1️⃣ TABLE 1: PARISH MONITORING REPORT (DEFAULT 0 HANGGA'T WALANG DATA MULA SA GOOGLE DRIVE EXCEL)
-def build_parish_monitoring_attendance_df(selected_month: str, selected_week: str, filter_parish: str = "Lahat ng Parokya") -> pd.DataFrame:
+def build_parish_monitoring_attendance_df(selected_month: str, selected_week: str, filter_parish: str = "Lahat ng Parokya", allowed_parishes: list[str] | None = None) -> pd.DataFrame:
     db = load_weekly_monitoring_records()
     rows: Any = []
     week_num_only = re.sub(r"\D", "", str(selected_week)) or "1"
@@ -15821,8 +15825,10 @@ def build_parish_monitoring_attendance_df(selected_month: str, selected_week: st
     sum_mw_fams, sum_mw_pax = 0, 0
     sum_ind_fams, sum_ind_pax = 0, 0
 
-    for p_name in PARISH_ORDER:
-        if filter_parish != "Lahat ng Parokya" and not normalize_parish_match(p_name, filter_parish):
+    _iter_parishes = list(allowed_parishes) if allowed_parishes else list(PARISH_ORDER)
+    _is_all_scope_f = str(filter_parish or "").startswith("Lahat ng Parokya")
+    for p_name in _iter_parishes:
+        if not _is_all_scope_f and not normalize_parish_match(p_name, filter_parish):
             continue
         key = f"{p_name.upper()}__{selected_month.upper()}__{selected_week}"
         rec = db.get(key, {})
@@ -19177,6 +19183,16 @@ def is_direct_encode_only_parish(parish_name: str) -> bool:
     return any(tok in p_up for tok in ("DUPLAS", "SANTIAGO", "ANDABUEN", "ADABUEN"))
 
 
+def is_current_user_direct_encode_only_weekly(parish_name: str = "") -> bool:
+    """Returns True when the active session should use Direct Auto-Encode only (no image/Excel upload):
+    - Duplas, Santiago, or Andabuen Parish accounts
+    - Diocese 2 Admin (Santiago & Andabuen — Region 2)
+    """
+    if is_current_user_diocese_admin() and get_current_diocese_scope_key() == DIOCESE_2_KEY:
+        return True
+    return is_direct_encode_only_parish(parish_name)
+
+
 def build_readonly_parish_attendance_rosters(parish_name: str) -> dict:
     """
     READ-ONLY zero-lag helper: Builds Active and Inactive member rosters for `parish_name`
@@ -19327,6 +19343,10 @@ def _sync_from_editor_bar():
         st.session_state["up_sel_week"] = w
     if p and p in PARISH_ORDER:
         st.session_state["up_sel_parish"] = p
+        if is_current_user_diocese_admin() or is_current_user_super_admin():
+            cur_mv = str(st.session_state.get("mon_view_parish", "") or "")
+            if "Lahat ng Parokya" not in cur_mv:
+                st.session_state["mon_view_parish"] = p
 
 @st.cache_data(ttl=3600, max_entries=2, show_spinner=False)
 def auto_poll_drive_weekly_report_changes(target_month: str, target_week: str) -> str:
@@ -19341,6 +19361,9 @@ def auto_poll_drive_weekly_report_changes(target_month: str, target_week: str) -
 
 def render_weekly_report_page():
     is_master = (st.session_state.user_role == "Master Admin")
+    is_diocese = is_current_user_diocese_admin()
+    cur_diocese_key = get_current_diocese_scope_key()
+    is_diocese_2 = bool(is_diocese and cur_diocese_key == DIOCESE_2_KEY)
     my_parish = st.session_state.get("assigned_parish", "Lahat ng Parokya")
     my_chat_identity = get_current_chat_identity()
     db_all_init = load_weekly_monitoring_records()
@@ -19363,8 +19386,10 @@ def render_weekly_report_page():
         nxt_p_val = st.session_state.pop("_next_editor_parish")
         st.session_state["editor_sel_parish"] = nxt_p_val
         st.session_state["up_sel_parish"] = nxt_p_val
-        if is_master:
-            st.session_state["mon_view_parish"] = nxt_p_val
+        if is_master or is_diocese:
+            cur_mv_p = str(st.session_state.get("mon_view_parish", "") or "")
+            if "Lahat ng Parokya" not in cur_mv_p:
+                st.session_state["mon_view_parish"] = nxt_p_val
     if "_next_editor_month" in st.session_state:
         nxt_em_val = st.session_state.pop("_next_editor_month")
         st.session_state["editor_sel_month"] = nxt_em_val
@@ -19437,13 +19462,19 @@ def render_weekly_report_page():
         view_parish_scope = st.session_state.get("mon_view_parish", PARISH_ORDER[0])
         effective_parish_filter = "Lahat ng Parokya" if "Lahat ng Parokya" in view_parish_scope else view_parish_scope
         focused_parish_for_sheets = effective_parish_filter if effective_parish_filter in PARISH_ORDER else st.session_state.get("editor_sel_parish", PARISH_ORDER[0])
-    elif is_current_user_diocese_admin():
-        master_parish_opts = allowed_wr_parishes
+    elif is_diocese:
+        _dio_all_view_lbl = f"Lahat ng Parokya ({cur_diocese_key} Full View)"
+        master_parish_opts = list(allowed_wr_parishes) + [_dio_all_view_lbl]
         if "mon_view_parish" not in st.session_state or st.session_state["mon_view_parish"] not in master_parish_opts:
-            st.session_state["mon_view_parish"] = default_parish_choice
-        view_parish_scope = st.session_state.get("mon_view_parish", default_parish_choice)
-        effective_parish_filter = view_parish_scope
-        focused_parish_for_sheets = view_parish_scope
+            st.session_state["mon_view_parish"] = _dio_all_view_lbl
+        view_parish_scope = st.session_state.get("mon_view_parish", _dio_all_view_lbl)
+        effective_parish_filter = _dio_all_view_lbl if "Lahat ng Parokya" in view_parish_scope else view_parish_scope
+        _ed_p_cand = st.session_state.get("editor_sel_parish", default_parish_choice)
+        focused_parish_for_sheets = (
+            effective_parish_filter
+            if effective_parish_filter in allowed_wr_parishes
+            else (_ed_p_cand if _ed_p_cand in allowed_wr_parishes else allowed_wr_parishes[0])
+        )
     else:
         effective_parish_filter = my_parish
         focused_parish_for_sheets = my_parish
@@ -20432,6 +20463,25 @@ def render_weekly_report_page():
             eff_p = "Lahat ng Parokya" if "Lahat ng Parokya" in vp else vp
             foc_p = eff_p if eff_p in PARISH_ORDER else st.session_state.get("editor_sel_parish", PARISH_ORDER[0])
             return eff_p, foc_p
+        if is_diocese:
+            _dio_all_lbl = f"Lahat ng Parokya ({cur_diocese_key} Full View)"
+            dio_parish_opts = list(allowed_wr_parishes) + [_dio_all_lbl]
+            if "mon_view_parish" not in st.session_state or st.session_state["mon_view_parish"] not in dio_parish_opts:
+                st.session_state["mon_view_parish"] = _dio_all_lbl
+            vp = st.selectbox(
+                "🏛️ Parokya (Diocese Scope):",
+                dio_parish_opts,
+                key="mon_view_parish",
+                on_change=_sync_from_top_bar,
+            )
+            eff_p = _dio_all_lbl if "Lahat ng Parokya" in vp else vp
+            _ed_cand = st.session_state.get("editor_sel_parish", allowed_wr_parishes[0])
+            foc_p = (
+                eff_p
+                if eff_p in allowed_wr_parishes
+                else (_ed_cand if _ed_cand in allowed_wr_parishes else allowed_wr_parishes[0])
+            )
+            return eff_p, foc_p
         st.info(f"📍 Parish View: **{my_parish}**")
         return my_parish, my_parish
 
@@ -20439,7 +20489,7 @@ def render_weekly_report_page():
         _cur_m_lbl = st.session_state.get("mon_view_month", "January")
         _cur_y_lbl = st.session_state.get("mon_view_year", "2027")
         _cur_w_lbl = st.session_state.get("mon_view_week", "1st Week")
-        _cur_p_lbl = st.session_state.get("mon_view_parish", my_parish) if is_master else my_parish
+        _cur_p_lbl = st.session_state.get("mon_view_parish", my_parish) if (is_master or is_diocese) else my_parish
         with st.expander(f"🎛️ Filters: {_cur_p_lbl} • {_cur_m_lbl} {_cur_y_lbl} • {_cur_w_lbl}", expanded=False):
             view_month_sel = st.selectbox("📅 Buwan:", top_month_options, key="mon_view_month", on_change=_sync_from_top_bar)
             view_month = view_month_sel if view_month_sel in MONTHS_2027 else st.session_state.get("editor_sel_month", "January")
@@ -20507,7 +20557,11 @@ def render_weekly_report_page():
             effective_parish_filter, focused_parish_for_sheets = _render_parish_filter_widget()
 
     db_all_init = load_weekly_monitoring_records()
-    parishes_for_badge = PARISH_ORDER if effective_parish_filter == "Lahat ng Parokya" else [p for p in PARISH_ORDER if normalize_parish_match(p, effective_parish_filter)]
+    parishes_for_badge = (
+        PARISH_ORDER if (is_master and effective_parish_filter == "Lahat ng Parokya")
+        else (list(allowed_wr_parishes) if (is_diocese and "Lahat ng Parokya" in str(effective_parish_filter))
+              else [p for p in allowed_wr_parishes if normalize_parish_match(p, effective_parish_filter)])
+    )
     if _is_mob_or_tab:
         _qwk_label_map: Any = {}
         _qwk_reverse_map: Any = {}
@@ -20618,9 +20672,14 @@ def render_weekly_report_page():
             _pwr_desktop_tabs, _pwr_mobile_tabs, _pwr_dev_mode, key_prefix="pwr_master_sec"
         )
     else:
-        _is_direct_encode_parish_tab = is_direct_encode_only_parish(my_parish)
+        _is_direct_encode_parish_tab = is_current_user_direct_encode_only_weekly(focused_parish_for_sheets)
+        _tab0_scope_lbl = (
+            f"{cur_diocese_key}: {' & '.join(p.replace(' PARISH', '').title() for p in allowed_wr_parishes)}"
+            if is_diocese_2
+            else (focused_parish_for_sheets if is_diocese else my_parish)
+        )
         _pwr_desktop_tabs = [
-            f"✏️ Direct Auto-Encode ({my_parish})" if _is_direct_encode_parish_tab else f"📤 Upload & Verification Editor ({my_parish})",
+            f"✏️ Direct Auto-Encode ({_tab0_scope_lbl})" if _is_direct_encode_parish_tab else f"📤 Upload & Verification Editor ({_tab0_scope_lbl})",
             f"⛪ Liturgical Officers & Preachers ({len(active_month_weeks)} Weeks)",
             "📝 Remarks (Mass / Adal / House Church / Visitors)",
             "📊 Parish Weekly Report Data (Attendance)",
@@ -20915,10 +20974,15 @@ def render_weekly_report_page():
                                     st.cache_data.clear()
                                     st.success("✅ Na-update na ang Google Drive link sa listahan!")
                                     st.rerun()
-            if not is_master and is_direct_encode_only_parish(my_parish):
+            if not is_master and is_current_user_direct_encode_only_weekly(focused_parish_for_sheets):
+                _de_banner_scope = (
+                    f"{cur_diocese_key} — Santiago Parish & Andabuen Parish"
+                    if is_diocese_2
+                    else focused_parish_for_sheets
+                )
                 st.info(
-                    f"✏️ **Direct Auto-Encode Mode ({my_parish}):** Hindi na kailangang mag-upload ng larawan o Excel file. "
-                    f"Direktang mag-type ng detalye, i-click ang present na **Active** at **Inactive Members**, at pindutin ang "
+                    f"✏️ **Direct Auto-Encode Mode ({_de_banner_scope}):** Hindi na kailangang mag-upload ng larawan o Excel file. "
+                    f"Piliin ang Parokya, direktang mag-type ng detalye, i-click ang present na **Active** at **Inactive Members**, at pindutin ang "
                     f"**✅ Submit & Next Week ⏭️** upang ma-encode sa Google Drive at awtomatikong mag-abang sa susunod na linggo."
                 )
                 _render_verification_editor_panel(direct_encode_mode=True)
@@ -20951,7 +21015,7 @@ def render_weekly_report_page():
                             on_change=_sync_from_upload_bar
                         )
 
-                    parish_opts_up = [my_parish]
+                    parish_opts_up = list(allowed_wr_parishes) if is_diocese else [my_parish]
                     if st.session_state.get("up_sel_parish") not in parish_opts_up:
                         st.session_state["up_sel_parish"] = parish_opts_up[0]
                     target_parish = st.selectbox(
@@ -21461,7 +21525,7 @@ def render_weekly_report_page():
                 st.markdown(
                     f"### 📅 Buong Buwan ng {m_disp.upper()} {selected_year} — Parish Monitoring Report & Summary for Posting (1st Week hanggang {m_disp_weeks[-1]})"
                 )
-                parishes_to_show_d = PARISH_ORDER if effective_parish_filter == "Lahat ng Parokya" else [p for p in PARISH_ORDER if normalize_parish_match(p, effective_parish_filter)]
+                parishes_to_show_d = list(parishes_for_badge)
                 if _is_mob_or_tab:
                     _def_post_wk = view_week if view_week in m_disp_weeks else m_disp_weeks[0]
                     _sel_post_wk = st.selectbox(
@@ -21476,7 +21540,7 @@ def render_weekly_report_page():
                 for wk_pair in _post_weeks_iter:
                     wk_pair_dt = get_week_date_for_month_year(m_disp, wk_pair, int(selected_year))
                     st.markdown(f"#### 🗓️ {wk_pair} of {m_disp.upper()} {selected_year} (Petsa ng Sabado: `{wk_pair_dt}`)")
-                    att_monitoring_df = build_parish_monitoring_attendance_df(m_disp, wk_pair, effective_parish_filter)
+                    att_monitoring_df = build_parish_monitoring_attendance_df(m_disp, wk_pair, effective_parish_filter, allowed_parishes=parishes_to_show_d)
                     if _pwr_dev_mode == "Mobile Phone Preview":
                         render_weekly_report_mobile_cards(
                             att_monitoring_df.to_dict(orient="records") if not att_monitoring_df.empty else [],
@@ -21540,11 +21604,7 @@ def render_weekly_report_page():
                 unsafe_allow_html=True
             )
 
-            target_parishes_pass = (
-                PARISH_ORDER
-                if (is_master and effective_parish_filter == "Lahat ng Parokya")
-                else ([focused_parish_for_sheets] if is_master else [my_parish])
-            )
+            target_parishes_pass = list(parishes_for_badge)
             ministry_area_defs = [
                 ("Mass", "mass_a", "mass_y", "say"),
                 ("Pampamilya", "pampamilya_a", "pampamilya_y", "say"),
