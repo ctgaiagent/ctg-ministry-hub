@@ -3,6 +3,7 @@
 # CTG Ministry Hub — Minsanang Clean (incl. NiceGUI) + Unzip + Replace + Push
 # ==============================================================================
 set -e
+setopt null_glob 2>/dev/null || true
 
 cd "$(dirname "$0")"
 
@@ -13,7 +14,7 @@ fi
 
 if [ -z "$ZIP_FILE" ] || [ ! -f "$ZIP_FILE" ]; then
   echo "❌ Walang nakitang ctg_ministry_hub_*.zip sa ~/Downloads."
-  echo "   Gamitin: ./deploy_zip_and_push.sh /path/to/ctg_ministry_hub_FINAL_2027_fix51_fixed.zip"
+  echo "   Gamitin: ./deploy_zip_and_push.sh /path/to/ctg_ministry_hub_FINAL_2027_fix52_secured.zip"
   exit 1
 fi
 

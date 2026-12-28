@@ -16,6 +16,7 @@ Dedicated, role-scoped Event Calendar and Member Birthdays module for all
 """
 
 from __future__ import annotations
+from core.security_shield import sanitize_user_error as _safe_err_msg
 
 import calendar
 from datetime import date, datetime, timedelta, timezone
@@ -1122,7 +1123,7 @@ def render_event_calendar_portal(
                         st.success(f"✅ Naidagdag na ang event **`{created['title']}`** ({created['event_date']} • {created['parish']})!")
                         st.rerun()
                     except Exception as ex:
-                        st.error(f"⚠️ {ex}")
+                        st.error(f"⚠️ {_safe_err_msg(ex)}")
         else:
             st.info("🔒 Read-Only (Viewer) mode — maaari mong tingnan at i-export ang calendar ngunit hindi maaaring magdagdag o magbura ng event.")
 
@@ -1164,7 +1165,7 @@ def render_event_calendar_portal(
                             st.success(f"✅ Nabura na ang event `{del_id}`.")
                             st.rerun()
                         except Exception as ex:
-                            st.error(f"⚠️ {ex}")
+                            st.error(f"⚠️ {_safe_err_msg(ex)}")
         else:
             st.info("Wala pang naka-schedule na Church o Parish Event. Gamitin ang form sa itaas upang magdagdag.")
 

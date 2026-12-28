@@ -50,7 +50,8 @@ class TestWeeklyReportMobileResponsiveRedesign(unittest.TestCase):
         self.assertEqual(idx_m, 0)
 
     def test_app_py_contains_mobile_tablet_desktop_weekly_redesign_and_preserves_keys(self) -> None:
-        app_src = open("app.py", encoding="utf-8").read()
+        with open("app.py", encoding="utf-8") as _fh:
+            app_src = _fh.read()
         for required_token in (
             "build_responsive_weekly_tab_router",
             "compute_weekly_monitoring_kpi_stats",

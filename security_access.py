@@ -16,6 +16,7 @@ Critical Security Requirements Enforced Server-Side:
 7. Never displays or returns passwords, password hashes, or private authentication tokens.
 """
 
+from core.security_shield import sanitize_user_error as _safe_err_msg
 from datetime import datetime, timezone
 from html import escape as _html_esc
 import json
@@ -548,7 +549,7 @@ def render_security_access_portal(
     try:
         svc.require_server_verified_master_admin(actor, action="open_security_access_page")
     except PermissionError as ex:
-        st.error(f"🚫 {ex}")
+        st.error(f"🚫 {_safe_err_msg(ex)}")
         return
 
     metrics = svc.get_security_dashboard_metrics(actor)
@@ -656,7 +657,7 @@ def render_security_access_portal(
                     st.success(f"✅ Account `{target_u}` updated to **{new_st}**!")
                     st.rerun()
                 except Exception as ex:
-                    st.error(f"⚠️ {ex}")
+                    st.error(f"⚠️ {_safe_err_msg(ex)}")
 
     with sec_tabs[1]:
         st.markdown("#### ➕ Create New Parish Leader Admin Account")
@@ -688,7 +689,7 @@ def render_security_access_portal(
                     st.success(f"✅ Created Parish Leader Admin `{created['username']}` assigned to **{created['assigned_parish']}**!")
                     st.rerun()
                 except Exception as ex:
-                    st.error(f"⚠️ {ex}")
+                    st.error(f"⚠️ {_safe_err_msg(ex)}")
 
     with sec_tabs[2]:
         st.markdown("#### 🛡️ Assign/Change Parish, Manage Permitted Modules & Require Password Reset")

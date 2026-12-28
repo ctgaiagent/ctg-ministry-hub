@@ -18,6 +18,7 @@ Strict Role & Parish Security Rules:
   or sensitive global system credentials/tokens.
 """
 
+from core.security_shield import sanitize_user_error as _safe_err_msg
 from datetime import datetime, timezone
 from html import escape as _html_esc
 import io
@@ -339,7 +340,7 @@ def render_data_management_portal(
     try:
         is_master, eff_parish, _ = svc.verify_actor_scope(actor)
     except PermissionError as ex:
-        st.error(f"🚫 {ex}")
+        st.error(f"🚫 {_safe_err_msg(ex)}")
         return
 
     scope_label = "All 10 CTG Parishes (Master Admin)" if is_master else f"{eff_parish} (Parish Leader Scope)"

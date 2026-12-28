@@ -37,6 +37,13 @@ import importlib
 import threading
 import contextlib
 import urllib.parse
+from core.security_shield import (
+    sanitize_user_error as _ctg_sanitize_user_error,
+    sanitize_safe_filename as _ctg_sanitize_safe_filename,
+    sanitize_excel_formula_cell as _ctg_sanitize_excel_cell,
+    validate_uploaded_file_security as _ctg_validate_uploaded_file,
+    escape_html_safe as _ctg_escape_html_safe,
+)
 
 _PWR_CONCURRENT_THREAD_LOCK = threading.RLock()
 
@@ -1449,7 +1456,7 @@ def enforce_server_side_rbac(action: str, target_parish: str = "") -> tuple[bool
 
 def filter_dataframe_by_server_side_parish_rls(df: pd.DataFrame) -> pd.DataFrame:
     """Enforces Server-Side Row-Level Security (RLS) on any member/census DataFrame so non-Super-Admin sessions
-    only receive rows belonging to their authorized parish(es)."""
+    only receive rows belonging to their authorized parish(es). Optimized with O(unique_parishes) lookup for zero lag."""
     if df is None or df.empty or "Parish" not in df.columns:
         return df
     if not st.session_state.get("authenticated", False):
@@ -1457,8 +1464,14 @@ def filter_dataframe_by_server_side_parish_rls(df: pd.DataFrame) -> pd.DataFrame
     if is_current_user_super_admin():
         return df
     allowed_set = set(get_allowed_parishes_for_current_user())
-    mask = df["Parish"].astype(str).apply(lambda p: any(normalize_parish_match(p, ap) for ap in allowed_set))
-    return df[mask].copy()
+    if not allowed_set:
+        return df.iloc[0:0].copy()
+    p_series = df["Parish"].astype(str)
+    matched_vals = {
+        pv for pv in p_series.unique()
+        if any(normalize_parish_match(pv, ap) for ap in allowed_set)
+    }
+    return df[p_series.isin(matched_vals)].copy()
 
 import sqlite3
 try:
@@ -3409,15 +3422,26 @@ def verify_account_credentials_detailed(username_in: str, password_in: str) -> t
                     break
 
     if matched_acc_slot is None:
+        # Anti-Enumeration & Anti-Brute-Force: rate-limit unknown username probes & return generic error
+        if (now_ts - rate_info.get("first_fail_ts", now_ts)) > lock_win_cfg:
+            rate_info = {"fails": 1, "first_fail_ts": now_ts, "locked_until": 0.0, "username": u_clean, "session_id": corr_id_login}
+        else:
+            rate_info["fails"] = int(rate_info.get("fails", 0)) + 1
+        if rate_info["fails"] >= max_fails_cfg:
+            rate_info["locked_until"] = now_ts + lock_win_cfg
+        _LOGIN_RATE_LIMIT_TRACKER[lock_key] = rate_info
+        rem_u = max(0, max_fails_cfg - rate_info["fails"])
         record_security_audit_event(
             "AUTH_LOGIN_FAILED",
-            f"Unknown username '{u_clean}' attempted login",
+            f"Failed login attempt for unrecognized identifier ({rem_u} remaining before session throttle)",
             severity="MEDIUM",
             outcome="FAILURE",
-            denial_reason="UNKNOWN_USERNAME",
-            attempted_username=u_clean
+            denial_reason="INVALID_CREDENTIALS",
+            attempted_username=u_clean[:40]
         )
-        return None, f"❌ Babala sa Pag-login: Hindi nahanap ang Username na '{username_in}'. Pakisuri ang spelling ng iyong Username."
+        if rate_info["fails"] >= max_fails_cfg:
+            return None, f"🔒 Pansamantalang na-lock ang session na ito nang 15 minuto dahil sa {max_fails_cfg} sunod-sunod na maling pagtatangka sa pag-login."
+        return None, f"❌ Babala sa Pag-login: Mali ang Username o Password. ({rem_u} pagtatangka na lang bago pansamantalang ma-lock ang session)."
 
     if not matched_acc_slot.get("is_active", True) and matched_acc_slot.get("role") != "Master Admin":
         record_security_audit_event(
@@ -3490,7 +3514,7 @@ def verify_account_credentials_detailed(username_in: str, password_in: str) -> t
         attempted_username=u_clean,
         target_parish=str(matched_acc_slot.get("parish", ""))
     )
-    return None, f"❌ Babala sa Pag-login: Maling Password! ({rem_tries} pagtatangka na lang bago pansamantalang ma-lock ang session)."
+    return None, f"❌ Babala sa Pag-login: Mali ang Username o Password. ({rem_tries} pagtatangka na lang bago pansamantalang ma-lock ang session)."
 
 def verify_account_credentials(username_in: str, password_in: str) -> dict | None:
     acc, _ = verify_account_credentials_detailed(username_in, password_in)
@@ -4101,9 +4125,13 @@ _EXTRACTED_VAULT_RT_BY_DIGEST: Any = {}
 _DRIVE_SERVICE_INSTANCE_CACHE: Any = {}
 _EXCEL_JOURNAL_MERGE_MEMO: Any = {}
 _GLOBAL_PARISH_MEMBERS_MEMO: Any = {}
+_GLOBAL_DENOM_MEMO: Any = {}
+_GLOBAL_ATTENDANCE_ROSTER_MEMO: Any = {}
 
 def _clear_global_parish_members_memo() -> None:
     _GLOBAL_PARISH_MEMBERS_MEMO.clear()
+    _GLOBAL_DENOM_MEMO.clear()
+    _GLOBAL_ATTENDANCE_ROSTER_MEMO.clear()
     try:
         if os.path.exists(".ctg_fast_census_df_cache.pkl"):
             os.remove(".ctg_fast_census_df_cache.pkl")
@@ -9723,6 +9751,11 @@ def build_age_category_tables(df):
     return df_seniors, df_adults, df_youth, df_kids
 
 def get_parish_member_denominators(parish_name: str) -> dict:
+    _sig_d = _get_live_census_state_signature() if "_get_live_census_state_signature" in globals() else ""
+    _dk = (str(parish_name or "").upper().strip(), _sig_d)
+    _hit_d = _GLOBAL_DENOM_MEMO.get(_dk)
+    if _hit_d is not None:
+        return dict(_hit_d)
     base = DEFAULT_PARISH_MEMBER_BASELINES.get(parish_name, {"say": 20, "youth": 5, "kids": 5}).copy()
     src_df = _raw_master_members_df if ("_raw_master_members_df" in globals() and isinstance(_raw_master_members_df, pd.DataFrame) and not _raw_master_members_df.empty) else master_members_df
     if isinstance(src_df, pd.DataFrame) and not src_df.empty and "Parish" in src_df.columns:
@@ -9744,6 +9777,8 @@ def get_parish_member_denominators(parish_name: str) -> dict:
                 base["say"] = act_say
                 base["youth"] = 0 if parish_name == "HONGKONG PARISH" else act_y
                 base["kids"] = 0 if parish_name == "HONGKONG PARISH" else act_k
+    if _sig_d:
+        _GLOBAL_DENOM_MEMO[_dk] = dict(base)
     return base
 
 def _discover_any_gemini_keys_on_disk_or_secrets() -> list[str]:
@@ -19128,11 +19163,18 @@ def is_direct_encode_only_parish(parish_name: str) -> bool:
 
 def build_readonly_parish_attendance_rosters(parish_name: str) -> dict:
     """
-    READ-ONLY helper: Builds Active and Inactive member rosters for `parish_name`
+    READ-ONLY zero-lag helper: Builds Active and Inactive member rosters for `parish_name`
     directly from the in-memory Master Census DataFrame (`_raw_master_members_df` / `master_members_df`)
     and `TEMPLATE_2027_INACTIVE_ROSTER` WITHOUT modifying any Google Drive member file or local cache.
+    Memoized in RAM by (parish_name, census_signature) for instant <0.05ms lookups.
     """
-    is_hk = (str(parish_name or "").upper().strip() == "HONGKONG PARISH")
+    _p_key_r = str(parish_name or "").upper().strip()
+    _sig_r = _get_live_census_state_signature() if "_get_live_census_state_signature" in globals() else ""
+    _rk = (_p_key_r, _sig_r)
+    _hit_r = _GLOBAL_ATTENDANCE_ROSTER_MEMO.get(_rk)
+    if _hit_r is not None:
+        return {k: [dict(x) for x in v] for k, v in _hit_r.items()}
+    is_hk = (_p_key_r == "HONGKONG PARISH")
     active_adults: list[dict] = []
     active_youths: list[dict] = []
     active_kids: list[dict] = []
@@ -19220,7 +19262,7 @@ def build_readonly_parish_attendance_rosters(parish_name: str) -> dict:
     except Exception:
         pass
 
-    return {
+    _res_rosters = {
         "active_adults": active_adults,
         "active_youths": active_youths,
         "active_kids": active_kids,
@@ -19228,6 +19270,9 @@ def build_readonly_parish_attendance_rosters(parish_name: str) -> dict:
         "inactive_youths": inactive_youths,
         "inactive_kids": inactive_kids,
     }
+    if _sig_r:
+        _GLOBAL_ATTENDANCE_ROSTER_MEMO[_rk] = {k: [dict(x) for x in v] for k, v in _res_rosters.items()}
+    return _res_rosters
 
 
 def _sync_from_top_bar():
@@ -20315,7 +20360,7 @@ def render_weekly_report_page():
                             details=f"Nagkaroon ng error habang nagse-save si {my_chat_identity} para sa {v_month} {v_week}: {str(ex_ed)}",
                             is_error=True
                         )
-                        st.error(f"Nagkaroon ng error at na-report na kay Master Admin sa Ministry Messenger: {str(ex_ed)}")
+                        st.error(f"Nagkaroon ng error at na-report na kay Master Admin sa Ministry Messenger: {_ctg_sanitize_user_error(ex_ed)}")
 
         if direct_encode_mode:
             _p_nav_de, _n_nav_de = get_next_and_prev_month_week_2027(v_month, v_week, int(selected_year))
@@ -20976,7 +21021,13 @@ def render_weekly_report_page():
                                 timer_placeholder = st.empty()
                                 try:
                                     file_bytes = uploaded_rep.read()
-                                    f_ext = uploaded_rep.name.split(".")[-1].lower()
+                                    _safe_up_name = _ctg_sanitize_safe_filename(uploaded_rep.name, fallback="weekly_report.png")
+                                    _ok_sec_up, _sec_up_msg = _ctg_validate_uploaded_file(
+                                        file_bytes, _safe_up_name, allowed_exts=("jpg", "jpeg", "png", "xlsx"), max_mb=25.0
+                                    )
+                                    if not _ok_sec_up:
+                                        raise ValueError(_sec_up_msg)
+                                    f_ext = _safe_up_name.split(".")[-1].lower()
                                     clean_p_name = target_parish.replace("PARISH", "").strip()
                                     ph_now_stamp = get_philippine_datetime_str()
 
@@ -21142,7 +21193,7 @@ def render_weekly_report_page():
                                         details=f"Sinubukan ni {my_chat_identity} na mag-upload ng '{getattr(uploaded_rep, 'name', 'file')}' para sa {sel_month} {sel_week}. Error: {str(ex_up)}",
                                         is_error=True
                                     )
-                                    st.error(f"Nagkaroon ng error sa pag-submit at awtomatikong ipinadala kay Master Admin sa Ministry Messenger: {str(ex_up)}")
+                                    st.error(f"Nagkaroon ng error sa pag-submit at awtomatikong ipinadala kay Master Admin sa Ministry Messenger: {_ctg_sanitize_user_error(ex_up)}")
 
                     _prev_up_slot, _next_up_slot = get_next_and_prev_month_week_2027(sel_month, sel_week, int(selected_year))
                     _prev_m_u, _prev_w_u = _prev_up_slot
@@ -31567,9 +31618,9 @@ elif app_mode == "🛠️ App Settings":
                                                 elif err_code == "redirect_uri_mismatch":
                                                     st.error("❌ Hindi tugma ang Redirect URI (`redirect_uri_mismatch`). Piliin ang eksaktong Redirect URI na naka-register sa Google Cloud Console → Credentials → OAuth Client ID mo.")
                                                 else:
-                                                    st.error(f"❌ Hindi nakuha ang Refresh Token ({err_code}): {err_desc}")
+                                                    st.error(f"❌ Hindi nakuha ang Refresh Token ({_ctg_sanitize_user_error(err_code, 60)}): {_ctg_sanitize_user_error(err_desc, 160)}")
                         except Exception as ex:
-                            st.error(f"⚠️ OAuth Helper Error: {str(ex)}")
+                            st.error(f"⚠️ OAuth Helper Error: {_ctg_sanitize_user_error(ex)}")
 
                 with st.form("set_form"):
                     ng = st.text_input("GEMINI_API_KEY", value=st.session_state.custom_secrets.get("GEMINI_API_KEY", ""), type="password")

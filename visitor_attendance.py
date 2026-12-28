@@ -18,6 +18,7 @@ Access Rules (Enforced Server-Side):
   - Cannot bypass parish-level security via URL parameters, session state, or direct arguments.
 """
 
+from core.security_shield import sanitize_user_error as _safe_err_msg
 from datetime import datetime, timezone
 from html import escape as _html_esc
 import io
@@ -1512,7 +1513,7 @@ def render_combined_visitors_and_inactive_summary_portal(db: Optional[DatabaseMa
     try:
         is_master, assigned_parish, _ = vis_svc._verify_actor_context(actor)
     except PermissionError as ex:
-        st.error(f"🚫 {ex}")
+        st.error(f"🚫 {_safe_err_msg(ex)}")
         return
 
     try:
@@ -1635,7 +1636,7 @@ def render_visitor_attendance_portal(db: Optional[DatabaseManager] = None) -> No
     try:
         is_master, assigned_parish, _ = svc._verify_actor_context(actor)
     except PermissionError as ex:
-        st.error(f"🚫 {ex}")
+        st.error(f"🚫 {_safe_err_msg(ex)}")
         return
 
     parish_choices = ALL_TEN_CTG_PARISHES if is_master else [assigned_parish]
@@ -1876,7 +1877,7 @@ def render_visitor_attendance_portal(db: Optional[DatabaseManager] = None) -> No
                     )
                     st.rerun()
                 except Exception as ex:
-                    st.error(f"⚠️ {ex}")
+                    st.error(f"⚠️ {_safe_err_msg(ex)}")
 
     with tabs[2]:
         st.markdown("#### 🔍 Attendance History (Synced from Parish Weekly Reports)")
@@ -2556,7 +2557,7 @@ def render_inactive_attendance_portal(db: Optional[DatabaseManager] = None) -> N
     try:
         is_master, assigned_parish, _ = svc._verify_actor_context(actor)
     except PermissionError as ex:
-        st.error(f"🚫 {ex}")
+        st.error(f"🚫 {_safe_err_msg(ex)}")
         return
 
     parish_choices = ALL_TEN_CTG_PARISHES if is_master else [assigned_parish]
@@ -2912,7 +2913,7 @@ def render_inactive_attendance_portal(db: Optional[DatabaseManager] = None) -> N
                     )
                     st.rerun()
                 except Exception as ex:
-                    st.error(f"⚠️ {ex}")
+                    st.error(f"⚠️ {_safe_err_msg(ex)}")
 
     with tabs[2]:
         st.markdown("#### 🔍 Inactive Attendance History (Synced from Parish Weekly Reports)")
