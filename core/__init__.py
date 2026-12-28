@@ -18,3 +18,9 @@ from .network_resilience import (
     build_resilient_google_service,
     minify_css_cached,
 )
+from .memory_guard import (
+    get_process_rss_mb,
+    is_streamlit_control_flow_exception,
+    release_workbook_memory,
+    trim_heavy_memory_caches_if_needed,
+)

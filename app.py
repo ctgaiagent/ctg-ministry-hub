@@ -52,6 +52,12 @@ from core.network_resilience import (
     minify_css_cached as _ctg_minify_css,
 )
 _ctg_configure_socket_timeout(10.0)
+from core.memory_guard import (
+    get_process_rss_mb as _ctg_get_rss_mb,
+    is_streamlit_control_flow_exception as _ctg_is_st_control_exc,
+    release_workbook_memory as _ctg_release_wb,
+    trim_heavy_memory_caches_if_needed as _ctg_trim_ram_if_needed,
+)
 
 _PWR_CONCURRENT_THREAD_LOCK = threading.RLock()
 
@@ -6075,7 +6081,6 @@ def _merge_persistent_journal_into_excel_bytes(excel_bytes: bytes) -> bytes:
     j_data = _load_saved_families_journal()
     if not j_data:
         _EXCEL_JOURNAL_MERGE_MEMO.clear()
-        _EXCEL_JOURNAL_MERGE_MEMO[memo_k] = excel_bytes
         return excel_bytes
     try:
         wb = openpyxl.load_workbook(io.BytesIO(excel_bytes))
@@ -6208,14 +6213,13 @@ def _merge_persistent_journal_into_excel_bytes(excel_bytes: bytes) -> bytes:
             wb.save(ob)
             wb.close()
             merged_res = ob.getvalue()
+            _ctg_release_wb(wb)
             _EXCEL_JOURNAL_MERGE_MEMO.clear()
-            _EXCEL_JOURNAL_MERGE_MEMO[memo_k] = merged_res
             return merged_res
         wb.close()
     except Exception:
         pass
     _EXCEL_JOURNAL_MERGE_MEMO.clear()
-    _EXCEL_JOURNAL_MERGE_MEMO[memo_k] = excel_bytes
     return excel_bytes
 
 def _sync_family_to_journal_from_workbook(wb, parish_name: str, family_id: str, explicit_category_overrides: dict = None):
@@ -6572,8 +6576,6 @@ def fetch_live_excel_bytes(spreadsheet_url: str, force_cloud: bool = False) -> t
                     local_b = f.read()
                 if _is_valid_census_excel_bytes(local_b):
                     _extract_and_restore_rt_from_excel_bytes(local_b)
-                    _GLOBAL_PARISH_MEMBERS_MEMO["raw_bytes_sig"] = cur_sig
-                    _GLOBAL_PARISH_MEMBERS_MEMO["raw_bytes"] = local_b
                     return local_b, os.path.basename(cand_path)
             except Exception:
                 pass
@@ -6607,7 +6609,7 @@ def fetch_live_excel_bytes(spreadsheet_url: str, force_cloud: bool = False) -> t
     except Exception:
         return b"", "CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx"
 
-@st.cache_data(ttl=3600, show_spinner=False)
+@st.cache_data(ttl=3600, max_entries=2, show_spinner=False)
 def build_hongkong_membership_template_excel_bytes() -> bytes:
     """Builds the official Hongkong Membership Data Base.xlsx template matching 'HONG KONG PARISH - OFW MEMBERS'."""
     wb = openpyxl.Workbook()
@@ -6641,7 +6643,7 @@ def build_hongkong_membership_template_excel_bytes() -> bytes:
     wb.save(buf)
     return buf.getvalue()
 
-@st.cache_data(ttl=3600, show_spinner=False)
+@st.cache_data(ttl=3600, max_entries=4, show_spinner=False)
 def build_family_info_form_excel_template_bytes(default_parish: str = "LIPAY NORTE PARISH") -> bytes:
     """Builds the official multi-section Church of the Temple of God Official Family Information Form (.xlsx)
     with III. FAMILY MEMBERS (Rows 1 to 10 pre-numbered: No., Full Name, Relationship, Sex, Birthdate, Age, Category,
@@ -6799,7 +6801,7 @@ def build_populated_family_info_form_excel_bytes(family_rows: list[dict]) -> byt
     wb.save(out_b)
     return out_b.getvalue()
 
-@st.cache_data(ttl=3600, show_spinner=False)
+@st.cache_data(ttl=3600, max_entries=4, show_spinner=False)
 def build_flat_29col_batch_upload_excel_template_bytes(default_parish: str = "LIPAY NORTE PARISH") -> bytes:
     """Builds the 29-column Batch Upload Excel Template (.xlsx) matching Screenshot 2026-11-22 at 10.04.24 PM.png:
     Row 1: INSTRUCTIONS: Fill out the details below. Do not change the column headers. You can delete the sample data before uploading.
@@ -10366,8 +10368,17 @@ else:
     st.session_state.user_role = "Parish Leader"
     st.session_state.assigned_parish = st.session_state.get("login_parish", st.session_state.get("assigned_parish", PARISH_ORDER[0]))
 
-_raw_master_members_df, excel_filename = load_complete_parish_members(ACTIVE_SPREADSHEET_URL)
-master_members_df = filter_dataframe_by_server_side_parish_rls(_raw_master_members_df)
+_ctg_trim_ram_if_needed([_HDD_ZIP_BYTES_MEMO, _EXCEL_JOURNAL_MERGE_MEMO, _PWR_CONSOLIDATION_MEMO], rss_threshold_mb=480.0)
+try:
+    _raw_master_members_df, excel_filename = load_complete_parish_members(ACTIVE_SPREADSHEET_URL)
+    master_members_df = filter_dataframe_by_server_side_parish_rls(_raw_master_members_df)
+except Exception as _census_boot_ex:
+    if _ctg_is_st_control_exc(_census_boot_ex):
+        raise
+    _raw_master_members_df = pd.DataFrame()
+    master_members_df = pd.DataFrame()
+    excel_filename = "CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx"
+    st.warning(f"⚠️ Pansamantalang na-recover ang Census loader ({_ctg_sanitize_user_error(_census_boot_ex)}). Pindutin ang 🔄 Refresh kung kailangan.")
 
 _persisted_cfg_now = load_saved_config()
 if "custom_secrets" not in st.session_state:
@@ -27833,848 +27844,822 @@ def render_devotional_dashboard_portal() -> None:
         else:
             st.caption("Wala pang naitalang Devotional session sa 2027 para sa napiling parokya.")
 
-# =====================================================================
-# 📑 WEEKLY REPORT & PARISH MONITORING ROUTE
-# =====================================================================
-if app_mode == "📑 Weekly Report & Parish Monitoring":
-    render_breadcrumbs(["CTG Ministries Database", "1. Parish Operations & Reports", "Weekly Report & Monitoring"])
-    render_weekly_report_page()
-    st.stop()
-
-elif app_mode == "🏠 House Visitation, Missionary Work, Indoctrination & Remarks":
-    render_breadcrumbs(["CTG Ministries Database", "1. Parish Operations & Reports", "Visitation, Mission & Indoctrination"])
-    render_outreach_visitation_missionary_page()
-    st.stop()
-
-# =====================================================================
-# 🧭 TWO DISTINCT ROLE-BASED LANDING DASHBOARDS (STAGES 5 & 6)
-#    A. MASTER ADMIN DASHBOARD (Full Global 10-Parish Executive View)
-#    B. LEADERS ADMIN DASHBOARD (Dedicated Parish/Diocese Scoped Workspace)
-# =====================================================================
-elif app_mode == "🧭 Parish Leader Portal (Wizard & Summary)":
-    d = _cached_dash_data or _compute_role_scoped_dashboard_data()
-    if d["is_master"]:
-        _bkp_csv = global_records_df.to_csv(index=False).encode("utf-8") if not global_records_df.empty else None
-        render_master_admin_dashboard(
-            dashboard_data=d,
-            ph_datetime_str=get_philippine_datetime_str(),
-            logo_b64=LOGO_B64,
-            selected_ai_model=selected_model,
-            messenger_count=len(visible_chats_for_me),
-            render_leadership_and_parishes_fn=lambda: render_church_leadership_and_priests_directory(context_key="home_portal"),
-            backup_csv_bytes=_bkp_csv,
-        )
-    else:
-        _ldr_profs = load_leadership_and_priests_profiles()
-        _cur_p = str(st.session_state.get("assigned_parish") or "").strip()
-        if d["is_dio"]:
-            _d_key = get_current_diocese_scope_key()
-            _dio_p_k = "diocese_head_1" if _d_key == DIOCESE_1_KEY else "diocese_head_2"
-            _dio_obj = _ldr_profs.get(_dio_p_k, {})
-            _ldr_name = _dio_obj.get("name") or (DIOCESE_1_LEADER_NAME if _d_key == DIOCESE_1_KEY else DIOCESE_2_LEADER_NAME)
-            _ldr_title = _dio_obj.get("position") or "Diocese Head Admin"
-            _dio_head_nm = _ldr_name
-            _dio_scope_t = _d_key
-        else:
-            _p_obj = _ldr_profs.get("parish_priests", {}).get(_cur_p, {})
-            _def_t = get_default_parish_leader_role_title(_cur_p)
-            _ldr_title = _p_obj.get("position") or _def_t
-            if _cur_p == "HONGKONG PARISH" and _ldr_title.upper() == "PARISH PRIEST":
-                _ldr_title = "Leader"
-            elif _cur_p == "MALANAS PARISH" and _ldr_title.upper() == "PARISH PRIEST":
-                _ldr_title = "House Church"
-            _ldr_name = _p_obj.get("name") or f"{_ldr_title} ({_cur_p})"
-            if _cur_p in DIOCESE_1_PARISHES:
-                _dio_head_nm = _ldr_profs.get("diocese_head_1", {}).get("name", DIOCESE_1_LEADER_NAME)
-                _dio_scope_t = DIOCESE_1_KEY
-            else:
-                _dio_head_nm = _ldr_profs.get("diocese_head_2", {}).get("name", DIOCESE_2_LEADER_NAME)
-                _dio_scope_t = DIOCESE_2_KEY
-
-        _all_chat_msgs = load_internal_chat_messages()
-        _broadcast_anns = [
-            m for m in reversed(_all_chat_msgs)
-            if str(m.get("recipient", "")).upper() == "LAHAT NG USERS (BROADCAST)"
-        ]
-        render_leaders_admin_dashboard(
-            dashboard_data=d,
-            leader_name=_ldr_name,
-            leader_title=_ldr_title,
-            diocese_head_name=_dio_head_nm,
-            diocese_scope_title=_dio_scope_t,
-            ph_datetime_str=get_philippine_datetime_str(),
-            logo_b64=LOGO_B64,
-            announcements=_broadcast_anns,
-        )
-    st.stop()
-
-# =====================================================================
-# 🗣️ MINISTRY MESSENGER PAGE ROUTE
-# =====================================================================
-elif app_mode == "🗣️ Ministry Messenger (Admin & Users Chat)":
-    render_breadcrumbs(["CTG Ministries Database", "5. Community & System", "Ministry Messenger"])
-    render_ministry_messenger_page()
-    st.stop()
-
-# =====================================================================
-# 📥 PARISH INBOX & ACTION HUB (MINIMALIST & TASK-FOCUSED)
-# =====================================================================
-elif app_mode == "📥 Parish Inbox & Action Hub":
-    _g4_bc_in = "4. Admin Control & Queue" if st.session_state.user_role == "Master Admin" else "4. Parish CRM & Inbox"
-    render_breadcrumbs(["CTG Ministries Database", _g4_bc_in, "Parish Inbox & Action Hub"])
-    _now_in_ts = time.time()
-    if _now_in_ts - float(st.session_state.get("_last_inbox_autosync_ts", 0.0)) >= 300.0:
-        st.session_state["_last_inbox_autosync_ts"] = _now_in_ts
-        _ensure_ministry_records_loaded(force_reload=True)
-    else:
-        _ensure_ministry_records_loaded()
-    render_title_with_logo(
-        f"📥 Parish Inbox & Action Hub — {st.session_state.assigned_parish}",
-        "Auto-synced sa Google Drive / Google Forms para sa Prayer Requests, Church Questions, at Counselling."
-    )
-    cur_inbox_url = _get_saved_gdrive_form_url("GDRIVE_INBOX_FORM_SHEET_URL", GDRIVE_INBOX_FORM_SHEET_URL)
-    is_master_inbox = (st.session_state.user_role == "Master Admin" and st.session_state.get("login_role", "Master Admin") == "Master Admin")
-    if is_master_inbox:
-        st.markdown(
-            f"📝 **[Parish Inbox Google Form]({DEFAULT_GDRIVE_INBOX_FORM_URL})** &nbsp;|&nbsp; "
-            f"🔗 **[Form Link 1]({OFFICIAL_GOOGLE_FORM_QUICK_LINKS['form_1_short']})** &nbsp;|&nbsp; "
-            f"🔗 **[Form Link 2]({OFFICIAL_GOOGLE_FORM_QUICK_LINKS['form_2_short']})** &nbsp;|&nbsp; "
-            f"☁️ *Auto-connected sa Google Drive Responses Sheet (Master Admin Only)*"
-        )
-        render_master_admin_parish_gmail_directory_panel(st, key_prefix="inbox_parish_gmail_dir")
-        with st.expander("🔗 Google Drive / Google Form Sheet Connection (Master Admin Only — Form 2: Parish Inbox)", expanded=(not cur_inbox_url and df_p_global.empty and df_q_global.empty and df_co_global.empty)):
-            c_in1, c_in2 = st.columns([3.2, 1.0])
-            with c_in1:
-                new_inbox_url = st.text_input(
-                    "📥 Form 2 — Parish Inbox Linked Google Sheet URL (Prayer / Church Questions / Counselling):",
-                    value=cur_inbox_url,
-                    placeholder="https://docs.google.com/spreadsheets/d/...",
-                    key="parish_inbox_gdrive_url_input",
-                )
-            with c_in2:
-                st.write("")
-                st.write("")
-                if st.button("💾 Save & Sync", type="primary", use_container_width=True, key="btn_save_inbox_gdrive"):
-                    _save_gdrive_form_url("GDRIVE_INBOX_FORM_SHEET_URL", new_inbox_url)
-                    load_google_form_sheet_data.clear()
-                    _ensure_ministry_records_loaded(force_reload=True)
-                    st.success("✅ Na-save at na-sync ang Parish Inbox Google Sheet!")
-                    st.rerun()
-            if st.button("🔄 Refresh from Google Drive", key="btn_refresh_inbox_gdrive"):
-                load_google_form_sheet_data.clear()
-                _ensure_ministry_records_loaded(force_reload=True)
-                st.rerun()
-
-    df_crm, df_p, df_q, df_co = df_crm_global, df_p_global, df_q_global, df_co_global
-    render_module4_summary_and_guide(
-        st_module=st,
-        section_title="Parish Inbox (Prayer Requests, Church Questions & Counselling)",
-        sources=[
-            ("Prayer Request", df_p),
-            ("Church Question", df_q),
-            ("Counselling Request", df_co),
-        ],
-        is_master=is_master_inbox,
-        allowed_parishes=get_allowed_parishes_for_current_user(),
-        normalize_match_fn=normalize_parish_match,
-        dev_mode=get_active_device_view_mode(),
-        render_metric_card_fn=render_metric_card,
-        render_mobile_cards_fn=render_weekly_report_mobile_cards,
-        key_prefix="m4_inbox_sum",
-    )
-    tp, tq, tc = st.tabs([
-        f"🙏 Prayer Requests ({len(df_p)})",
-        f"📖 Church Questions ({len(df_q)})",
-        f"🤝 Counselling ({len(df_co)})"
-    ])
-    with tp:
-        render_workflow_queue_section(df_p, "Prayer Request", "p_inbox", st.session_state.ui_default_lang)
-    with tq:
-        render_workflow_queue_section(df_q, "Church Question", "q_inbox", st.session_state.ui_default_lang)
-    with tc:
-        render_workflow_queue_section(df_co, "Counselling Request", "c_inbox", st.session_state.ui_default_lang)
-    st.stop()
-
-# =====================================================================
-# 📊 PARISH DIRECTORY / CENSUS & FAMILY SEARCH (MASTER ADMIN & PARISH LEADER)
-# =====================================================================
-elif app_mode in ["📊 Parish Directory & Family Search", "📊 Parish Census & Member Manager"]:
-    render_breadcrumbs(["CTG Ministries Database", "2. Census & Member Directory", "Parish Census & Family Search"])
-    if app_mode == "📊 Parish Census & Member Manager":
-        render_parish_directory_and_census_view(
-            f"📊 Parish Census & Member Manager — {st.session_state.assigned_parish}",
-            "Talaan ng Pamilya, Member Status, at Age Categories (Auto-Synced sa Google Drive).",
-            view_mode="census_search",
-        )
-    else:
-        render_parish_directory_and_census_view(
-            "📊 Parish Census & Family Directory",
-            "Talaan ng Pamilya, Member Status, at Age Categories (Auto-Synced sa Google Drive).",
-            view_mode="census_search",
-        )
-    st.stop()
-
-elif app_mode == "⚙️ Additional Census Tools & Data Management":
-    render_breadcrumbs(["CTG Ministries Database", "2. Census & Member Directory", "ADDITIONAL CENSUS TOOLS & DATA MANAGEMENT"])
-    render_parish_directory_and_census_view(
-        "⚙️ ADDITIONAL CENSUS TOOLS & DATA MANAGEMENT",
-        "Live Two-Way Table Editing, Quick Member Status Updates, Full Member Remarks, and Census Data Management.",
-        view_mode="additional_tools",
-    )
-    st.stop()
-
-# =====================================================================
-# 📈 LIVE ACTIVITY & UPDATE DASHBOARD (MASTER ADMIN ONLY)
-# =====================================================================
-elif app_mode == "📈 Live Activity & Update Dashboard":
-    render_breadcrumbs(["CTG Ministries Database", "4. Admin Control & Queue", "Live Activity & Update Monitor"])
-    _ensure_ministry_records_loaded()
-    if st.session_state.user_role != "Master Admin":
-        st.error("Ang pahinang ito ay para lamang sa Master Admin.")
+try:
+    # =====================================================================
+    # 📑 WEEKLY REPORT & PARISH MONITORING ROUTE
+    # =====================================================================
+    if app_mode == "📑 Weekly Report & Parish Monitoring":
+        render_breadcrumbs(["CTG Ministries Database", "1. Parish Operations & Reports", "Weekly Report & Monitoring"])
+        render_weekly_report_page()
         st.stop()
 
-    render_title_with_logo(
-        "📈 CTG Live Activity, Parish Updates & Cloud Backup Dashboard",
-        f"Real-time monitoring ng lahat ng galaw ng bawat parokya at direktang backup para sa {BACKUP_DISPLAY_NAME}."
-    )
+    elif app_mode == "🏠 House Visitation, Missionary Work, Indoctrination & Remarks":
+        render_breadcrumbs(["CTG Ministries Database", "1. Parish Operations & Reports", "Visitation, Mission & Indoctrination"])
+        render_outreach_visitation_missionary_page()
+        st.stop()
 
-    top_b1, top_b2, top_b3, top_b4 = st.columns([1.2, 1.4, 1.4, 1.5])
-    with top_b1:
-        st.caption("📡 Live Real-Time Stream Active")
-    if not global_records_df.empty:
-        csv_data_dash = global_records_df.to_csv(index=False).encode("utf-8")
-        excel_buffer = io.BytesIO()
-        with pd.ExcelWriter(excel_buffer, engine="openpyxl") as writer:
-            global_records_df.to_excel(writer, index=False, sheet_name="CTG_Ministry_Records")
-        excel_bytes = excel_buffer.getvalue()
+    # =====================================================================
+    # 🧭 TWO DISTINCT ROLE-BASED LANDING DASHBOARDS (STAGES 5 & 6)
+    #    A. MASTER ADMIN DASHBOARD (Full Global 10-Parish Executive View)
+    #    B. LEADERS ADMIN DASHBOARD (Dedicated Parish/Diocese Scoped Workspace)
+    # =====================================================================
+    elif app_mode == "🧭 Parish Leader Portal (Wizard & Summary)":
+        d = _cached_dash_data or _compute_role_scoped_dashboard_data()
+        if d["is_master"]:
+            _bkp_csv = global_records_df.to_csv(index=False).encode("utf-8") if not global_records_df.empty else None
+            render_master_admin_dashboard(
+                dashboard_data=d,
+                ph_datetime_str=get_philippine_datetime_str(),
+                logo_b64=LOGO_B64,
+                selected_ai_model=selected_model,
+                messenger_count=len(visible_chats_for_me),
+                render_leadership_and_parishes_fn=lambda: render_church_leadership_and_priests_directory(context_key="home_portal"),
+                backup_csv_bytes=_bkp_csv,
+            )
+        else:
+            _ldr_profs = load_leadership_and_priests_profiles()
+            _cur_p = str(st.session_state.get("assigned_parish") or "").strip()
+            if d["is_dio"]:
+                _d_key = get_current_diocese_scope_key()
+                _dio_p_k = "diocese_head_1" if _d_key == DIOCESE_1_KEY else "diocese_head_2"
+                _dio_obj = _ldr_profs.get(_dio_p_k, {})
+                _ldr_name = _dio_obj.get("name") or (DIOCESE_1_LEADER_NAME if _d_key == DIOCESE_1_KEY else DIOCESE_2_LEADER_NAME)
+                _ldr_title = _dio_obj.get("position") or "Diocese Head Admin"
+                _dio_head_nm = _ldr_name
+                _dio_scope_t = _d_key
+            else:
+                _p_obj = _ldr_profs.get("parish_priests", {}).get(_cur_p, {})
+                _def_t = get_default_parish_leader_role_title(_cur_p)
+                _ldr_title = _p_obj.get("position") or _def_t
+                if _cur_p == "HONGKONG PARISH" and _ldr_title.upper() == "PARISH PRIEST":
+                    _ldr_title = "Leader"
+                elif _cur_p == "MALANAS PARISH" and _ldr_title.upper() == "PARISH PRIEST":
+                    _ldr_title = "House Church"
+                _ldr_name = _p_obj.get("name") or f"{_ldr_title} ({_cur_p})"
+                if _cur_p in DIOCESE_1_PARISHES:
+                    _dio_head_nm = _ldr_profs.get("diocese_head_1", {}).get("name", DIOCESE_1_LEADER_NAME)
+                    _dio_scope_t = DIOCESE_1_KEY
+                else:
+                    _dio_head_nm = _ldr_profs.get("diocese_head_2", {}).get("name", DIOCESE_2_LEADER_NAME)
+                    _dio_scope_t = DIOCESE_2_KEY
 
-        with top_b2:
-            st.download_button(
-                label="📥 Download CSV (Google Drive)",
-                data=csv_data_dash,
-                file_name=f"CTG_Ministry_Backup_{datetime.now().strftime('%Y%m%d_%H%M')}.csv",
-                mime="text/csv",
-                use_container_width=True
+            _all_chat_msgs = load_internal_chat_messages()
+            _broadcast_anns = [
+                m for m in reversed(_all_chat_msgs)
+                if str(m.get("recipient", "")).upper() == "LAHAT NG USERS (BROADCAST)"
+            ]
+            render_leaders_admin_dashboard(
+                dashboard_data=d,
+                leader_name=_ldr_name,
+                leader_title=_ldr_title,
+                diocese_head_name=_dio_head_nm,
+                diocese_scope_title=_dio_scope_t,
+                ph_datetime_str=get_philippine_datetime_str(),
+                logo_b64=LOGO_B64,
+                announcements=_broadcast_anns,
             )
-        with top_b3:
-            st.download_button(
-                label="📊 Download Excel (.xlsx)",
-                data=excel_bytes,
-                file_name=f"CTG_Ministry_Backup_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx",
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                use_container_width=True
+        st.stop()
+
+    # =====================================================================
+    # 🗣️ MINISTRY MESSENGER PAGE ROUTE
+    # =====================================================================
+    elif app_mode == "🗣️ Ministry Messenger (Admin & Users Chat)":
+        render_breadcrumbs(["CTG Ministries Database", "5. Community & System", "Ministry Messenger"])
+        render_ministry_messenger_page()
+        st.stop()
+
+    # =====================================================================
+    # 📥 PARISH INBOX & ACTION HUB (MINIMALIST & TASK-FOCUSED)
+    # =====================================================================
+    elif app_mode == "📥 Parish Inbox & Action Hub":
+        _g4_bc_in = "4. Admin Control & Queue" if st.session_state.user_role == "Master Admin" else "4. Parish CRM & Inbox"
+        render_breadcrumbs(["CTG Ministries Database", _g4_bc_in, "Parish Inbox & Action Hub"])
+        _now_in_ts = time.time()
+        if _now_in_ts - float(st.session_state.get("_last_inbox_autosync_ts", 0.0)) >= 300.0:
+            st.session_state["_last_inbox_autosync_ts"] = _now_in_ts
+            _ensure_ministry_records_loaded(force_reload=True)
+        else:
+            _ensure_ministry_records_loaded()
+        render_title_with_logo(
+            f"📥 Parish Inbox & Action Hub — {st.session_state.assigned_parish}",
+            "Auto-synced sa Google Drive / Google Forms para sa Prayer Requests, Church Questions, at Counselling."
+        )
+        cur_inbox_url = _get_saved_gdrive_form_url("GDRIVE_INBOX_FORM_SHEET_URL", GDRIVE_INBOX_FORM_SHEET_URL)
+        is_master_inbox = (st.session_state.user_role == "Master Admin" and st.session_state.get("login_role", "Master Admin") == "Master Admin")
+        if is_master_inbox:
+            st.markdown(
+                f"📝 **[Parish Inbox Google Form]({DEFAULT_GDRIVE_INBOX_FORM_URL})** &nbsp;|&nbsp; "
+                f"🔗 **[Form Link 1]({OFFICIAL_GOOGLE_FORM_QUICK_LINKS['form_1_short']})** &nbsp;|&nbsp; "
+                f"🔗 **[Form Link 2]({OFFICIAL_GOOGLE_FORM_QUICK_LINKS['form_2_short']})** &nbsp;|&nbsp; "
+                f"☁️ *Auto-connected sa Google Drive Responses Sheet (Master Admin Only)*"
             )
-        with top_b4:
-            if st.button(f"☁️ I-email ang Backup sa {BACKUP_DISPLAY_NAME}", type="primary", use_container_width=True):
-                with st.spinner(f"Ipinapadala sa {BACKUP_DISPLAY_NAME}..."):
-                    res_cloud = send_email_via_gmail(
-                        BACKUP_ADMIN_EMAIL,
-                        f"CTG Ministry Hub Cloud Backup — {datetime.now().strftime('%Y-%m-%d %H:%M')}",
-                        f"Kalakip nito ang pinakabagong CSV backup ng lahat ng CTG Ministry Hub requests at updates ({len(global_records_df)} records).",
-                        attachment_bytes=csv_data_dash,
-                        attachment_filename=f"CTG_Ministry_Backup_{datetime.now().strftime('%Y%m%d_%H%M')}.csv"
+            render_master_admin_parish_gmail_directory_panel(st, key_prefix="inbox_parish_gmail_dir")
+            with st.expander("🔗 Google Drive / Google Form Sheet Connection (Master Admin Only — Form 2: Parish Inbox)", expanded=(not cur_inbox_url and df_p_global.empty and df_q_global.empty and df_co_global.empty)):
+                c_in1, c_in2 = st.columns([3.2, 1.0])
+                with c_in1:
+                    new_inbox_url = st.text_input(
+                        "📥 Form 2 — Parish Inbox Linked Google Sheet URL (Prayer / Church Questions / Counselling):",
+                        value=cur_inbox_url,
+                        placeholder="https://docs.google.com/spreadsheets/d/...",
+                        key="parish_inbox_gdrive_url_input",
                     )
-                    if "Matagumpay" in res_cloud:
-                        st.success(f"Ligtas nang naipadala sa {BACKUP_DISPLAY_NAME}!")
-                    else:
-                        st.error(res_cloud)
+                with c_in2:
+                    st.write("")
+                    st.write("")
+                    if st.button("💾 Save & Sync", type="primary", use_container_width=True, key="btn_save_inbox_gdrive"):
+                        _save_gdrive_form_url("GDRIVE_INBOX_FORM_SHEET_URL", new_inbox_url)
+                        load_google_form_sheet_data.clear()
+                        _ensure_ministry_records_loaded(force_reload=True)
+                        st.success("✅ Na-save at na-sync ang Parish Inbox Google Sheet!")
+                        st.rerun()
+                if st.button("🔄 Refresh from Google Drive", key="btn_refresh_inbox_gdrive"):
+                    load_google_form_sheet_data.clear()
+                    _ensure_ministry_records_loaded(force_reload=True)
+                    st.rerun()
 
-    st.divider()
-
-    if not global_records_df.empty:
-        total_reqs = len(global_records_df)
-        pending_reqs = len(global_records_df[global_records_df["Status"].str.contains("Pending", case=False, na=False)])
-        assigned_reqs = len(global_records_df[global_records_df["Status"].str.contains("Assigned to Parish Leader", case=False, na=False)])
-        for_approval_reqs = len(global_records_df[global_records_df["Status"].str.contains("For Master Admin Approval", case=False, na=False)])
-        completed_reqs = len(global_records_df[global_records_df["Status"].str.contains("Approved & Sent", case=False, na=False)])
-
-        m1, m2, m3, m4, m5 = st.columns(5)
-        m1.metric("📌 Kabuuang Requests", total_reqs)
-        m2.metric("⏳ Pending Review", pending_reqs)
-        m3.metric("📤 Nasa Parokya (Assigned)", assigned_reqs)
-        m4.metric("📥 Galing Parokya (For Approval)", for_approval_reqs)
-        m5.metric("✅ Natapos Na (Approved & Sent)", completed_reqs)
-
-        st.divider()
-        col_d_left, col_d_right = st.columns([1.35, 1.15])
-
-        with col_d_left:
-            st.markdown("### 🏛️ Status Breakdown Kada Parokya")
-            parish_breakdown: Any = []
-            for p_name in PARISH_ORDER + ["Unassigned Parish"]:
-                sub_df = global_records_df[global_records_df["Parokya"].apply(lambda x: normalize_parish_match(x, p_name) if p_name != "Unassigned Parish" else (x == "Unassigned Parish"))]
-                parish_breakdown.append({
-                    "Parokya": p_name,
-                    "Kabuuan": len(sub_df),
-                    "Pending": len(sub_df[sub_df["Status"].str.contains("Pending", case=False, na=False)]),
-                    "Nasa Parokya": len(sub_df[sub_df["Status"].str.contains("Assigned", case=False, na=False)]),
-                    "Isinumite (For Approval)": len(sub_df[sub_df["Status"].str.contains("For Master Admin Approval", case=False, na=False)]),
-                    "Tapos Na (Sent)": len(sub_df[sub_df["Status"].str.contains("Approved & Sent", case=False, na=False)]),
-                })
-            st.dataframe(pd.DataFrame(parish_breakdown), use_container_width=True, hide_index=True)
-
-        with col_d_right:
-            st.markdown("### 🔔 Live Feed: Sino ang Nag-update / Nag-submit?")
-            for _, item in global_records_df.head(6).iterrows():
-                st.markdown(
-                    f"<div class='records-side-box'>"
-                    f"<b>👤 Nag-request: {item['Pangalan ng Nag-request']}</b> ({item['Uri ng Request']})<br>"
-                    f"📍 <b>Parokya:</b> {item['Parokya']} | 📊 <b>Status:</b> <code>{item['Status']}</code><br>"
-                    f"🏛️ <b>Huling Nag-update / Nag-submit:</b> <b>{item['Isinumite / Inaprubahan Ni']}</b><br>"
-                    f"🏷️ <b>Paksa:</b> {item['Paksa']} | ⏱️ <b>Oras:</b> {item['Huling Na-update']}"
-                    f"</div>",
-                    unsafe_allow_html=True
-                )
-
-        st.divider()
-        st.markdown("### 📋 Kumpletong Master Log ng Lahat ng Transaksyon at Impormasyon ng Nag-request")
-        st.dataframe(global_records_df, use_container_width=True, hide_index=True)
-    else:
-        st.info("Wala pang nakatalang aktibidad sa Ministry Inbox / Church CRM.")
-    st.stop()
-
-# =====================================================================
-# 2. MASTER ADMIN CONTROLLER / APPROVAL HUB
-# =====================================================================
-elif app_mode == "🛡️ Master Admin Controller & Approval Queue":
-    render_breadcrumbs(["CTG Ministries Database", "4. Admin Control & Queue", "Master Admin Approval Queue"])
-    _ensure_ministry_records_loaded()
-    render_title_with_logo(
-        "Master Admin Controller & Approval Hub",
-        "Ipasa ang mga request sa kaukulang Parokya, tingnan kung sino ang nag-submit, at i-approve/i-send sa Gmail o SMS."
-    )
-
-    lang_choices = ["Tagalog", "Ilokano", "English"]
-    def_lang_idx = lang_choices.index(st.session_state.ui_default_lang) if st.session_state.ui_default_lang in lang_choices else 0
-
-    top1, top2, top3 = st.columns([1.8, 1.2, 1])
-    with top1:
-        def_lang = st.selectbox("🌐 Default na Wika para sa AI Draft:", lang_choices, index=def_lang_idx)
-    with top2:
-        show_side_panel = st.checkbox("📜 Ipakita ang Records Panel sa Gilid", value=st.session_state.ui_show_side_records)
-        st.session_state.ui_show_side_records = show_side_panel
-    with top3:
-        st.caption("⚡ Synced via Top Bar Refresh")
-
-    df_crm, df_p, df_q, df_co = df_crm_global, df_p_global, df_q_global, df_co_global
-    records_master_df = global_records_df
-
-    if not records_master_df.empty:
-        cnt_for_approval = len(records_master_df[records_master_df["Status"].str.contains("For Master Admin Approval", case=False, na=False)])
-        cnt_completed = len(records_master_df[records_master_df["Status"].str.contains("Approved & Sent", case=False, na=False)])
-    else:
-        cnt_for_approval, cnt_completed = 0, 0
-
-    m1, m2, m3, m4, m5 = st.columns(5)
-    m1.metric("🙏 Prayer Requests", len(df_p))
-    m2.metric("📖 Church Questions", len(df_q))
-    m3.metric("🤝 Counselling", len(df_co))
-    m4.metric("📥 Galing sa Parokya (For Approval)", cnt_for_approval)
-    m5.metric("✅ Natapos Na (Approved & Sent)", cnt_completed)
-    st.divider()
-
-    if show_side_panel:
-        col_main_workspace, col_side_records = st.columns([2.35, 1.05])
-    else:
-        col_main_workspace = st.container()
-        col_side_records: Any = None
-
-    with col_main_workspace:
-        tp, tq, tc, trec, tcrm = st.tabs([
-            "🙏 Prayer Requests",
-            "📖 Church Questions",
-            "🤝 Counselling",
-            "📜 Buong Records & Requester Info",
-            "📋 All CRM"
+        df_crm, df_p, df_q, df_co = df_crm_global, df_p_global, df_q_global, df_co_global
+        render_module4_summary_and_guide(
+            st_module=st,
+            section_title="Parish Inbox (Prayer Requests, Church Questions & Counselling)",
+            sources=[
+                ("Prayer Request", df_p),
+                ("Church Question", df_q),
+                ("Counselling Request", df_co),
+            ],
+            is_master=is_master_inbox,
+            allowed_parishes=get_allowed_parishes_for_current_user(),
+            normalize_match_fn=normalize_parish_match,
+            dev_mode=get_active_device_view_mode(),
+            render_metric_card_fn=render_metric_card,
+            render_mobile_cards_fn=render_weekly_report_mobile_cards,
+            key_prefix="m4_inbox_sum",
+        )
+        tp, tq, tc = st.tabs([
+            f"🙏 Prayer Requests ({len(df_p)})",
+            f"📖 Church Questions ({len(df_q)})",
+            f"🤝 Counselling ({len(df_co)})"
         ])
         with tp:
-            render_workflow_queue_section(df_p, "Prayer Request", "pray", def_lang)
+            render_workflow_queue_section(df_p, "Prayer Request", "p_inbox", st.session_state.ui_default_lang)
         with tq:
-            render_workflow_queue_section(df_q, "Church Question", "qna", def_lang)
+            render_workflow_queue_section(df_q, "Church Question", "q_inbox", st.session_state.ui_default_lang)
         with tc:
-            render_workflow_queue_section(df_co, "Counselling Request", "counsel", def_lang)
-        with trec:
-            st.subheader("📜 Kumpletong Talaan ng mga Nagawa at Impormasyon ng mga Nag-request")
-            if records_master_df.empty:
-                st.info("Wala pang nakatalang request.")
-            else:
-                c_rf1, c_rf2 = st.columns([2, 1.2])
-                with c_rf1:
-                    rec_filter = st.selectbox(
-                        "Salain ang Talaan:",
-                        ["Lahat ng Rekord", "✅ Mga Natapos Na (Approved & Sent)", "📥 Isinumite ng Parokya (For Master Admin Approval)", "📤 Nakatalaga sa Parokya"],
-                        key="full_rec_flt"
-                    )
-                df_view_rec = records_master_df.copy()
-                if rec_filter.startswith("✅"):
-                    df_view_rec = df_view_rec[df_view_rec["Status"].str.contains("Approved & Sent", case=False, na=False)]
-                elif rec_filter.startswith("📥"):
-                    df_view_rec = df_view_rec[df_view_rec["Status"].str.contains("For Master Admin Approval", case=False, na=False)]
-                elif rec_filter.startswith("📤"):
-                    df_view_rec = df_view_rec[df_view_rec["Status"].str.contains("Assigned to Parish Leader", case=False, na=False)]
+            render_workflow_queue_section(df_co, "Counselling Request", "c_inbox", st.session_state.ui_default_lang)
+        st.stop()
 
-                with c_rf2:
-                    st.write("")
-                    if st.session_state.user_role == "Master Admin":
-                        st.download_button(
-                            label="📥 I-download sa Google Drive (CSV)",
-                            data=df_view_rec.to_csv(index=False).encode("utf-8"),
-                            file_name="CTG_Records_Export.csv",
-                            mime="text/csv",
-                            use_container_width=True
-                        )
-
-                st.dataframe(df_view_rec, use_container_width=True, hide_index=True)
-        with tcrm:
-            st.dataframe(df_crm.drop(columns=["_page_id", "_last_edited", "_created_time"], errors="ignore"), use_container_width=True, hide_index=True)
-
-    if col_side_records is not None:
-        with col_side_records:
-            st.markdown("### 📜 Records & Info Panel")
-            st.caption("Talaan ng mga natapos na, sino ang parokyang nag-submit, at buong info ng mga nag-request.")
-            side_mode = st.selectbox(
-                "Ipakita sa Panel:",
-                [
-                    "Lahat ng Rekord & Nag-request",
-                    "✅ Mga Natapos Na (Approved & Sent)",
-                    "📥 Isinumite ng Parokya (For Approval)",
-                    "📤 Nakatalaga sa Parokya (Assigned)"
-                ],
-                key="side_panel_mode"
+    # =====================================================================
+    # 📊 PARISH DIRECTORY / CENSUS & FAMILY SEARCH (MASTER ADMIN & PARISH LEADER)
+    # =====================================================================
+    elif app_mode in ["📊 Parish Directory & Family Search", "📊 Parish Census & Member Manager"]:
+        render_breadcrumbs(["CTG Ministries Database", "2. Census & Member Directory", "Parish Census & Family Search"])
+        if app_mode == "📊 Parish Census & Member Manager":
+            render_parish_directory_and_census_view(
+                f"📊 Parish Census & Member Manager — {st.session_state.assigned_parish}",
+                "Talaan ng Pamilya, Member Status, at Age Categories (Auto-Synced sa Google Drive).",
+                view_mode="census_search",
             )
-            side_search = st.text_input("🔍 Hanapin sa Records Panel:", key="side_panel_search").strip()
+        else:
+            render_parish_directory_and_census_view(
+                "📊 Parish Census & Family Directory",
+                "Talaan ng Pamilya, Member Status, at Age Categories (Auto-Synced sa Google Drive).",
+                view_mode="census_search",
+            )
+        st.stop()
 
-            if records_master_df.empty:
-                st.info("Wala pang rekord.")
-            else:
-                side_df = records_master_df.copy()
-                if side_mode.startswith("✅"):
-                    side_df = side_df[side_df["Status"].str.contains("Approved & Sent", case=False, na=False)]
-                elif side_mode.startswith("📥"):
-                    side_df = side_df[side_df["Status"].str.contains("For Master Admin Approval", case=False, na=False)]
-                elif side_mode.startswith("📤"):
-                    side_df = side_df[side_df["Status"].str.contains("Assigned to Parish Leader", case=False, na=False)]
+    elif app_mode == "⚙️ Additional Census Tools & Data Management":
+        render_breadcrumbs(["CTG Ministries Database", "2. Census & Member Directory", "ADDITIONAL CENSUS TOOLS & DATA MANAGEMENT"])
+        render_parish_directory_and_census_view(
+            "⚙️ ADDITIONAL CENSUS TOOLS & DATA MANAGEMENT",
+            "Live Two-Way Table Editing, Quick Member Status Updates, Full Member Remarks, and Census Data Management.",
+            view_mode="additional_tools",
+        )
+        st.stop()
 
-                if side_search:
-                    side_df = side_df[side_df.astype(str).apply(lambda x: x.str.contains(side_search, case=False, na=False)).any(axis=1)]
+    # =====================================================================
+    # 📈 LIVE ACTIVITY & UPDATE DASHBOARD (MASTER ADMIN ONLY)
+    # =====================================================================
+    elif app_mode == "📈 Live Activity & Update Dashboard":
+        render_breadcrumbs(["CTG Ministries Database", "4. Admin Control & Queue", "Live Activity & Update Monitor"])
+        _ensure_ministry_records_loaded()
+        if st.session_state.user_role != "Master Admin":
+            st.error("Ang pahinang ito ay para lamang sa Master Admin.")
+            st.stop()
 
-                st.caption(f"Kabuuang nakita: **{len(side_df)}** rekord")
-                for r_idx, r_item in side_df.iterrows():
+        render_title_with_logo(
+            "📈 CTG Live Activity, Parish Updates & Cloud Backup Dashboard",
+            f"Real-time monitoring ng lahat ng galaw ng bawat parokya at direktang backup para sa {BACKUP_DISPLAY_NAME}."
+        )
+
+        top_b1, top_b2, top_b3, top_b4 = st.columns([1.2, 1.4, 1.4, 1.5])
+        with top_b1:
+            st.caption("📡 Live Real-Time Stream Active")
+        if not global_records_df.empty:
+            csv_data_dash = global_records_df.to_csv(index=False).encode("utf-8")
+            excel_buffer = io.BytesIO()
+            with pd.ExcelWriter(excel_buffer, engine="openpyxl") as writer:
+                global_records_df.to_excel(writer, index=False, sheet_name="CTG_Ministry_Records")
+            excel_bytes = excel_buffer.getvalue()
+
+            with top_b2:
+                st.download_button(
+                    label="📥 Download CSV (Google Drive)",
+                    data=csv_data_dash,
+                    file_name=f"CTG_Ministry_Backup_{datetime.now().strftime('%Y%m%d_%H%M')}.csv",
+                    mime="text/csv",
+                    use_container_width=True
+                )
+            with top_b3:
+                st.download_button(
+                    label="📊 Download Excel (.xlsx)",
+                    data=excel_bytes,
+                    file_name=f"CTG_Ministry_Backup_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    use_container_width=True
+                )
+            with top_b4:
+                if st.button(f"☁️ I-email ang Backup sa {BACKUP_DISPLAY_NAME}", type="primary", use_container_width=True):
+                    with st.spinner(f"Ipinapadala sa {BACKUP_DISPLAY_NAME}..."):
+                        res_cloud = send_email_via_gmail(
+                            BACKUP_ADMIN_EMAIL,
+                            f"CTG Ministry Hub Cloud Backup — {datetime.now().strftime('%Y-%m-%d %H:%M')}",
+                            f"Kalakip nito ang pinakabagong CSV backup ng lahat ng CTG Ministry Hub requests at updates ({len(global_records_df)} records).",
+                            attachment_bytes=csv_data_dash,
+                            attachment_filename=f"CTG_Ministry_Backup_{datetime.now().strftime('%Y%m%d_%H%M')}.csv"
+                        )
+                        if "Matagumpay" in res_cloud:
+                            st.success(f"Ligtas nang naipadala sa {BACKUP_DISPLAY_NAME}!")
+                        else:
+                            st.error(res_cloud)
+
+        st.divider()
+
+        if not global_records_df.empty:
+            total_reqs = len(global_records_df)
+            pending_reqs = len(global_records_df[global_records_df["Status"].str.contains("Pending", case=False, na=False)])
+            assigned_reqs = len(global_records_df[global_records_df["Status"].str.contains("Assigned to Parish Leader", case=False, na=False)])
+            for_approval_reqs = len(global_records_df[global_records_df["Status"].str.contains("For Master Admin Approval", case=False, na=False)])
+            completed_reqs = len(global_records_df[global_records_df["Status"].str.contains("Approved & Sent", case=False, na=False)])
+
+            m1, m2, m3, m4, m5 = st.columns(5)
+            m1.metric("📌 Kabuuang Requests", total_reqs)
+            m2.metric("⏳ Pending Review", pending_reqs)
+            m3.metric("📤 Nasa Parokya (Assigned)", assigned_reqs)
+            m4.metric("📥 Galing Parokya (For Approval)", for_approval_reqs)
+            m5.metric("✅ Natapos Na (Approved & Sent)", completed_reqs)
+
+            st.divider()
+            col_d_left, col_d_right = st.columns([1.35, 1.15])
+
+            with col_d_left:
+                st.markdown("### 🏛️ Status Breakdown Kada Parokya")
+                parish_breakdown: Any = []
+                for p_name in PARISH_ORDER + ["Unassigned Parish"]:
+                    sub_df = global_records_df[global_records_df["Parokya"].apply(lambda x: normalize_parish_match(x, p_name) if p_name != "Unassigned Parish" else (x == "Unassigned Parish"))]
+                    parish_breakdown.append({
+                        "Parokya": p_name,
+                        "Kabuuan": len(sub_df),
+                        "Pending": len(sub_df[sub_df["Status"].str.contains("Pending", case=False, na=False)]),
+                        "Nasa Parokya": len(sub_df[sub_df["Status"].str.contains("Assigned", case=False, na=False)]),
+                        "Isinumite (For Approval)": len(sub_df[sub_df["Status"].str.contains("For Master Admin Approval", case=False, na=False)]),
+                        "Tapos Na (Sent)": len(sub_df[sub_df["Status"].str.contains("Approved & Sent", case=False, na=False)]),
+                    })
+                st.dataframe(pd.DataFrame(parish_breakdown), use_container_width=True, hide_index=True)
+
+            with col_d_right:
+                st.markdown("### 🔔 Live Feed: Sino ang Nag-update / Nag-submit?")
+                for _, item in global_records_df.head(6).iterrows():
                     st.markdown(
                         f"<div class='records-side-box'>"
-                        f"<b>👤 {r_item['Pangalan ng Nag-request']}</b> ({r_item['Uri ng Request']})<br>"
-                        f"📍 <b>Parokya:</b> {r_item['Parokya']}<br>"
-                        f"📊 <b>Status:</b> <code>{r_item['Status']}</code><br>"
-                        f"🏛️ <b>Sinumite/Inaprubahan:</b> {r_item['Isinumite / Inaprubahan Ni']}<br>"
-                        f"📧 <b>Email:</b> {r_item['Email']} | 📱 <b>Tel:</b> {r_item['Contact No.']}<br>"
-                        f"🏷️ <b>Paksa:</b> {r_item['Paksa']}"
+                        f"<b>👤 Nag-request: {item['Pangalan ng Nag-request']}</b> ({item['Uri ng Request']})<br>"
+                        f"📍 <b>Parokya:</b> {item['Parokya']} | 📊 <b>Status:</b> <code>{item['Status']}</code><br>"
+                        f"🏛️ <b>Huling Nag-update / Nag-submit:</b> <b>{item['Isinumite / Inaprubahan Ni']}</b><br>"
+                        f"🏷️ <b>Paksa:</b> {item['Paksa']} | ⏱️ <b>Oras:</b> {item['Huling Na-update']}"
                         f"</div>",
                         unsafe_allow_html=True
                     )
-                    with st.expander(f"🔍 Buong Detalye at Tugon — {r_item['Pangalan ng Nag-request']}"):
-                        st.write(f"**🏠 Tirahan:** {r_item['Tirahan']}")
-                        st.write(f"**⛪ Katayuan:** {r_item['Katayuan sa Simbahan']} | **📅 Petsa:** {r_item['Petsa ng Request']}")
-                        st.write(f"**⏱️ Huling Update:** {r_item['Huling Na-update']}")
-                        st.markdown(f"**💬 Kahilingan / Tanong:**\n> {r_item['Detalye ng Request']}")
-                        st.markdown(f"**✉️ Tugon / AI Draft:**\n> {r_item['Tugon / AI Draft'] or 'Wala pang tugon.'}")
-    st.stop()
 
-# =====================================================================
-# 3. CHURCH CRM: VISITORS & MEMBERS (4 HIWALAY NA GOOGLE FORMS SA GOOGLE DRIVE)
-# =====================================================================
-elif app_mode == "🤝 Church CRM: Visitors & Members":
-    _g4_bc_crm = "4. Admin Control & Queue" if st.session_state.user_role == "Master Admin" else "4. Parish CRM & Inbox"
-    render_breadcrumbs(["CTG Ministries Database", _g4_bc_crm, "Church CRM: Visitors & Members"])
-    _now_crm_ts = time.time()
-    if _now_crm_ts - float(st.session_state.get("_last_crm_autosync_ts", 0.0)) >= 300.0:
-        st.session_state["_last_crm_autosync_ts"] = _now_crm_ts
-        _ensure_ministry_records_loaded(force_reload=True)
-    else:
+            st.divider()
+            st.markdown("### 📋 Kumpletong Master Log ng Lahat ng Transaksyon at Impormasyon ng Nag-request")
+            st.dataframe(global_records_df, use_container_width=True, hide_index=True)
+        else:
+            st.info("Wala pang nakatalang aktibidad sa Ministry Inbox / Church CRM.")
+        st.stop()
+
+    # =====================================================================
+    # 2. MASTER ADMIN CONTROLLER / APPROVAL HUB
+    # =====================================================================
+    elif app_mode == "🛡️ Master Admin Controller & Approval Queue":
+        render_breadcrumbs(["CTG Ministries Database", "4. Admin Control & Queue", "Master Admin Approval Queue"])
         _ensure_ministry_records_loaded()
-    render_title_with_logo(
-        "🤝 Church CRM: Visitors & Members",
-        "Auto-synced sa Google Drive / Google Forms (First-Time Visitors, Returning Visitors, Active Members, Indoctrination)."
-    )
-    cur_crm_url = _get_saved_gdrive_form_url("GDRIVE_CRM_FORM_SHEET_URL", GDRIVE_CRM_FORM_SHEET_URL)
-    is_master_crm = (st.session_state.user_role == "Master Admin" and st.session_state.get("login_role", "Master Admin") == "Master Admin")
-    if is_master_crm:
-        st.markdown(
-            f"📝 **[Church CRM Google Form]({DEFAULT_GDRIVE_CRM_FORM_URL})** &nbsp;|&nbsp; "
-            f"🔗 **[Form Link 1]({OFFICIAL_GOOGLE_FORM_QUICK_LINKS['form_1_short']})** &nbsp;|&nbsp; "
-            f"🔗 **[Form Link 2]({OFFICIAL_GOOGLE_FORM_QUICK_LINKS['form_2_short']})** &nbsp;|&nbsp; "
-            f"☁️ *Auto-connected sa Google Drive Responses Sheet (Master Admin Only)*"
+        render_title_with_logo(
+            "Master Admin Controller & Approval Hub",
+            "Ipasa ang mga request sa kaukulang Parokya, tingnan kung sino ang nag-submit, at i-approve/i-send sa Gmail o SMS."
         )
-        render_master_admin_parish_gmail_directory_panel(st, key_prefix="crm_parish_gmail_dir")
-        with st.expander("🔗 Google Drive / Google Form Sheet Connection (Master Admin Only — Form 1: Church CRM)", expanded=(not cur_crm_url and df_crm_global.empty)):
-            c_cm1, c_cm2 = st.columns([3.2, 1.0])
-            with c_cm1:
-                in_crm = st.text_input(
-                    "🤝 Form 1 — Church CRM Linked Google Sheet URL (Visitors & Members):",
-                    value=cur_crm_url,
-                    placeholder="https://docs.google.com/spreadsheets/d/...",
-                    key="crm_main_url_input",
+
+        lang_choices = ["Tagalog", "Ilokano", "English"]
+        def_lang_idx = lang_choices.index(st.session_state.ui_default_lang) if st.session_state.ui_default_lang in lang_choices else 0
+
+        top1, top2, top3 = st.columns([1.8, 1.2, 1])
+        with top1:
+            def_lang = st.selectbox("🌐 Default na Wika para sa AI Draft:", lang_choices, index=def_lang_idx)
+        with top2:
+            show_side_panel = st.checkbox("📜 Ipakita ang Records Panel sa Gilid", value=st.session_state.ui_show_side_records)
+            st.session_state.ui_show_side_records = show_side_panel
+        with top3:
+            st.caption("⚡ Synced via Top Bar Refresh")
+
+        df_crm, df_p, df_q, df_co = df_crm_global, df_p_global, df_q_global, df_co_global
+        records_master_df = global_records_df
+
+        if not records_master_df.empty:
+            cnt_for_approval = len(records_master_df[records_master_df["Status"].str.contains("For Master Admin Approval", case=False, na=False)])
+            cnt_completed = len(records_master_df[records_master_df["Status"].str.contains("Approved & Sent", case=False, na=False)])
+        else:
+            cnt_for_approval, cnt_completed = 0, 0
+
+        m1, m2, m3, m4, m5 = st.columns(5)
+        m1.metric("🙏 Prayer Requests", len(df_p))
+        m2.metric("📖 Church Questions", len(df_q))
+        m3.metric("🤝 Counselling", len(df_co))
+        m4.metric("📥 Galing sa Parokya (For Approval)", cnt_for_approval)
+        m5.metric("✅ Natapos Na (Approved & Sent)", cnt_completed)
+        st.divider()
+
+        if show_side_panel:
+            col_main_workspace, col_side_records = st.columns([2.35, 1.05])
+        else:
+            col_main_workspace = st.container()
+            col_side_records: Any = None
+
+        with col_main_workspace:
+            tp, tq, tc, trec, tcrm = st.tabs([
+                "🙏 Prayer Requests",
+                "📖 Church Questions",
+                "🤝 Counselling",
+                "📜 Buong Records & Requester Info",
+                "📋 All CRM"
+            ])
+            with tp:
+                render_workflow_queue_section(df_p, "Prayer Request", "pray", def_lang)
+            with tq:
+                render_workflow_queue_section(df_q, "Church Question", "qna", def_lang)
+            with tc:
+                render_workflow_queue_section(df_co, "Counselling Request", "counsel", def_lang)
+            with trec:
+                st.subheader("📜 Kumpletong Talaan ng mga Nagawa at Impormasyon ng mga Nag-request")
+                if records_master_df.empty:
+                    st.info("Wala pang nakatalang request.")
+                else:
+                    c_rf1, c_rf2 = st.columns([2, 1.2])
+                    with c_rf1:
+                        rec_filter = st.selectbox(
+                            "Salain ang Talaan:",
+                            ["Lahat ng Rekord", "✅ Mga Natapos Na (Approved & Sent)", "📥 Isinumite ng Parokya (For Master Admin Approval)", "📤 Nakatalaga sa Parokya"],
+                            key="full_rec_flt"
+                        )
+                    df_view_rec = records_master_df.copy()
+                    if rec_filter.startswith("✅"):
+                        df_view_rec = df_view_rec[df_view_rec["Status"].str.contains("Approved & Sent", case=False, na=False)]
+                    elif rec_filter.startswith("📥"):
+                        df_view_rec = df_view_rec[df_view_rec["Status"].str.contains("For Master Admin Approval", case=False, na=False)]
+                    elif rec_filter.startswith("📤"):
+                        df_view_rec = df_view_rec[df_view_rec["Status"].str.contains("Assigned to Parish Leader", case=False, na=False)]
+
+                    with c_rf2:
+                        st.write("")
+                        if st.session_state.user_role == "Master Admin":
+                            st.download_button(
+                                label="📥 I-download sa Google Drive (CSV)",
+                                data=df_view_rec.to_csv(index=False).encode("utf-8"),
+                                file_name="CTG_Records_Export.csv",
+                                mime="text/csv",
+                                use_container_width=True
+                            )
+
+                    st.dataframe(df_view_rec, use_container_width=True, hide_index=True)
+            with tcrm:
+                st.dataframe(df_crm.drop(columns=["_page_id", "_last_edited", "_created_time"], errors="ignore"), use_container_width=True, hide_index=True)
+
+        if col_side_records is not None:
+            with col_side_records:
+                st.markdown("### 📜 Records & Info Panel")
+                st.caption("Talaan ng mga natapos na, sino ang parokyang nag-submit, at buong info ng mga nag-request.")
+                side_mode = st.selectbox(
+                    "Ipakita sa Panel:",
+                    [
+                        "Lahat ng Rekord & Nag-request",
+                        "✅ Mga Natapos Na (Approved & Sent)",
+                        "📥 Isinumite ng Parokya (For Approval)",
+                        "📤 Nakatalaga sa Parokya (Assigned)"
+                    ],
+                    key="side_panel_mode"
                 )
-            with c_cm2:
-                st.write("")
-                st.write("")
-                if st.button("💾 Save & Sync", type="primary", use_container_width=True, key="btn_save_crm_gdrive"):
-                    _save_gdrive_form_url("GDRIVE_CRM_FORM_SHEET_URL", in_crm)
+                side_search = st.text_input("🔍 Hanapin sa Records Panel:", key="side_panel_search").strip()
+
+                if records_master_df.empty:
+                    st.info("Wala pang rekord.")
+                else:
+                    side_df = records_master_df.copy()
+                    if side_mode.startswith("✅"):
+                        side_df = side_df[side_df["Status"].str.contains("Approved & Sent", case=False, na=False)]
+                    elif side_mode.startswith("📥"):
+                        side_df = side_df[side_df["Status"].str.contains("For Master Admin Approval", case=False, na=False)]
+                    elif side_mode.startswith("📤"):
+                        side_df = side_df[side_df["Status"].str.contains("Assigned to Parish Leader", case=False, na=False)]
+
+                    if side_search:
+                        side_df = side_df[side_df.astype(str).apply(lambda x: x.str.contains(side_search, case=False, na=False)).any(axis=1)]
+
+                    st.caption(f"Kabuuang nakita: **{len(side_df)}** rekord")
+                    for r_idx, r_item in side_df.iterrows():
+                        st.markdown(
+                            f"<div class='records-side-box'>"
+                            f"<b>👤 {r_item['Pangalan ng Nag-request']}</b> ({r_item['Uri ng Request']})<br>"
+                            f"📍 <b>Parokya:</b> {r_item['Parokya']}<br>"
+                            f"📊 <b>Status:</b> <code>{r_item['Status']}</code><br>"
+                            f"🏛️ <b>Sinumite/Inaprubahan:</b> {r_item['Isinumite / Inaprubahan Ni']}<br>"
+                            f"📧 <b>Email:</b> {r_item['Email']} | 📱 <b>Tel:</b> {r_item['Contact No.']}<br>"
+                            f"🏷️ <b>Paksa:</b> {r_item['Paksa']}"
+                            f"</div>",
+                            unsafe_allow_html=True
+                        )
+                        with st.expander(f"🔍 Buong Detalye at Tugon — {r_item['Pangalan ng Nag-request']}"):
+                            st.write(f"**🏠 Tirahan:** {r_item['Tirahan']}")
+                            st.write(f"**⛪ Katayuan:** {r_item['Katayuan sa Simbahan']} | **📅 Petsa:** {r_item['Petsa ng Request']}")
+                            st.write(f"**⏱️ Huling Update:** {r_item['Huling Na-update']}")
+                            st.markdown(f"**💬 Kahilingan / Tanong:**\n> {r_item['Detalye ng Request']}")
+                            st.markdown(f"**✉️ Tugon / AI Draft:**\n> {r_item['Tugon / AI Draft'] or 'Wala pang tugon.'}")
+        st.stop()
+
+    # =====================================================================
+    # 3. CHURCH CRM: VISITORS & MEMBERS (4 HIWALAY NA GOOGLE FORMS SA GOOGLE DRIVE)
+    # =====================================================================
+    elif app_mode == "🤝 Church CRM: Visitors & Members":
+        _g4_bc_crm = "4. Admin Control & Queue" if st.session_state.user_role == "Master Admin" else "4. Parish CRM & Inbox"
+        render_breadcrumbs(["CTG Ministries Database", _g4_bc_crm, "Church CRM: Visitors & Members"])
+        _now_crm_ts = time.time()
+        if _now_crm_ts - float(st.session_state.get("_last_crm_autosync_ts", 0.0)) >= 300.0:
+            st.session_state["_last_crm_autosync_ts"] = _now_crm_ts
+            _ensure_ministry_records_loaded(force_reload=True)
+        else:
+            _ensure_ministry_records_loaded()
+        render_title_with_logo(
+            "🤝 Church CRM: Visitors & Members",
+            "Auto-synced sa Google Drive / Google Forms (First-Time Visitors, Returning Visitors, Active Members, Indoctrination)."
+        )
+        cur_crm_url = _get_saved_gdrive_form_url("GDRIVE_CRM_FORM_SHEET_URL", GDRIVE_CRM_FORM_SHEET_URL)
+        is_master_crm = (st.session_state.user_role == "Master Admin" and st.session_state.get("login_role", "Master Admin") == "Master Admin")
+        if is_master_crm:
+            st.markdown(
+                f"📝 **[Church CRM Google Form]({DEFAULT_GDRIVE_CRM_FORM_URL})** &nbsp;|&nbsp; "
+                f"🔗 **[Form Link 1]({OFFICIAL_GOOGLE_FORM_QUICK_LINKS['form_1_short']})** &nbsp;|&nbsp; "
+                f"🔗 **[Form Link 2]({OFFICIAL_GOOGLE_FORM_QUICK_LINKS['form_2_short']})** &nbsp;|&nbsp; "
+                f"☁️ *Auto-connected sa Google Drive Responses Sheet (Master Admin Only)*"
+            )
+            render_master_admin_parish_gmail_directory_panel(st, key_prefix="crm_parish_gmail_dir")
+            with st.expander("🔗 Google Drive / Google Form Sheet Connection (Master Admin Only — Form 1: Church CRM)", expanded=(not cur_crm_url and df_crm_global.empty)):
+                c_cm1, c_cm2 = st.columns([3.2, 1.0])
+                with c_cm1:
+                    in_crm = st.text_input(
+                        "🤝 Form 1 — Church CRM Linked Google Sheet URL (Visitors & Members):",
+                        value=cur_crm_url,
+                        placeholder="https://docs.google.com/spreadsheets/d/...",
+                        key="crm_main_url_input",
+                    )
+                with c_cm2:
+                    st.write("")
+                    st.write("")
+                    if st.button("💾 Save & Sync", type="primary", use_container_width=True, key="btn_save_crm_gdrive"):
+                        _save_gdrive_form_url("GDRIVE_CRM_FORM_SHEET_URL", in_crm)
+                        load_google_form_sheet_data.clear()
+                        _ensure_ministry_records_loaded(force_reload=True)
+                        st.success("✅ Na-save at na-sync ang Church CRM Google Sheet!")
+                        st.rerun()
+                if st.button("🔄 Refresh from Google Drive", key="btn_refresh_crm_gdrive"):
                     load_google_form_sheet_data.clear()
                     _ensure_ministry_records_loaded(force_reload=True)
-                    st.success("✅ Na-save at na-sync ang Church CRM Google Sheet!")
                     st.rerun()
-            if st.button("🔄 Refresh from Google Drive", key="btn_refresh_crm_gdrive"):
-                load_google_form_sheet_data.clear()
-                _ensure_ministry_records_loaded(force_reload=True)
-                st.rerun()
 
-    crm_cats = load_all_crm_category_DataFrames()
-    df_ft = crm_cats.get("First-Time Visitor", pd.DataFrame())
-    df_ret = crm_cats.get("Returning Visitor", pd.DataFrame())
-    df_am = crm_cats.get("Active Member", pd.DataFrame())
-    df_ind = crm_cats.get("Interested in Indoctrination", pd.DataFrame())
-    df_all_crm = df_crm_global.copy() if isinstance(df_crm_global, pd.DataFrame) else pd.DataFrame()
-    render_module4_summary_and_guide(
-        st_module=st,
-        section_title="Church CRM (Visitors, Members & Indoctrination)",
-        sources=[
-            ("First-Time Visitor", df_ft),
-            ("Returning Visitor", df_ret),
-            ("Active Member", df_am),
-            ("Interested in Indoctrination", df_ind),
-        ],
-        is_master=is_master_crm,
-        allowed_parishes=get_allowed_parishes_for_current_user(),
-        normalize_match_fn=normalize_parish_match,
-        dev_mode=get_active_device_view_mode(),
-        render_metric_card_fn=render_metric_card,
-        render_mobile_cards_fn=render_weekly_report_mobile_cards,
-        key_prefix="m4_crm_sum",
-    )
+        crm_cats = load_all_crm_category_DataFrames()
+        df_ft = crm_cats.get("First-Time Visitor", pd.DataFrame())
+        df_ret = crm_cats.get("Returning Visitor", pd.DataFrame())
+        df_am = crm_cats.get("Active Member", pd.DataFrame())
+        df_ind = crm_cats.get("Interested in Indoctrination", pd.DataFrame())
+        df_all_crm = df_crm_global.copy() if isinstance(df_crm_global, pd.DataFrame) else pd.DataFrame()
+        render_module4_summary_and_guide(
+            st_module=st,
+            section_title="Church CRM (Visitors, Members & Indoctrination)",
+            sources=[
+                ("First-Time Visitor", df_ft),
+                ("Returning Visitor", df_ret),
+                ("Active Member", df_am),
+                ("Interested in Indoctrination", df_ind),
+            ],
+            is_master=is_master_crm,
+            allowed_parishes=get_allowed_parishes_for_current_user(),
+            normalize_match_fn=normalize_parish_match,
+            dev_mode=get_active_device_view_mode(),
+            render_metric_card_fn=render_metric_card,
+            render_mobile_cards_fn=render_weekly_report_mobile_cards,
+            key_prefix="m4_crm_sum",
+        )
 
-    def _render_crm_category_panel(df_cat: pd.DataFrame, cat_title: str, key_slug: str):
-        if df_cat is None or df_cat.empty:
-            st.info(f"📋 Wala pang rekord para sa **{cat_title}**.")
-            return
-        disp = df_cat.drop(columns=["_page_id", "_last_edited", "_created_time", "Admin Status", "AI Draft Reply", "Approved By"], errors="ignore")
-        parish_col_crm = next((c for c in ["Parish", "Assigned Parish", "Parokya"] if c in disp.columns), None)
-        q = ""
-        if not is_master_crm and parish_col_crm:
-            assigned_p = st.session_state.assigned_parish
-            disp = disp[disp[parish_col_crm].apply(lambda x: normalize_parish_match(str(x), assigned_p))].reset_index(drop=True)
-            q = st.text_input(f"🔍 Search {cat_title}:", key=f"crm_q_{key_slug}").strip()
-        elif is_master_crm and parish_col_crm:
-            c_cf1, c_cf2 = st.columns([1.4, 2.2])
-            with c_cf1:
-                crm_p_flt = st.selectbox("Salain ayon sa Parokya:", ["Lahat ng Parokya"] + PARISH_ORDER, key=f"crm_pf_{key_slug}")
-            with c_cf2:
+        def _render_crm_category_panel(df_cat: pd.DataFrame, cat_title: str, key_slug: str):
+            if df_cat is None or df_cat.empty:
+                st.info(f"📋 Wala pang rekord para sa **{cat_title}**.")
+                return
+            disp = df_cat.drop(columns=["_page_id", "_last_edited", "_created_time", "Admin Status", "AI Draft Reply", "Approved By"], errors="ignore")
+            parish_col_crm = next((c for c in ["Parish", "Assigned Parish", "Parokya"] if c in disp.columns), None)
+            q = ""
+            if not is_master_crm and parish_col_crm:
+                assigned_p = st.session_state.assigned_parish
+                disp = disp[disp[parish_col_crm].apply(lambda x: normalize_parish_match(str(x), assigned_p))].reset_index(drop=True)
                 q = st.text_input(f"🔍 Search {cat_title}:", key=f"crm_q_{key_slug}").strip()
-            if crm_p_flt != "Lahat ng Parokya":
-                disp = disp[disp[parish_col_crm].apply(lambda x: normalize_parish_match(str(x), crm_p_flt))].reset_index(drop=True)
-        else:
-            q = st.text_input(f"🔍 Search {cat_title}:", key=f"crm_q_{key_slug}").strip()
+            elif is_master_crm and parish_col_crm:
+                c_cf1, c_cf2 = st.columns([1.4, 2.2])
+                with c_cf1:
+                    crm_p_flt = st.selectbox("Salain ayon sa Parokya:", ["Lahat ng Parokya"] + PARISH_ORDER, key=f"crm_pf_{key_slug}")
+                with c_cf2:
+                    q = st.text_input(f"🔍 Search {cat_title}:", key=f"crm_q_{key_slug}").strip()
+                if crm_p_flt != "Lahat ng Parokya":
+                    disp = disp[disp[parish_col_crm].apply(lambda x: normalize_parish_match(str(x), crm_p_flt))].reset_index(drop=True)
+            else:
+                q = st.text_input(f"🔍 Search {cat_title}:", key=f"crm_q_{key_slug}").strip()
 
-        if q:
-            disp = disp[disp.astype(str).apply(lambda x: x.str.contains(q, case=False, na=False)).any(axis=1)]
-        st.caption(f"📊 Kabuuang Nakitang Rekord ({cat_title}): **{len(disp)}**")
-        st.dataframe(disp, use_container_width=True, hide_index=True)
-        if not disp.empty:
-            st.divider()
-            st.subheader(f"🤖 AI Auto-Draft, Check, Edit, Approve & Gmail Reply — {cat_title}")
-            st.caption("Awtomatikong gagawa ng draft ang CTG Gabay AI para sa mga bisita/miyembro — i-check, i-edit, i-approve, at i-send nang direkta sa kanilang Gmail.")
-            render_workflow_queue_section(df_cat, f"Church CRM — {cat_title}", f"crm_wf_{key_slug}", st.session_state.ui_default_lang)
+            if q:
+                disp = disp[disp.astype(str).apply(lambda x: x.str.contains(q, case=False, na=False)).any(axis=1)]
+            st.caption(f"📊 Kabuuang Nakitang Rekord ({cat_title}): **{len(disp)}**")
+            st.dataframe(disp, use_container_width=True, hide_index=True)
+            if not disp.empty:
+                st.divider()
+                st.subheader(f"🤖 AI Auto-Draft, Check, Edit, Approve & Gmail Reply — {cat_title}")
+                st.caption("Awtomatikong gagawa ng draft ang CTG Gabay AI para sa mga bisita/miyembro — i-check, i-edit, i-approve, at i-send nang direkta sa kanilang Gmail.")
+                render_workflow_queue_section(df_cat, f"Church CRM — {cat_title}", f"crm_wf_{key_slug}", st.session_state.ui_default_lang)
 
-    t_ft, t_ret, t_am, t_ind, t_all = st.tabs([
-        f"👋 First-Time Visitors ({len(df_ft)})",
-        f"🔄 Returning Visitors ({len(df_ret)})",
-        f"✅ Active Members ({len(df_am)})",
-        f"📖 Interested in Indoctrination ({len(df_ind)})",
-        f"📊 All CRM ({len(df_all_crm)})",
-    ])
-    with t_ft:
-        _render_crm_category_panel(df_ft, "First-Time Visitors", "ft")
-    with t_ret:
-        _render_crm_category_panel(df_ret, "Returning Visitors", "ret")
-    with t_am:
-        _render_crm_category_panel(df_am, "Active Members", "am")
-    with t_ind:
-        _render_crm_category_panel(df_ind, "Interested in Indoctrination", "ind")
-    with t_all:
-        _render_crm_category_panel(df_all_crm, "All Church CRM Records", "all")
-    st.stop()
+        t_ft, t_ret, t_am, t_ind, t_all = st.tabs([
+            f"👋 First-Time Visitors ({len(df_ft)})",
+            f"🔄 Returning Visitors ({len(df_ret)})",
+            f"✅ Active Members ({len(df_am)})",
+            f"📖 Interested in Indoctrination ({len(df_ind)})",
+            f"📊 All CRM ({len(df_all_crm)})",
+        ])
+        with t_ft:
+            _render_crm_category_panel(df_ft, "First-Time Visitors", "ft")
+        with t_ret:
+            _render_crm_category_panel(df_ret, "Returning Visitors", "ret")
+        with t_am:
+            _render_crm_category_panel(df_am, "Active Members", "am")
+        with t_ind:
+            _render_crm_category_panel(df_ind, "Interested in Indoctrination", "ind")
+        with t_all:
+            _render_crm_category_panel(df_all_crm, "All Church CRM Records", "all")
+        st.stop()
 
-def _parse_member_rows_from_2d_ocr_overlay(overlay_lines: list, img_w: int, img_h: int, single_row_strip: bool = False) -> list[dict]:
-    """Universal 2D Spatial X/Y Coordinate Table Parser for Section III (Family Members Table):
-    Groups OCR words by their vertical row band (Y-coordinate) and horizontal column slot (X-coordinate)
-    so 2-line wrapped names (e.g. 'ERLINDA' on top + 'ASTODILLO' on bottom, or 'Ma. Rizalinda' + 'Bihasa')
-    and 2-line birthdates ('Sept. 16' + '1951') inside the same cell are automatically combined into 1 complete member row!"""
-    if not overlay_lines or img_w <= 0 or img_h <= 0:
-        return []
-    words: Any = []
-    for ln_obj in overlay_lines:
-        if not isinstance(ln_obj, dict):
-            continue
-        for w_obj in (ln_obj.get("Words") or []):
-            wt = str(w_obj.get("WordText", "")).strip()
-            if not wt:
-                continue
-            l_px = float(w_obj.get("Left", 0))
-            t_px = float(w_obj.get("Top", 0))
-            w_px = float(w_obj.get("Width", 0))
-            h_px = float(w_obj.get("Height", 0))
-            xc = (l_px + w_px * 0.5) / float(img_w)
-            yc = (t_px + h_px * 0.5) / float(img_h)
-            words.append({"text": wt, "xc": xc, "yc": yc, "top": t_px / float(img_h), "left": l_px / float(img_w)})
-    if not words:
-        return []
-
-    # Exclude table header band (e.g. "Full Name", "Relationship", "Birth-date", "living separately") and Section IV footer
-    # On Page 2 crops (0.56..0.96), the Section III printed table header extends down to yc ~ 0.46 while Row 1 starts at yc ~ 0.50.
-    header_y_max = 0.0
-    footer_y_min = 1.0
-    for w in words:
-        wt_raw = w["text"].strip()
-        wu = wt_raw.upper().strip(".:-")
-        if (
-            wu in ("SEPARATELY)", "SEPARATELY", "BAPTISM", "CATE", "-GORY", "GORY", "TIZED", "BAP", "TION", "RELA", "LIVING", "III", "MEMBERS", "GUIDE", "REFERENCE")
-            or "RELA-" in wt_raw.upper() or "TION-" in wt_raw.upper() or "BIRTH-" in wt_raw.upper() or "-GORY" in wt_raw.upper()
-            or "(0-12)" in wt_raw or "(13-24)" in wt_raw or "(25-59)" in wt_raw
-        ) and w["yc"] < 0.49:
-            header_y_max = max(header_y_max, w["yc"] + 0.025)
-        if wu in ("HOUSEHOLD", "SUMMARY", "IV", "IV.") and w["yc"] > 0.45:
-            footer_y_min = min(footer_y_min, w["yc"] - 0.015)
-
-    body_words = [w for w in words if header_y_max < w["yc"] < footer_y_min]
-    if not body_words:
-        return []
-
-    rel_codes_set = {
-        "HOF", "H0F", "NOF", "HDF", "HEAD", "HBD", "HUSBAND", "WF", "WE", "WP", "WT", "WIFE", "WIPE",
-        "SN", "5N", "SON", "SIL", "SON IN LAW", "SON-IN-LAW",
-        "DT", "0T", "DI", "D1", "PT", "DAUGHTER", "DAUGTHER", "PAUGHTER", "PAUGTHER", "PAUGHICK", "PANTHER", "DIL", "DAUGHTER IN LAW", "DAUGHTER-IN-LAW",
-        "GDT", "6DT", "CDT", "GOT", "GDI", "GD1", "GD", "GRANDDAUGHTER",
-        "GSN", "6SN", "CSN", "G5N", "G8N", "GON", "GS", "GRANDSON",
-        "FA", "FATHER", "MO", "M0", "MD", "MOTHER", "BR", "BROTHER", "SR", "5R", "SISTER",
-        "GF", "GRANDFATHER", "GM", "GRANDMOTHER", "NEPHEW", "MAYHEW", "NIECE", "NAGCE", "NIGCE", "OT", "OTHER"
-    }
-
-    # Find row Y-anchors: distinguish top-left printed row numbers (1..15, which sit at the TOP of each row)
-    # from centered Relationship codes (which sit near the VERTICAL MIDDLE of each row).
-    # Use 0.036 minimum vertical spacing so all 8 rows on Page 3 (or 10 rows on a full table) are captured without skipping!
-    anchors: Any = []
-    for w in sorted(body_words, key=lambda x: x["yc"]):
-        wt_c = w["text"].upper().strip(".,|()'-")
-        is_row_num = (w["xc"] < 0.072 and wt_c in {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"})
-        is_rel_col = (0.160 <= w["xc"] <= 0.255 and wt_c in rel_codes_set)
-        if is_row_num or is_rel_col:
-            # Convert anchor to estimated row TOP y_top so 2-line surnames & birth years at the bottom of the cell stay inside the row!
-            est_row_top = max(header_y_max, (w["top"] - 0.010) if is_row_num else (w["yc"] - 0.036))
-            if not anchors or abs(est_row_top - anchors[-1]) >= 0.036:
-                anchors.append(est_row_top)
-
-    if single_row_strip:
-        row_bands = [(0.0, 1.0)]
-    else:
-        if not anchors:
+    def _parse_member_rows_from_2d_ocr_overlay(overlay_lines: list, img_w: int, img_h: int, single_row_strip: bool = False) -> list[dict]:
+        """Universal 2D Spatial X/Y Coordinate Table Parser for Section III (Family Members Table):
+        Groups OCR words by their vertical row band (Y-coordinate) and horizontal column slot (X-coordinate)
+        so 2-line wrapped names (e.g. 'ERLINDA' on top + 'ASTODILLO' on bottom, or 'Ma. Rizalinda' + 'Bihasa')
+        and 2-line birthdates ('Sept. 16' + '1951') inside the same cell are automatically combined into 1 complete member row!"""
+        if not overlay_lines or img_w <= 0 or img_h <= 0:
             return []
-        row_bands = []
-        for i, r_top in enumerate(anchors):
-            y_lo = header_y_max if i == 0 else r_top
-            y_hi = footer_y_min if i == len(anchors) - 1 else anchors[i + 1]
-            if y_hi > y_lo + 0.03:
-                row_bands.append((y_lo, y_hi))
+        words: Any = []
+        for ln_obj in overlay_lines:
+            if not isinstance(ln_obj, dict):
+                continue
+            for w_obj in (ln_obj.get("Words") or []):
+                wt = str(w_obj.get("WordText", "")).strip()
+                if not wt:
+                    continue
+                l_px = float(w_obj.get("Left", 0))
+                t_px = float(w_obj.get("Top", 0))
+                w_px = float(w_obj.get("Width", 0))
+                h_px = float(w_obj.get("Height", 0))
+                xc = (l_px + w_px * 0.5) / float(img_w)
+                yc = (t_px + h_px * 0.5) / float(img_h)
+                words.append({"text": wt, "xc": xc, "yc": yc, "top": t_px / float(img_h), "left": l_px / float(img_w)})
+        if not words:
+            return []
 
-    parsed_rows: Any = []
-    prev_addr: Any = ""
-    for _, (y_lo, y_hi) in enumerate(row_bands, 1):
-        r_words = [w for w in body_words if y_lo <= w["yc"] < y_hi]
-        if not r_words:
-            continue
-        r_words.sort(key=lambda x: (round(x["yc"], 2), x["xc"]))
+        # Exclude table header band (e.g. "Full Name", "Relationship", "Birth-date", "living separately") and Section IV footer
+        # On Page 2 crops (0.56..0.96), the Section III printed table header extends down to yc ~ 0.46 while Row 1 starts at yc ~ 0.50.
+        header_y_max = 0.0
+        footer_y_min = 1.0
+        for w in words:
+            wt_raw = w["text"].strip()
+            wu = wt_raw.upper().strip(".:-")
+            if (
+                wu in ("SEPARATELY)", "SEPARATELY", "BAPTISM", "CATE", "-GORY", "GORY", "TIZED", "BAP", "TION", "RELA", "LIVING", "III", "MEMBERS", "GUIDE", "REFERENCE")
+                or "RELA-" in wt_raw.upper() or "TION-" in wt_raw.upper() or "BIRTH-" in wt_raw.upper() or "-GORY" in wt_raw.upper()
+                or "(0-12)" in wt_raw or "(13-24)" in wt_raw or "(25-59)" in wt_raw
+            ) and w["yc"] < 0.49:
+                header_y_max = max(header_y_max, w["yc"] + 0.025)
+            if wu in ("HOUSEHOLD", "SUMMARY", "IV", "IV.") and w["yc"] > 0.45:
+                footer_y_min = min(footer_y_min, w["yc"] - 0.015)
 
-        name_toks = [w["text"] for w in r_words if 0.052 <= w["xc"] < 0.184 and not re.match(r"^(?:[1-9]|10)$", w["text"].strip())]
-        rel_toks = [w["text"].upper().strip(".,|()'-") for w in r_words if 0.178 <= w["xc"] < 0.238]
-        sex_toks = [w["text"].upper().strip(".,|()'-") for w in r_words if 0.232 <= w["xc"] < 0.265]
-        bdate_toks = [w["text"] for w in r_words if 0.258 <= w["xc"] < 0.322]
-        age_toks = [w["text"] for w in r_words if 0.316 <= w["xc"] < 0.362]
-        cat_toks = [w["text"].upper().strip(".,") for w in r_words if 0.358 <= w["xc"] < 0.402]
-        civ_toks = [w["text"].upper().strip(".,'") for w in r_words if 0.398 <= w["xc"] < 0.442]
-        sw_toks = [w["text"].upper().strip(".,';") for w in r_words if 0.438 <= w["xc"] < 0.508]
-        mob_toks = [w["text"] for w in r_words if 0.502 <= w["xc"] < 0.605]
-        cm_toks = [w["text"].upper().strip(".,") for w in r_words if 0.598 <= w["xc"] < 0.668]
-        st_toks = [w["text"].upper().strip(".,") for w in r_words if 0.664 <= w["xc"] < 0.725]
-        bap_toks = [w["text"].upper().strip(".,") for w in r_words if 0.720 <= w["xc"] < 0.775]
-        bapd_toks = [w["text"] for w in r_words if 0.772 <= w["xc"] < 0.830]
-        addr_toks = [w["text"] for w in r_words if w["xc"] >= 0.825]
+        body_words = [w for w in words if header_y_max < w["yc"] < footer_y_min]
+        if not body_words:
+            return []
 
-        row_all_txt = " ".join(w["text"] for w in r_words)
-        if _is_ocr_table_header_line(row_all_txt):
-            continue
-        full_name = re.sub(r"\s+", " ", " ".join(name_toks)).strip(" .-_|/")
-        if len(full_name) < 3 or _is_junk_ocr_header_name(full_name) or _is_ocr_table_header_line(full_name):
-            continue
+        rel_codes_set = {
+            "HOF", "H0F", "NOF", "HDF", "HEAD", "HBD", "HUSBAND", "WF", "WE", "WP", "WT", "WIFE", "WIPE",
+            "SN", "5N", "SON", "SIL", "SON IN LAW", "SON-IN-LAW",
+            "DT", "0T", "DI", "D1", "PT", "DAUGHTER", "DAUGTHER", "PAUGHTER", "PAUGTHER", "PAUGHICK", "PANTHER", "DIL", "DAUGHTER IN LAW", "DAUGHTER-IN-LAW",
+            "GDT", "6DT", "CDT", "GOT", "GDI", "GD1", "GD", "GRANDDAUGHTER",
+            "GSN", "6SN", "CSN", "G5N", "G8N", "GON", "GS", "GRANDSON",
+            "FA", "FATHER", "MO", "M0", "MD", "MOTHER", "BR", "BROTHER", "SR", "5R", "SISTER",
+            "GF", "GRANDFATHER", "GM", "GRANDMOTHER", "NEPHEW", "MAYHEW", "NIECE", "NAGCE", "NIGCE", "OT", "OTHER"
+        }
 
-        rel_val = next((t for t in rel_toks if t in rel_codes_set), rel_toks[0] if rel_toks else "DEPENDENT")
-        sex_val = next((t for t in sex_toks if t in ("M", "F", "MALE", "FEMALE")), "")
-        age_val: Any = ""
-        for at in age_toks:
-            m_ag = re.search(r"\b([1-9]\d?)\b", at)
-            if m_ag and int(m_ag.group(1)) <= 99:
-                age_val = m_ag.group(1)
-                break
-        bdate_str = _normalize_handwritten_date_to_iso(" ".join(bdate_toks), age_hint=age_val)
-        cat_raw_tok = next((t for t in cat_toks if t in ("SC", "5C", "50", "SO", "A", "Y", "4", "K", "ADULT", "YOUTH", "KID", "KIDS")), "")
-        cat_val = "SC" if cat_raw_tok in ("5C", "50", "SO") else ("Y" if cat_raw_tok == "4" else ("K" if cat_raw_tok in ("KID", "KIDS") else cat_raw_tok))
-        civ_raw_tok = next((t for t in civ_toks if t in ("M", "S", "5", "W", "SP", "MARRIED", "SINGLE", "WIDOWED", "SEPARATED")), "SINGLE")
-        civ_val = "S" if civ_raw_tok == "5" else civ_raw_tok
-        sw_raw_tok = next((t for t in sw_toks if t in ("W", "S", "5", "N", "NA", "N/A", "WORKING", "STUDENT", "NONE")), "NONE")
-        sw_val = "S" if sw_raw_tok == "5" else sw_raw_tok
-        mob_val = _normalize_phone_sim_number(" ".join(mob_toks)) or _normalize_phone_sim_number(row_all_txt)
-        cm_val = "NO" if any(t in ("N", "NO") for t in cm_toks) else "YES"
-        st_val = "INACTIVE" if any("INACT" in t or t == "I" for t in st_toks) else "ACTIVE"
-        bap_val = "NO" if any(t in ("N", "NO") for t in bap_toks) else "YES"
-        addr_raw = " ".join(addr_toks).strip()
-        if addr_raw in ('"', "''", "”", "“", "11", "ii", "n", "u", "do", "DO", ""):
-            addr_val = prev_addr
+        # Find row Y-anchors: distinguish top-left printed row numbers (1..15, which sit at the TOP of each row)
+        # from centered Relationship codes (which sit near the VERTICAL MIDDLE of each row).
+        # Use 0.036 minimum vertical spacing so all 8 rows on Page 3 (or 10 rows on a full table) are captured without skipping!
+        anchors: Any = []
+        for w in sorted(body_words, key=lambda x: x["yc"]):
+            wt_c = w["text"].upper().strip(".,|()'-")
+            is_row_num = (w["xc"] < 0.072 and wt_c in {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"})
+            is_rel_col = (0.160 <= w["xc"] <= 0.255 and wt_c in rel_codes_set)
+            if is_row_num or is_rel_col:
+                # Convert anchor to estimated row TOP y_top so 2-line surnames & birth years at the bottom of the cell stay inside the row!
+                est_row_top = max(header_y_max, (w["top"] - 0.010) if is_row_num else (w["yc"] - 0.036))
+                if not anchors or abs(est_row_top - anchors[-1]) >= 0.036:
+                    anchors.append(est_row_top)
+
+        if single_row_strip:
+            row_bands = [(0.0, 1.0)]
         else:
-            addr_val = addr_raw
-            prev_addr = addr_raw
+            if not anchors:
+                return []
+            row_bands = []
+            for i, r_top in enumerate(anchors):
+                y_lo = header_y_max if i == 0 else r_top
+                y_hi = footer_y_min if i == len(anchors) - 1 else anchors[i + 1]
+                if y_hi > y_lo + 0.03:
+                    row_bands.append((y_lo, y_hi))
 
-        bapd_str = _normalize_handwritten_date_to_iso(" ".join(bapd_toks)) if bapd_toks else ""
-        # Cross-check with full-row sequence parser in case columns were slightly shifted horizontally
-        row_joined_str = " ".join(w["text"] for w in r_words)
-        seq_fallback, prev_addr = _parse_single_section3_row_text(row_joined_str, len(parsed_rows) + 1, prev_addr)
-        if seq_fallback:
-            if not bdate_str and seq_fallback.get("Birthdate"):
-                bdate_str = seq_fallback["Birthdate"]
-            if not age_val and seq_fallback.get("Age"):
-                age_val = seq_fallback["Age"]
-            if not cat_val and seq_fallback.get("Category"):
-                cat_val = seq_fallback["Category"]
-            if not sex_val and seq_fallback.get("Sex"):
-                sex_val = seq_fallback["Sex"]
-            if not mob_val and seq_fallback.get("Contact No."):
-                mob_val = seq_fallback["Contact No."]
-            if not addr_val and seq_fallback.get("Current Address (If living separately)"):
-                addr_val = seq_fallback["Current Address (If living separately)"]
+        parsed_rows: Any = []
+        prev_addr: Any = ""
+        for _, (y_lo, y_hi) in enumerate(row_bands, 1):
+            r_words = [w for w in body_words if y_lo <= w["yc"] < y_hi]
+            if not r_words:
+                continue
+            r_words.sort(key=lambda x: (round(x["yc"], 2), x["xc"]))
 
-        parsed_rows.append(_normalize_ctg_form_codes({
-            "No.": str(len(parsed_rows) + 1),
-            "Full Name": full_name.title(),
-            "Relationship": rel_val,
-            "Sex": sex_val,
-            "Birthdate": bdate_str,
-            "Age": age_val,
-            "Category": cat_val,
-            "Civil Status": civ_val,
-            "Student/Working": sw_val,
-            "Contact No.": mob_val,
-            "Church Member": cm_val,
-            "Status": st_val,
-            "Baptized": bap_val,
-            "Baptism Date": bapd_str,
-            "Current Address (If living separately)": addr_val,
-        }))
-    return parsed_rows
+            name_toks = [w["text"] for w in r_words if 0.052 <= w["xc"] < 0.184 and not re.match(r"^(?:[1-9]|10)$", w["text"].strip())]
+            rel_toks = [w["text"].upper().strip(".,|()'-") for w in r_words if 0.178 <= w["xc"] < 0.238]
+            sex_toks = [w["text"].upper().strip(".,|()'-") for w in r_words if 0.232 <= w["xc"] < 0.265]
+            bdate_toks = [w["text"] for w in r_words if 0.258 <= w["xc"] < 0.322]
+            age_toks = [w["text"] for w in r_words if 0.316 <= w["xc"] < 0.362]
+            cat_toks = [w["text"].upper().strip(".,") for w in r_words if 0.358 <= w["xc"] < 0.402]
+            civ_toks = [w["text"].upper().strip(".,'") for w in r_words if 0.398 <= w["xc"] < 0.442]
+            sw_toks = [w["text"].upper().strip(".,';") for w in r_words if 0.438 <= w["xc"] < 0.508]
+            mob_toks = [w["text"] for w in r_words if 0.502 <= w["xc"] < 0.605]
+            cm_toks = [w["text"].upper().strip(".,") for w in r_words if 0.598 <= w["xc"] < 0.668]
+            st_toks = [w["text"].upper().strip(".,") for w in r_words if 0.664 <= w["xc"] < 0.725]
+            bap_toks = [w["text"].upper().strip(".,") for w in r_words if 0.720 <= w["xc"] < 0.775]
+            bapd_toks = [w["text"] for w in r_words if 0.772 <= w["xc"] < 0.830]
+            addr_toks = [w["text"] for w in r_words if w["xc"] >= 0.825]
 
-def _enhance_form_image_for_reading(pil_im: Image.Image) -> Image.Image:
-    """Enhances contrast, lighting balance, and sharpness on scanned or photographed forms
-    so faint handwritten text, dates, and table codes are read accurately by Gemini Vision and OCR."""
-    try:
-        rgb = pil_im.convert("RGB")
-        rgb = ImageOps.autocontrast(rgb, cutoff=0.4)
-        rgb = ImageEnhance.Contrast(rgb).enhance(1.28)
-        rgb = ImageEnhance.Sharpness(rgb).enhance(1.55)
-        return rgb
-    except Exception:
-        return pil_im.convert("RGB")
+            row_all_txt = " ".join(w["text"] for w in r_words)
+            if _is_ocr_table_header_line(row_all_txt):
+                continue
+            full_name = re.sub(r"\s+", " ", " ".join(name_toks)).strip(" .-_|/")
+            if len(full_name) < 3 or _is_junk_ocr_header_name(full_name) or _is_ocr_table_header_line(full_name):
+                continue
 
-def _preprocess_form_pil_images(imgs: list[Image.Image]) -> list[Image.Image]:
-    """Unified orientation, EXIF transpose, and resolution normalization applied consistently
-    to EVERY uploaded image (.jpg, .png, .webp) AND every rendered PDF page (.pdf)."""
-    optimized_imgs: Any = []
-    is_multi_page_form = (len(imgs) >= 2)
-    for im in imgs:
+            rel_val = next((t for t in rel_toks if t in rel_codes_set), rel_toks[0] if rel_toks else "DEPENDENT")
+            sex_val = next((t for t in sex_toks if t in ("M", "F", "MALE", "FEMALE")), "")
+            age_val: Any = ""
+            for at in age_toks:
+                m_ag = re.search(r"\b([1-9]\d?)\b", at)
+                if m_ag and int(m_ag.group(1)) <= 99:
+                    age_val = m_ag.group(1)
+                    break
+            bdate_str = _normalize_handwritten_date_to_iso(" ".join(bdate_toks), age_hint=age_val)
+            cat_raw_tok = next((t for t in cat_toks if t in ("SC", "5C", "50", "SO", "A", "Y", "4", "K", "ADULT", "YOUTH", "KID", "KIDS")), "")
+            cat_val = "SC" if cat_raw_tok in ("5C", "50", "SO") else ("Y" if cat_raw_tok == "4" else ("K" if cat_raw_tok in ("KID", "KIDS") else cat_raw_tok))
+            civ_raw_tok = next((t for t in civ_toks if t in ("M", "S", "5", "W", "SP", "MARRIED", "SINGLE", "WIDOWED", "SEPARATED")), "SINGLE")
+            civ_val = "S" if civ_raw_tok == "5" else civ_raw_tok
+            sw_raw_tok = next((t for t in sw_toks if t in ("W", "S", "5", "N", "NA", "N/A", "WORKING", "STUDENT", "NONE")), "NONE")
+            sw_val = "S" if sw_raw_tok == "5" else sw_raw_tok
+            mob_val = _normalize_phone_sim_number(" ".join(mob_toks)) or _normalize_phone_sim_number(row_all_txt)
+            cm_val = "NO" if any(t in ("N", "NO") for t in cm_toks) else "YES"
+            st_val = "INACTIVE" if any("INACT" in t or t == "I" for t in st_toks) else "ACTIVE"
+            bap_val = "NO" if any(t in ("N", "NO") for t in bap_toks) else "YES"
+            addr_raw = " ".join(addr_toks).strip()
+            if addr_raw in ('"', "''", "”", "“", "11", "ii", "n", "u", "do", "DO", ""):
+                addr_val = prev_addr
+            else:
+                addr_val = addr_raw
+                prev_addr = addr_raw
+
+            bapd_str = _normalize_handwritten_date_to_iso(" ".join(bapd_toks)) if bapd_toks else ""
+            # Cross-check with full-row sequence parser in case columns were slightly shifted horizontally
+            row_joined_str = " ".join(w["text"] for w in r_words)
+            seq_fallback, prev_addr = _parse_single_section3_row_text(row_joined_str, len(parsed_rows) + 1, prev_addr)
+            if seq_fallback:
+                if not bdate_str and seq_fallback.get("Birthdate"):
+                    bdate_str = seq_fallback["Birthdate"]
+                if not age_val and seq_fallback.get("Age"):
+                    age_val = seq_fallback["Age"]
+                if not cat_val and seq_fallback.get("Category"):
+                    cat_val = seq_fallback["Category"]
+                if not sex_val and seq_fallback.get("Sex"):
+                    sex_val = seq_fallback["Sex"]
+                if not mob_val and seq_fallback.get("Contact No."):
+                    mob_val = seq_fallback["Contact No."]
+                if not addr_val and seq_fallback.get("Current Address (If living separately)"):
+                    addr_val = seq_fallback["Current Address (If living separately)"]
+
+            parsed_rows.append(_normalize_ctg_form_codes({
+                "No.": str(len(parsed_rows) + 1),
+                "Full Name": full_name.title(),
+                "Relationship": rel_val,
+                "Sex": sex_val,
+                "Birthdate": bdate_str,
+                "Age": age_val,
+                "Category": cat_val,
+                "Civil Status": civ_val,
+                "Student/Working": sw_val,
+                "Contact No.": mob_val,
+                "Church Member": cm_val,
+                "Status": st_val,
+                "Baptized": bap_val,
+                "Baptism Date": bapd_str,
+                "Current Address (If living separately)": addr_val,
+            }))
+        return parsed_rows
+
+    def _enhance_form_image_for_reading(pil_im: Image.Image) -> Image.Image:
+        """Enhances contrast, lighting balance, and sharpness on scanned or photographed forms
+        so faint handwritten text, dates, and table codes are read accurately by Gemini Vision and OCR."""
         try:
-            im = ImageOps.exif_transpose(im).convert("RGB")
+            rgb = pil_im.convert("RGB")
+            rgb = ImageOps.autocontrast(rgb, cutoff=0.4)
+            rgb = ImageEnhance.Contrast(rgb).enhance(1.28)
+            rgb = ImageEnhance.Sharpness(rgb).enhance(1.55)
+            return rgb
         except Exception:
-            im = im.convert("RGB")
-        w, h = im.size
-        # Rotate sideways landscape CTG scans (w < h) to upright landscape
-        if (is_multi_page_form and w < h) or (not is_multi_page_form and w < h * 0.85 and h > 900):
-            im = im.rotate(90, expand=True)
+            return pil_im.convert("RGB")
+
+    def _preprocess_form_pil_images(imgs: list[Image.Image]) -> list[Image.Image]:
+        """Unified orientation, EXIF transpose, and resolution normalization applied consistently
+        to EVERY uploaded image (.jpg, .png, .webp) AND every rendered PDF page (.pdf)."""
+        optimized_imgs: Any = []
+        is_multi_page_form = (len(imgs) >= 2)
+        for im in imgs:
+            try:
+                im = ImageOps.exif_transpose(im).convert("RGB")
+            except Exception:
+                im = im.convert("RGB")
             w, h = im.size
-        if max(w, h) > 2400:
-            scale = 2400.0 / float(max(w, h))
-            im = im.resize((int(w * scale), int(h * scale)), Image.Resampling.BICUBIC)
-        optimized_imgs.append(im)
+            # Rotate sideways landscape CTG scans (w < h) to upright landscape
+            if (is_multi_page_form and w < h) or (not is_multi_page_form and w < h * 0.85 and h > 900):
+                im = im.rotate(90, expand=True)
+                w, h = im.size
+            if max(w, h) > 2400:
+                scale = 2400.0 / float(max(w, h))
+                im = im.resize((int(w * scale), int(h * scale)), Image.Resampling.BICUBIC)
+            optimized_imgs.append(im)
 
-    # Auto-detect if Page 1 (and the form batch) is upside-down (180 degrees) using dark ink threshold (px < 155)
-    if optimized_imgs:
+        # Auto-detect if Page 1 (and the form batch) is upside-down (180 degrees) using dark ink threshold (px < 155)
+        if optimized_imgs:
+            try:
+                p1_gray = optimized_imgs[0].convert("L")
+                pw, ph = p1_gray.size
+                top_strip = p1_gray.crop((int(pw * 0.08), int(ph * 0.05), int(pw * 0.92), int(ph * 0.35)))
+                bot_strip = p1_gray.crop((int(pw * 0.08), int(ph * 0.65), int(pw * 0.92), int(ph * 0.95)))
+                top_dark = sum(1 for px in top_strip.getdata() if px < 155)
+                bot_dark = sum(1 for px in bot_strip.getdata() if px < 155)
+                if bot_dark > top_dark * 1.18:
+                    optimized_imgs = [im_p.rotate(180, expand=True) for im_p in optimized_imgs]
+            except Exception:
+                pass
+        return optimized_imgs
+
+    def extract_page_images_from_pdf_bytes(raw_pdf: bytes, dpi: int = 250) -> list[Image.Image]:
+        """
+        Universal 4-Tier High-Resolution (250 DPI) PDF-to-PIL-Images extractor (1 PDF = 1 Family multi-page form):
+        - Tier 1: PyMuPDF (fitz) at 250 DPI PNG
+        - Tier 2: pypdfium2 at 250 DPI (scale = dpi / 72.0)
+        - Tier 3: pypdf (page.images)
+        - Tier 4: Pure-Python raw JPEG stream scanner (works with 0 external PDF dependencies!)
+        Automatically rotates sideways portrait scans (w < h) to landscape upright orientation while keeping crisp 250 DPI resolution across ALL pages (Pages 1-4+).
+        """
+        imgs: Any = []
+        target_dpi = max(150, min(300, int(dpi or 250)))
+
+        # Tier 1: PyMuPDF (fitz) at 250 DPI PNG
         try:
-            p1_gray = optimized_imgs[0].convert("L")
-            pw, ph = p1_gray.size
-            top_strip = p1_gray.crop((int(pw * 0.08), int(ph * 0.05), int(pw * 0.92), int(ph * 0.35)))
-            bot_strip = p1_gray.crop((int(pw * 0.08), int(ph * 0.65), int(pw * 0.92), int(ph * 0.95)))
-            top_dark = sum(1 for px in top_strip.getdata() if px < 155)
-            bot_dark = sum(1 for px in bot_strip.getdata() if px < 155)
-            if bot_dark > top_dark * 1.18:
-                optimized_imgs = [im_p.rotate(180, expand=True) for im_p in optimized_imgs]
-        except Exception:
-            pass
-    return optimized_imgs
-
-def extract_page_images_from_pdf_bytes(raw_pdf: bytes, dpi: int = 250) -> list[Image.Image]:
-    """
-    Universal 4-Tier High-Resolution (250 DPI) PDF-to-PIL-Images extractor (1 PDF = 1 Family multi-page form):
-    - Tier 1: PyMuPDF (fitz) at 250 DPI PNG
-    - Tier 2: pypdfium2 at 250 DPI (scale = dpi / 72.0)
-    - Tier 3: pypdf (page.images)
-    - Tier 4: Pure-Python raw JPEG stream scanner (works with 0 external PDF dependencies!)
-    Automatically rotates sideways portrait scans (w < h) to landscape upright orientation while keeping crisp 250 DPI resolution across ALL pages (Pages 1-4+).
-    """
-    imgs: Any = []
-    target_dpi = max(150, min(300, int(dpi or 250)))
-
-    # Tier 1: PyMuPDF (fitz) at 250 DPI PNG
-    try:
-        fitz = importlib.import_module("fitz")
-        doc = fitz.open(stream=raw_pdf, filetype="pdf")
-        for page in list(doc)[:12]:
-            pix = page.get_pixmap(dpi=target_dpi)
-            pil_im = Image.open(io.BytesIO(pix.tobytes("png"))).convert("RGB")
-            if max(pil_im.size) > 2400:
-                _sc = 2400.0 / float(max(pil_im.size))
-                pil_im = pil_im.resize((int(pil_im.width * _sc), int(pil_im.height * _sc)), Image.Resampling.BICUBIC)
-            imgs.append(pil_im.copy())
-            del pix
-        try:
-            doc.close()
-        except Exception:
-            pass
-    except Exception:
-        imgs = []
-
-    # Tier 2: pypdfium2 at 250 DPI (scale = target_dpi / 72.0)
-    if not imgs:
-        try:
-            pdfium = importlib.import_module("pypdfium2")
-            doc = pdfium.PdfDocument(raw_pdf)
-            page_cnt = min(12, len(doc))
-            render_scale = float(target_dpi) / 72.0
-            for i in range(page_cnt):
-                page = doc[i]
-                bitmap = page.render(scale=render_scale)
-                pil_im = bitmap.to_pil().convert("RGB")
+            fitz = importlib.import_module("fitz")
+            doc = fitz.open(stream=raw_pdf, filetype="pdf")
+            for page in list(doc)[:12]:
+                pix = page.get_pixmap(dpi=target_dpi)
+                pil_im = Image.open(io.BytesIO(pix.tobytes("png"))).convert("RGB")
                 if max(pil_im.size) > 2400:
                     _sc = 2400.0 / float(max(pil_im.size))
                     pil_im = pil_im.resize((int(pil_im.width * _sc), int(pil_im.height * _sc)), Image.Resampling.BICUBIC)
                 imgs.append(pil_im.copy())
-                try:
-                    bitmap.close()
-                    page.close()
-                except Exception:
-                    pass
+                del pix
             try:
                 doc.close()
             except Exception:
@@ -28682,3212 +28667,3257 @@ def extract_page_images_from_pdf_bytes(raw_pdf: bytes, dpi: int = 250) -> list[I
         except Exception:
             imgs = []
 
-    # Tier 3: pypdf page.images
-    if not imgs:
-        try:
-            pypdf = importlib.import_module("pypdf")
-            reader = pypdf.PdfReader(io.BytesIO(raw_pdf))
-            for page in reader.pages:
-                for im_file in page.images:
-                    pil_im = Image.open(io.BytesIO(im_file.data)).convert("RGB")
-                    imgs.append(pil_im)
-        except Exception:
-            imgs = []
-
-    # Tier 4: Pure-Python raw JPEG SOI..EOI stream scanner (0 external PDF library dependencies!)
-    if not imgs:
-        pos = 0
-        while True:
-            soi = raw_pdf.find(b"\xff\xd8\xff", pos)
-            if soi == -1:
-                break
-            end_stream = raw_pdf.find(b"endstream", soi)
-            if end_stream != -1:
-                eoi = raw_pdf.rfind(b"\xff\xd9", soi, end_stream)
-            else:
-                eoi = raw_pdf.find(b"\xff\xd9", soi + 3)
-            if eoi == -1:
-                pos = soi + 3
-                continue
-            jpg_chunk = raw_pdf[soi:eoi + 2]
+        # Tier 2: pypdfium2 at 250 DPI (scale = target_dpi / 72.0)
+        if not imgs:
             try:
-                im = Image.open(io.BytesIO(jpg_chunk)).convert("RGB")
-                if im.width >= 200 and im.height >= 200:
-                    imgs.append(im)
+                pdfium = importlib.import_module("pypdfium2")
+                doc = pdfium.PdfDocument(raw_pdf)
+                page_cnt = min(12, len(doc))
+                render_scale = float(target_dpi) / 72.0
+                for i in range(page_cnt):
+                    page = doc[i]
+                    bitmap = page.render(scale=render_scale)
+                    pil_im = bitmap.to_pil().convert("RGB")
+                    if max(pil_im.size) > 2400:
+                        _sc = 2400.0 / float(max(pil_im.size))
+                        pil_im = pil_im.resize((int(pil_im.width * _sc), int(pil_im.height * _sc)), Image.Resampling.BICUBIC)
+                    imgs.append(pil_im.copy())
+                    try:
+                        bitmap.close()
+                        page.close()
+                    except Exception:
+                        pass
+                try:
+                    doc.close()
+                except Exception:
+                    pass
             except Exception:
-                pass
-            pos = eoi + 2
+                imgs = []
 
-    return _preprocess_form_pil_images(imgs)
+        # Tier 3: pypdf page.images
+        if not imgs:
+            try:
+                pypdf = importlib.import_module("pypdf")
+                reader = pypdf.PdfReader(io.BytesIO(raw_pdf))
+                for page in reader.pages:
+                    for im_file in page.images:
+                        pil_im = Image.open(io.BytesIO(im_file.data)).convert("RGB")
+                        imgs.append(pil_im)
+            except Exception:
+                imgs = []
 
-def _parse_multi_section_or_flat_excel_members(file_bytes: bytes, filename: str, default_parish: str) -> list[dict]:
-    """Parses both:
-    1. Multi-section Official Family Information Form Excel files (like CTG_Official_Family_Info_Form_Example_8_Members.xlsx,
-       where Section I is Parish Info, Section II is Household Info, Section III is Family Members on Row 18,
-       Section V is Emergency Contact, and Section VI is Remarks), AND
-    2. Flat / Hongkong Membership Data Base.xlsx or standard batch Excel/CSV files."""
-    ext = filename.split(".")[-1].lower()
-    extracted_list: Any = []
-    detected_parish = default_parish
-
-    if ext == "csv":
-        df_in = pd.read_csv(io.BytesIO(file_bytes))
-        df_in.columns = [str(c).strip() for c in df_in.columns]
-        if "Full Name" not in df_in.columns and "Pangalan" not in df_in.columns:
-            df_raw_csv = pd.read_csv(io.BytesIO(file_bytes), header=None)
-            for r_c_idx, r_c_vals in df_raw_csv.head(6).iterrows():
-                r_strs = [str(v).strip() for v in r_c_vals.values if pd.notna(v)]
-                if "Full Name" in r_strs or "Member / Record ID" in r_strs:
-                    df_in = pd.read_csv(io.BytesIO(file_bytes), header=r_c_idx)
-                    df_in.columns = [str(c).strip() for c in df_in.columns]
+        # Tier 4: Pure-Python raw JPEG SOI..EOI stream scanner (0 external PDF library dependencies!)
+        if not imgs:
+            pos = 0
+            while True:
+                soi = raw_pdf.find(b"\xff\xd8\xff", pos)
+                if soi == -1:
                     break
-        for idx_r, r in df_in.iterrows():
-            fn_v = _clean_cell_str(r.get("Full Name", r.get("Pangalan", r.get("Name", ""))))
-            if not fn_v:
+                end_stream = raw_pdf.find(b"endstream", soi)
+                if end_stream != -1:
+                    eoi = raw_pdf.rfind(b"\xff\xd9", soi, end_stream)
+                else:
+                    eoi = raw_pdf.find(b"\xff\xd9", soi + 3)
+                if eoi == -1:
+                    pos = soi + 3
+                    continue
+                jpg_chunk = raw_pdf[soi:eoi + 2]
+                try:
+                    im = Image.open(io.BytesIO(jpg_chunk)).convert("RGB")
+                    if im.width >= 200 and im.height >= 200:
+                        imgs.append(im)
+                except Exception:
+                    pass
+                pos = eoi + 2
+
+        return _preprocess_form_pil_images(imgs)
+
+    def _parse_multi_section_or_flat_excel_members(file_bytes: bytes, filename: str, default_parish: str) -> list[dict]:
+        """Parses both:
+        1. Multi-section Official Family Information Form Excel files (like CTG_Official_Family_Info_Form_Example_8_Members.xlsx,
+           where Section I is Parish Info, Section II is Household Info, Section III is Family Members on Row 18,
+           Section V is Emergency Contact, and Section VI is Remarks), AND
+        2. Flat / Hongkong Membership Data Base.xlsx or standard batch Excel/CSV files."""
+        ext = filename.split(".")[-1].lower()
+        extracted_list: Any = []
+        detected_parish = default_parish
+
+        if ext == "csv":
+            df_in = pd.read_csv(io.BytesIO(file_bytes))
+            df_in.columns = [str(c).strip() for c in df_in.columns]
+            if "Full Name" not in df_in.columns and "Pangalan" not in df_in.columns:
+                df_raw_csv = pd.read_csv(io.BytesIO(file_bytes), header=None)
+                for r_c_idx, r_c_vals in df_raw_csv.head(6).iterrows():
+                    r_strs = [str(v).strip() for v in r_c_vals.values if pd.notna(v)]
+                    if "Full Name" in r_strs or "Member / Record ID" in r_strs:
+                        df_in = pd.read_csv(io.BytesIO(file_bytes), header=r_c_idx)
+                        df_in.columns = [str(c).strip() for c in df_in.columns]
+                        break
+            for idx_r, r in df_in.iterrows():
+                fn_v = _clean_cell_str(r.get("Full Name", r.get("Pangalan", r.get("Name", ""))))
+                if not fn_v:
+                    continue
+                raw_item = {
+                    "Parish": _clean_cell_str(r.get("Parish", default_parish)) or default_parish,
+                    "Family ID": _clean_cell_str(r.get("Family ID", r.get("Member / Record ID", ""))),
+                    "Area/Zone": _clean_cell_str(r.get("Area/Zone", "")),
+                    "Cell Group": _clean_cell_str(r.get("Cell Group", "")),
+                    "Head of Family": _clean_cell_str(r.get("Head of Family", fn_v)) or fn_v,
+                    "No.": _clean_cell_str(r.get("No.", str(idx_r + 1))) or "1",
+                    "Full Name": fn_v,
+                    "Relationship": _clean_cell_str(r.get("Relationship", "HEAD OF FAMILY")) or "HEAD OF FAMILY",
+                    "Sex": _clean_cell_str(r.get("Sex", "MALE")) or "MALE",
+                    "Birthdate": _clean_cell_str(r.get("Birthdate", "")),
+                    "Age": _clean_cell_str(r.get("Age", "")),
+                    "Category": _clean_cell_str(r.get("Category", "")),
+                    "Civil Status": _clean_cell_str(r.get("Civil Status", "SINGLE")) or "SINGLE",
+                    "Student/Working": _clean_cell_str(r.get("Employment / Work", r.get("Student / Working", r.get("Student/Working", "WORKING")))) or "WORKING",
+                    "Contact No.": _clean_cell_str(r.get("Contact No.", r.get("Mobile Number", ""))),
+                    "Church Member": _clean_cell_str(r.get("Church Member Status", r.get("Church Member", "YES"))) or "YES",
+                    "Status": _clean_cell_str(r.get("Status", "ACTIVE")) or "ACTIVE",
+                    "Baptized": _clean_cell_str(r.get("Baptized", "YES")) or "YES",
+                    "Baptism Date": _clean_cell_str(r.get("Baptism Date", "")),
+                    "House / Street / Purok": _clean_cell_str(r.get("House / Street / Purok", "")),
+                    "Barangay": _clean_cell_str(r.get("Barangay", "")),
+                    "City/Municipality": _clean_cell_str(r.get("City/Municipality", "")),
+                    "Province / Area": _clean_cell_str(r.get("Province / Area", r.get("Province", ""))),
+                    "ZIP Code": _clean_cell_str(r.get("ZIP Code", "")),
+                    "Current Address (If living separately)": _clean_cell_str(r.get("Address (HK or Philippines)", r.get("Current Address (If living separately)", ""))),
+                    "Work Type": _clean_cell_str(r.get("Work Type", "")),
+                    "Day Off": _clean_cell_str(r.get("Day Off", "")),
+                    "Emergency Contact Name": _clean_cell_str(r.get("Emergency Contact Name", "")),
+                    "Emergency Relationship": _clean_cell_str(r.get("Emergency Relationship", "")),
+                    "Emergency Contact Number": _clean_cell_str(r.get("Emergency Contact Number", "")),
+                    "Remarks": _clean_cell_str(r.get("Remarks", "")),
+                }
+                extracted_list.append(_normalize_ctg_form_codes(raw_item))
+            return extracted_list
+
+        # Openpyxl full-sheet scanner for .xlsx (supports CTG_Official_Family_Info_Form_Example_8_Members.xlsx & Hongkong Membership Data Base.xlsx)
+        wb_up = openpyxl.load_workbook(io.BytesIO(file_bytes), data_only=True)
+        target_sheet = wb_up.sheetnames[0]
+        if default_parish in wb_up.sheetnames:
+            target_sheet = default_parish
+        elif "Family Information Form" in wb_up.sheetnames:
+            target_sheet = "Family Information Form"
+        elif "HONGKONG PARISH" in wb_up.sheetnames:
+            target_sheet = "HONGKONG PARISH"
+        ws_up = wb_up[target_sheet]
+
+        form_meta = {
+            "Parish": "",
+            "Area/Zone": "",
+            "Cell Group": "",
+            "Family ID": "",
+            "Head of Family": "",
+            "Mobile Number": "",
+            "House / Street / Purok": "",
+            "Barangay": "",
+            "City/Municipality": "",
+            "Province / Area": "",
+            "ZIP Code": "",
+            "Emergency Contact Name": "",
+            "Emergency Relationship": "",
+            "Emergency Contact Number": "",
+            "Remarks": "",
+        }
+        is_hk_sheet: Any = False
+        member_header_row: Any = None
+        in_emergency_section: Any = False
+        in_remarks_section: Any = False
+
+        max_r = ws_up.max_row or 0
+        max_c = ws_up.max_column or 0
+
+        for r_i in range(1, max_r + 1):
+            row_cells = [(c_i, _clean_cell_str(ws_up.cell(r_i, c_i).value)) for c_i in range(1, max_c + 1)]
+            non_empty = [(c_i, val) for c_i, val in row_cells if val]
+            if not non_empty:
                 continue
-            raw_item = {
-                "Parish": _clean_cell_str(r.get("Parish", default_parish)) or default_parish,
-                "Family ID": _clean_cell_str(r.get("Family ID", r.get("Member / Record ID", ""))),
-                "Area/Zone": _clean_cell_str(r.get("Area/Zone", "")),
-                "Cell Group": _clean_cell_str(r.get("Cell Group", "")),
-                "Head of Family": _clean_cell_str(r.get("Head of Family", fn_v)) or fn_v,
-                "No.": _clean_cell_str(r.get("No.", str(idx_r + 1))) or "1",
-                "Full Name": fn_v,
-                "Relationship": _clean_cell_str(r.get("Relationship", "HEAD OF FAMILY")) or "HEAD OF FAMILY",
-                "Sex": _clean_cell_str(r.get("Sex", "MALE")) or "MALE",
-                "Birthdate": _clean_cell_str(r.get("Birthdate", "")),
-                "Age": _clean_cell_str(r.get("Age", "")),
-                "Category": _clean_cell_str(r.get("Category", "")),
-                "Civil Status": _clean_cell_str(r.get("Civil Status", "SINGLE")) or "SINGLE",
-                "Student/Working": _clean_cell_str(r.get("Employment / Work", r.get("Student / Working", r.get("Student/Working", "WORKING")))) or "WORKING",
-                "Contact No.": _clean_cell_str(r.get("Contact No.", r.get("Mobile Number", ""))),
-                "Church Member": _clean_cell_str(r.get("Church Member Status", r.get("Church Member", "YES"))) or "YES",
-                "Status": _clean_cell_str(r.get("Status", "ACTIVE")) or "ACTIVE",
-                "Baptized": _clean_cell_str(r.get("Baptized", "YES")) or "YES",
-                "Baptism Date": _clean_cell_str(r.get("Baptism Date", "")),
-                "House / Street / Purok": _clean_cell_str(r.get("House / Street / Purok", "")),
-                "Barangay": _clean_cell_str(r.get("Barangay", "")),
-                "City/Municipality": _clean_cell_str(r.get("City/Municipality", "")),
-                "Province / Area": _clean_cell_str(r.get("Province / Area", r.get("Province", ""))),
-                "ZIP Code": _clean_cell_str(r.get("ZIP Code", "")),
-                "Current Address (If living separately)": _clean_cell_str(r.get("Address (HK or Philippines)", r.get("Current Address (If living separately)", ""))),
-                "Work Type": _clean_cell_str(r.get("Work Type", "")),
-                "Day Off": _clean_cell_str(r.get("Day Off", "")),
-                "Emergency Contact Name": _clean_cell_str(r.get("Emergency Contact Name", "")),
-                "Emergency Relationship": _clean_cell_str(r.get("Emergency Relationship", "")),
-                "Emergency Contact Number": _clean_cell_str(r.get("Emergency Contact Number", "")),
-                "Remarks": _clean_cell_str(r.get("Remarks", "")),
-            }
-            extracted_list.append(_normalize_ctg_form_codes(raw_item))
-        return extracted_list
+            row_joined_up = " ".join(v for _, v in non_empty).upper()
+            if "HONG KONG" in row_joined_up or "HONGKONG" in row_joined_up or "OFW MEMBERS" in row_joined_up:
+                is_hk_sheet = True
+                detected_parish = "HONGKONG PARISH"
 
-    # Openpyxl full-sheet scanner for .xlsx (supports CTG_Official_Family_Info_Form_Example_8_Members.xlsx & Hongkong Membership Data Base.xlsx)
-    wb_up = openpyxl.load_workbook(io.BytesIO(file_bytes), data_only=True)
-    target_sheet = wb_up.sheetnames[0]
-    if default_parish in wb_up.sheetnames:
-        target_sheet = default_parish
-    elif "Family Information Form" in wb_up.sheetnames:
-        target_sheet = "Family Information Form"
-    elif "HONGKONG PARISH" in wb_up.sheetnames:
-        target_sheet = "HONGKONG PARISH"
-    ws_up = wb_up[target_sheet]
+            # Detect Section III Member Table Header Row (can be Row 1, Row 4, Row 18, etc.)
+            row_exact_set = {v.upper() for _, v in non_empty}
+            if member_header_row is None and (
+                ("FULL NAME" in row_exact_set and ("RELATIONSHIP" in row_exact_set or "SEX" in row_exact_set or "NO." in row_exact_set))
+                or "MEMBER / RECORD ID" in row_exact_set
+            ):
+                member_header_row = r_i
+                continue
 
-    form_meta = {
-        "Parish": "",
-        "Area/Zone": "",
-        "Cell Group": "",
-        "Family ID": "",
-        "Head of Family": "",
-        "Mobile Number": "",
-        "House / Street / Purok": "",
-        "Barangay": "",
-        "City/Municipality": "",
-        "Province / Area": "",
-        "ZIP Code": "",
-        "Emergency Contact Name": "",
-        "Emergency Relationship": "",
-        "Emergency Contact Number": "",
-        "Remarks": "",
-    }
-    is_hk_sheet: Any = False
-    member_header_row: Any = None
-    in_emergency_section: Any = False
-    in_remarks_section: Any = False
-
-    max_r = ws_up.max_row or 0
-    max_c = ws_up.max_column or 0
-
-    for r_i in range(1, max_r + 1):
-        row_cells = [(c_i, _clean_cell_str(ws_up.cell(r_i, c_i).value)) for c_i in range(1, max_c + 1)]
-        non_empty = [(c_i, val) for c_i, val in row_cells if val]
-        if not non_empty:
-            continue
-        row_joined_up = " ".join(v for _, v in non_empty).upper()
-        if "HONG KONG" in row_joined_up or "HONGKONG" in row_joined_up or "OFW MEMBERS" in row_joined_up:
-            is_hk_sheet = True
-            detected_parish = "HONGKONG PARISH"
-
-        # Detect Section III Member Table Header Row (can be Row 1, Row 4, Row 18, etc.)
-        row_exact_set = {v.upper() for _, v in non_empty}
-        if member_header_row is None and (
-            ("FULL NAME" in row_exact_set and ("RELATIONSHIP" in row_exact_set or "SEX" in row_exact_set or "NO." in row_exact_set))
-            or "MEMBER / RECORD ID" in row_exact_set
-        ):
-            member_header_row = r_i
-            continue
-
-        if "V. EMERGENCY CONTACT" in row_joined_up:
-            in_emergency_section = True
-            in_remarks_section = False
-            continue
-        if "VI. REMARKS" in row_joined_up:
-            in_remarks_section = True
-            in_emergency_section = False
-            continue
-        if any(sec_end in row_joined_up for sec_end in ["VII. CERTIFICATION", "VIII. ADMINISTRATIVE", "IV. HOUSEHOLD SUMMARY"]):
-            in_emergency_section = False
-            in_remarks_section = False
-            continue
-
-        if in_remarks_section and not form_meta["Remarks"]:
-            first_txt = non_empty[0][1]
-            if not first_txt.upper().startswith("VI."):
-                form_meta["Remarks"] = first_txt
+            if "V. EMERGENCY CONTACT" in row_joined_up:
+                in_emergency_section = True
+                in_remarks_section = False
+                continue
+            if "VI. REMARKS" in row_joined_up:
+                in_remarks_section = True
+                in_emergency_section = False
+                continue
+            if any(sec_end in row_joined_up for sec_end in ["VII. CERTIFICATION", "VIII. ADMINISTRATIVE", "IV. HOUSEHOLD SUMMARY"]):
+                in_emergency_section = False
                 in_remarks_section = False
                 continue
 
-        # Parse Label -> Value pairs across columns in the row (Sections I, II, V)
-        for idx_ne, (c_i, val_txt) in enumerate(non_empty):
-            v_up = val_txt.upper().rstrip(":").strip()
-            next_val = non_empty[idx_ne + 1][1] if (idx_ne + 1) < len(non_empty) else ""
-            if not next_val or next_val.endswith(":"):
+            if in_remarks_section and not form_meta["Remarks"]:
+                first_txt = non_empty[0][1]
+                if not first_txt.upper().startswith("VI."):
+                    form_meta["Remarks"] = first_txt
+                    in_remarks_section = False
+                    continue
+
+            # Parse Label -> Value pairs across columns in the row (Sections I, II, V)
+            for idx_ne, (c_i, val_txt) in enumerate(non_empty):
+                v_up = val_txt.upper().rstrip(":").strip()
+                next_val = non_empty[idx_ne + 1][1] if (idx_ne + 1) < len(non_empty) else ""
+                if not next_val or next_val.endswith(":"):
+                    continue
+                if not in_emergency_section:
+                    if v_up == "PARISH":
+                        form_meta["Parish"] = next_val
+                    elif v_up in ("AREA/ZONE", "AREA / ZONE"):
+                        form_meta["Area/Zone"] = next_val
+                    elif v_up == "CELL GROUP":
+                        form_meta["Cell Group"] = next_val
+                    elif "FAMILY ID" in v_up:
+                        form_meta["Family ID"] = next_val
+                    elif v_up == "HEAD OF FAMILY":
+                        form_meta["Head of Family"] = next_val
+                    elif v_up in ("MOBILE NUMBER", "CONTACT NUMBER", "CONTACT NO.", "CELLPHONE NUMBER", "CELLPHONE NO.", "SIM NUMBER", "SIM NO.", "CP NO."):
+                        form_meta["Mobile Number"] = _normalize_phone_sim_number(next_val) or next_val
+                    elif v_up in ("COMPLETE ADDRESS", "HOUSE / STREET / PUROK"):
+                        form_meta["House / Street / Purok"] = next_val
+                    elif v_up == "BARANGAY":
+                        form_meta["Barangay"] = next_val
+                    elif v_up in ("CITY/MUNICIPALITY", "CITY / MUNICIPALITY"):
+                        form_meta["City/Municipality"] = next_val
+                    elif v_up in ("PROVINCE", "PROVINCE / AREA"):
+                        form_meta["Province / Area"] = next_val
+                    elif v_up == "ZIP CODE":
+                        form_meta["ZIP Code"] = next_val
+                else:
+                    if v_up == "NAME":
+                        form_meta["Emergency Contact Name"] = next_val
+                    elif v_up == "RELATIONSHIP":
+                        form_meta["Emergency Relationship"] = next_val
+                    elif v_up in ("CONTACT NUMBER", "MOBILE NUMBER", "CONTACT NO.", "CELLPHONE NUMBER", "CELLPHONE NO.", "SIM NUMBER", "SIM NO.", "CP NO."):
+                        form_meta["Emergency Contact Number"] = _normalize_phone_sim_number(next_val) or next_val
+
+        if form_meta["Parish"]:
+            for p_cand in PARISH_ORDER:
+                if normalize_parish_match(form_meta["Parish"], p_cand):
+                    detected_parish = p_cand
+                    break
+
+        if member_header_row is None:
+            member_header_row = 1
+
+        # Map column index -> header name from member_header_row
+        col_headers: Any = {}
+        for c_i in range(1, max_c + 1):
+            h_v = _clean_cell_str(ws_up.cell(member_header_row, c_i).value)
+            if h_v:
+                col_headers[h_v] = c_i
+                col_headers[h_v.upper()] = c_i
+
+        if any(k in col_headers for k in ["Member / Record ID", "Work Type", "Day Off", "Address (HK or Philippines)"]):
+            is_hk_sheet = True
+            if default_parish == "HONGKONG PARISH":
+                detected_parish = "HONGKONG PARISH"
+
+        def _get_row_col(r_idx: int, *names) -> str:
+            for n in names:
+                c_idx = col_headers.get(n) or col_headers.get(n.upper())
+                if c_idx:
+                    return _clean_cell_str(ws_up.cell(r_idx, c_idx).value)
+            return ""
+
+        full_household_addr = ", ".join(
+            [x for x in [form_meta["House / Street / Purok"], form_meta["Barangay"], form_meta["City/Municipality"], form_meta["Province / Area"]] if x]
+        )
+
+        for r_idx in range(member_header_row + 1, max_r + 1):
+            first_col_txt = _clean_cell_str(ws_up.cell(r_idx, 1).value)
+            if first_col_txt.upper().startswith(("IV.", "V.", "VI.", "VII.", "VIII.", "TOTAL FAMILY MEMBERS")):
+                break
+            fn_v = _get_row_col(r_idx, "Full Name", "Pangalan", "Name")
+            if not fn_v or fn_v.upper() in ("FULL NAME", "PANGALAN", "NAME"):
                 continue
-            if not in_emergency_section:
-                if v_up == "PARISH":
-                    form_meta["Parish"] = next_val
-                elif v_up in ("AREA/ZONE", "AREA / ZONE"):
-                    form_meta["Area/Zone"] = next_val
-                elif v_up == "CELL GROUP":
-                    form_meta["Cell Group"] = next_val
-                elif "FAMILY ID" in v_up:
-                    form_meta["Family ID"] = next_val
-                elif v_up == "HEAD OF FAMILY":
-                    form_meta["Head of Family"] = next_val
-                elif v_up in ("MOBILE NUMBER", "CONTACT NUMBER", "CONTACT NO.", "CELLPHONE NUMBER", "CELLPHONE NO.", "SIM NUMBER", "SIM NO.", "CP NO."):
-                    form_meta["Mobile Number"] = _normalize_phone_sim_number(next_val) or next_val
-                elif v_up in ("COMPLETE ADDRESS", "HOUSE / STREET / PUROK"):
-                    form_meta["House / Street / Purok"] = next_val
-                elif v_up == "BARANGAY":
-                    form_meta["Barangay"] = next_val
-                elif v_up in ("CITY/MUNICIPALITY", "CITY / MUNICIPALITY"):
-                    form_meta["City/Municipality"] = next_val
-                elif v_up in ("PROVINCE", "PROVINCE / AREA"):
-                    form_meta["Province / Area"] = next_val
-                elif v_up == "ZIP CODE":
-                    form_meta["ZIP Code"] = next_val
-            else:
-                if v_up == "NAME":
-                    form_meta["Emergency Contact Name"] = next_val
-                elif v_up == "RELATIONSHIP":
-                    form_meta["Emergency Relationship"] = next_val
-                elif v_up in ("CONTACT NUMBER", "MOBILE NUMBER", "CONTACT NO.", "CELLPHONE NUMBER", "CELLPHONE NO.", "SIM NUMBER", "SIM NO.", "CP NO."):
-                    form_meta["Emergency Contact Number"] = _normalize_phone_sim_number(next_val) or next_val
+            p_row = _get_row_col(r_idx, "Parish", "Parokya") or detected_parish
+            matched_p = detected_parish
+            for p_cand in PARISH_ORDER:
+                if normalize_parish_match(p_row, p_cand):
+                    matched_p = p_cand
+                    break
+            is_row_hk = (matched_p == "HONGKONG PARISH") or is_hk_sheet
+            no_v = _get_row_col(r_idx, "No.") or str(len(extracted_list) + 1)
+            rel_v = _get_row_col(r_idx, "Relationship") or ("HEAD OF FAMILY" if (is_row_hk or no_v == "1") else "DEPENDENT")
+            hof_v = fn_v if is_row_hk else (_get_row_col(r_idx, "Head of Family") or form_meta["Head of Family"] or (fn_v if no_v == "1" else ""))
 
-    if form_meta["Parish"]:
-        for p_cand in PARISH_ORDER:
-            if normalize_parish_match(form_meta["Parish"], p_cand):
-                detected_parish = p_cand
-                break
+            sep_addr = _get_row_col(r_idx, "Address (HK or Philippines)", "Current Address (If living separately)", "Complete Address", "Address")
+            if not sep_addr and not is_row_hk:
+                sep_addr = full_household_addr
 
-    if member_header_row is None:
-        member_header_row = 1
+            raw_item = {
+                "Parish": matched_p,
+                "Family ID": _get_row_col(r_idx, "Family ID", "Member / Record ID") or form_meta["Family ID"],
+                "Area/Zone": _get_row_col(r_idx, "Area/Zone") or form_meta["Area/Zone"],
+                "Cell Group": _get_row_col(r_idx, "Cell Group") or form_meta["Cell Group"],
+                "Head of Family": hof_v,
+                "No.": no_v,
+                "Full Name": fn_v,
+                "Relationship": "HEAD OF FAMILY" if is_row_hk else rel_v,
+                "Sex": _get_row_col(r_idx, "Sex") or ("FEMALE" if is_row_hk else "MALE"),
+                "Birthdate": _get_row_col(r_idx, "Birthdate"),
+                "Age": _get_row_col(r_idx, "Age"),
+                "Category": _get_row_col(r_idx, "Category") or ("ADULT" if is_row_hk else ""),
+                "Civil Status": _get_row_col(r_idx, "Civil Status") or "SINGLE",
+                "Student/Working": _get_row_col(r_idx, "Employment / Work", "Student / Working", "Student/Working") or "WORKING",
+                "Contact No.": _normalize_phone_sim_number(_get_row_col(r_idx, "Contact No.", "Mobile Number", "Contact Number", "Cellphone Number", "Cellphone No.", "SIM Number", "SIM No.", "CP No.")) or (form_meta["Mobile Number"] if no_v == "1" else ""),
+                "Church Member": _get_row_col(r_idx, "Church Membership Status", "Church Member Status", "Church Member") or "YES",
+                "Status": _get_row_col(r_idx, "Status", "Membership Status") or "ACTIVE",
+                "Baptized": _get_row_col(r_idx, "Baptismal Status", "Baptized") or "YES",
+                "Baptism Date": _get_row_col(r_idx, "Date of Baptism", "Baptism Date"),
+                "House / Street / Purok": _get_row_col(r_idx, "House / Street / Purok") or form_meta["House / Street / Purok"],
+                "Barangay": _get_row_col(r_idx, "Barangay") or form_meta["Barangay"],
+                "City/Municipality": _get_row_col(r_idx, "City/Municipality") or form_meta["City/Municipality"],
+                "Province / Area": _get_row_col(r_idx, "Province / Area", "Province") or form_meta["Province / Area"],
+                "ZIP Code": _get_row_col(r_idx, "ZIP Code") or form_meta["ZIP Code"],
+                "Current Address (If living separately)": sep_addr,
+                "Work Type": _get_row_col(r_idx, "Work Type"),
+                "Day Off": _get_row_col(r_idx, "Day Off"),
+                "Emergency Contact Name": _get_row_col(r_idx, "Emergency Contact Name") or form_meta["Emergency Contact Name"],
+                "Emergency Relationship": _get_row_col(r_idx, "Emergency Relationship") or form_meta["Emergency Relationship"],
+                "Emergency Contact Number": _get_row_col(r_idx, "Emergency Contact Number") or form_meta["Emergency Contact Number"],
+                "Remarks": _get_row_col(r_idx, "Remarks") or form_meta["Remarks"],
+            }
+            norm_item = _normalize_ctg_form_codes(raw_item)
+            if is_row_hk and norm_item.get("Category") in ("YOUTH", "KID", ""):
+                norm_item["Category"] = "ADULT"
+            extracted_list.append(norm_item)
 
-    # Map column index -> header name from member_header_row
-    col_headers: Any = {}
-    for c_i in range(1, max_c + 1):
-        h_v = _clean_cell_str(ws_up.cell(member_header_row, c_i).value)
-        if h_v:
-            col_headers[h_v] = c_i
-            col_headers[h_v.upper()] = c_i
+        if extracted_list and not is_hk_sheet:
+            extracted_list = _auto_clean_and_complete_family_records(extracted_list, detected_parish, filename)
+        return extracted_list
 
-    if any(k in col_headers for k in ["Member / Record ID", "Work Type", "Day Off", "Address (HK or Philippines)"]):
-        is_hk_sheet = True
-        if default_parish == "HONGKONG PARISH":
-            detected_parish = "HONGKONG PARISH"
-
-    def _get_row_col(r_idx: int, *names) -> str:
-        for n in names:
-            c_idx = col_headers.get(n) or col_headers.get(n.upper())
-            if c_idx:
-                return _clean_cell_str(ws_up.cell(r_idx, c_idx).value)
-        return ""
-
-    full_household_addr = ", ".join(
-        [x for x in [form_meta["House / Street / Purok"], form_meta["Barangay"], form_meta["City/Municipality"], form_meta["Province / Area"]] if x]
-    )
-
-    for r_idx in range(member_header_row + 1, max_r + 1):
-        first_col_txt = _clean_cell_str(ws_up.cell(r_idx, 1).value)
-        if first_col_txt.upper().startswith(("IV.", "V.", "VI.", "VII.", "VIII.", "TOTAL FAMILY MEMBERS")):
-            break
-        fn_v = _get_row_col(r_idx, "Full Name", "Pangalan", "Name")
-        if not fn_v or fn_v.upper() in ("FULL NAME", "PANGALAN", "NAME"):
-            continue
-        p_row = _get_row_col(r_idx, "Parish", "Parokya") or detected_parish
-        matched_p = detected_parish
-        for p_cand in PARISH_ORDER:
-            if normalize_parish_match(p_row, p_cand):
-                matched_p = p_cand
-                break
-        is_row_hk = (matched_p == "HONGKONG PARISH") or is_hk_sheet
-        no_v = _get_row_col(r_idx, "No.") or str(len(extracted_list) + 1)
-        rel_v = _get_row_col(r_idx, "Relationship") or ("HEAD OF FAMILY" if (is_row_hk or no_v == "1") else "DEPENDENT")
-        hof_v = fn_v if is_row_hk else (_get_row_col(r_idx, "Head of Family") or form_meta["Head of Family"] or (fn_v if no_v == "1" else ""))
-
-        sep_addr = _get_row_col(r_idx, "Address (HK or Philippines)", "Current Address (If living separately)", "Complete Address", "Address")
-        if not sep_addr and not is_row_hk:
-            sep_addr = full_household_addr
-
-        raw_item = {
-            "Parish": matched_p,
-            "Family ID": _get_row_col(r_idx, "Family ID", "Member / Record ID") or form_meta["Family ID"],
-            "Area/Zone": _get_row_col(r_idx, "Area/Zone") or form_meta["Area/Zone"],
-            "Cell Group": _get_row_col(r_idx, "Cell Group") or form_meta["Cell Group"],
-            "Head of Family": hof_v,
-            "No.": no_v,
-            "Full Name": fn_v,
-            "Relationship": "HEAD OF FAMILY" if is_row_hk else rel_v,
-            "Sex": _get_row_col(r_idx, "Sex") or ("FEMALE" if is_row_hk else "MALE"),
-            "Birthdate": _get_row_col(r_idx, "Birthdate"),
-            "Age": _get_row_col(r_idx, "Age"),
-            "Category": _get_row_col(r_idx, "Category") or ("ADULT" if is_row_hk else ""),
-            "Civil Status": _get_row_col(r_idx, "Civil Status") or "SINGLE",
-            "Student/Working": _get_row_col(r_idx, "Employment / Work", "Student / Working", "Student/Working") or "WORKING",
-            "Contact No.": _normalize_phone_sim_number(_get_row_col(r_idx, "Contact No.", "Mobile Number", "Contact Number", "Cellphone Number", "Cellphone No.", "SIM Number", "SIM No.", "CP No.")) or (form_meta["Mobile Number"] if no_v == "1" else ""),
-            "Church Member": _get_row_col(r_idx, "Church Membership Status", "Church Member Status", "Church Member") or "YES",
-            "Status": _get_row_col(r_idx, "Status", "Membership Status") or "ACTIVE",
-            "Baptized": _get_row_col(r_idx, "Baptismal Status", "Baptized") or "YES",
-            "Baptism Date": _get_row_col(r_idx, "Date of Baptism", "Baptism Date"),
-            "House / Street / Purok": _get_row_col(r_idx, "House / Street / Purok") or form_meta["House / Street / Purok"],
-            "Barangay": _get_row_col(r_idx, "Barangay") or form_meta["Barangay"],
-            "City/Municipality": _get_row_col(r_idx, "City/Municipality") or form_meta["City/Municipality"],
-            "Province / Area": _get_row_col(r_idx, "Province / Area", "Province") or form_meta["Province / Area"],
-            "ZIP Code": _get_row_col(r_idx, "ZIP Code") or form_meta["ZIP Code"],
-            "Current Address (If living separately)": sep_addr,
-            "Work Type": _get_row_col(r_idx, "Work Type"),
-            "Day Off": _get_row_col(r_idx, "Day Off"),
-            "Emergency Contact Name": _get_row_col(r_idx, "Emergency Contact Name") or form_meta["Emergency Contact Name"],
-            "Emergency Relationship": _get_row_col(r_idx, "Emergency Relationship") or form_meta["Emergency Relationship"],
-            "Emergency Contact Number": _get_row_col(r_idx, "Emergency Contact Number") or form_meta["Emergency Contact Number"],
-            "Remarks": _get_row_col(r_idx, "Remarks") or form_meta["Remarks"],
-        }
-        norm_item = _normalize_ctg_form_codes(raw_item)
-        if is_row_hk and norm_item.get("Category") in ("YOUTH", "KID", ""):
-            norm_item["Category"] = "ADULT"
-        extracted_list.append(norm_item)
-
-    if extracted_list and not is_hk_sheet:
-        extracted_list = _auto_clean_and_complete_family_records(extracted_list, detected_parish, filename)
-    return extracted_list
-
-def _parse_single_section3_row_text(row_text: str, row_num_default: int, prev_addr: str = "") -> tuple[dict | None, str]:
-    """Parses a single Section III Family Members table row transcription (even with 2-line wrapped names/dates flattened into 1 line)
-    into a normalized CTG member dict and returns (member_dict, updated_prev_addr)."""
-    s = re.sub(r"[|_]+", " ", str(row_text or "")).strip()
-    s = re.sub(r"\s+", " ", s).strip()
-    if len(s) < 4:
-        return None, prev_addr
-    s_up = s.upper()
-    if _is_ocr_table_header_line(s_up):
-        return None, prev_addr
-
-    rel_tokens_map = {
-        "HEAD OF FAMILY": "HEAD OF FAMILY", "HOF": "HEAD OF FAMILY", "H0F": "HEAD OF FAMILY", "NOF": "HEAD OF FAMILY", "HDF": "HEAD OF FAMILY", "HEAD": "HEAD OF FAMILY",
-        "HUSBAND": "HUSBAND", "HBD": "HUSBAND",
-        "WIFE": "WIFE", "WF": "WIFE", "WE": "WIFE", "WP": "WIFE", "WT": "WIFE", "WIPE": "WIFE",
-        "SON": "SON", "SN": "SON", "5N": "SON", "SON IN LAW": "SON IN LAW", "SON-IN-LAW": "SON IN LAW", "SONINLAW": "SON IN LAW",
-        "DAUGHTER": "DAUGHTER", "DT": "DAUGHTER", "0T": "DAUGHTER", "DI": "DAUGHTER", "D1": "DAUGHTER", "PT": "DAUGHTER", "DAUGHTER IN LAW": "DAUGHTER IN LAW", "DAUGHTER-IN-LAW": "DAUGHTER IN LAW", "DAUGHTERINLAW": "DAUGHTER IN LAW",
-        "DAUGTHER": "DAUGHTER", "PAUGHTER": "DAUGHTER", "PAUGTHER": "DAUGHTER", "PAUGHICK": "DAUGHTER", "PANTHER": "DAUGHTER",
-        "GRANDDAUGHTER": "GRANDDAUGHTER", "GDT": "GRANDDAUGHTER", "6DT": "GRANDDAUGHTER", "CDT": "GRANDDAUGHTER", "GOT": "GRANDDAUGHTER", "GDI": "GRANDDAUGHTER", "GD1": "GRANDDAUGHTER", "GD": "GRANDDAUGHTER",
-        "GRANDSON": "GRANDSON", "GSN": "GRANDSON", "6SN": "GRANDSON", "CSN": "GRANDSON", "G5N": "GRANDSON", "G8N": "GRANDSON", "GON": "GRANDSON", "GS": "GRANDSON",
-        "FATHER": "FATHER", "FA": "FATHER",
-        "MOTHER": "MOTHER", "MO": "MOTHER", "M0": "MOTHER", "MD": "MOTHER",
-        "BROTHER": "BROTHER", "BR": "BROTHER",
-        "SISTER": "SISTER", "SR": "SISTER", "5R": "SISTER",
-        "GRANDFATHER": "GRANDFATHER", "GF": "GRANDFATHER",
-        "GRANDMOTHER": "GRANDMOTHER", "GM": "GRANDMOTHER",
-        "NEPHEW": "RELATIVE", "MAYHEW": "RELATIVE", "NIECE": "RELATIVE", "NAGCE": "RELATIVE", "NIGCE": "RELATIVE",
-    }
-    rel_pat = r"\b(" + "|".join(sorted(rel_tokens_map.keys(), key=len, reverse=True)) + r")\b"
-
-    # Strip leading row number 1..15
-    s_body = re.sub(r"^\s*(?:1[0-5]|[1-9])\b[\s.:\-]*", "", s).strip()
-
-    # Extract & strip any Birthdate tokens anywhere in s_body first (handles 2-line cells where 'Oct. 16' or 'NOV. 4 1981' appears before Relationship!)
-    month_rx = r"\b(?:Jan|January|Feb|February|Mar|March|Apr|April|May|Jun|June|Jul|July|Aug|August|Sep|Sept|September|Oct|October|Nov|November|Dec|December|Teb)\b\.?"
-    bdate_raw_parts: Any = []
-    m_num_dt = re.search(r"\b(\d{1,2}[-/.]\d{1,2}[-/.](?:19|20)?\d{2}|(?:19|20)\d{2}[-/.]\d{1,2}[-/.]\d{1,2})\b", s_body)
-    if m_num_dt:
-        bdate_raw_parts.append(m_num_dt.group(1))
-        s_body = (s_body[:m_num_dt.start()] + " " + s_body[m_num_dt.end():]).strip()
-    else:
-        m_md_dt = re.search(rf"({month_rx})\s*(\d{{1,2}})\b(?:[\s,.\-]+((?:19|20)\d{{2}}))?", s_body, flags=re.I)
-        m_dm_dt = re.search(rf"\b(\d{{1,2}})\s+({month_rx})(?:[\s,.\-]+((?:19|20)\d{{2}}))?", s_body, flags=re.I)
-        yr_found: Any = ""
-        if m_md_dt:
-            bdate_raw_parts.extend([m_md_dt.group(1), m_md_dt.group(2)])
-            yr_found = m_md_dt.group(3) or ""
-            s_body = (s_body[:m_md_dt.start()] + " " + s_body[m_md_dt.end():]).strip()
-        elif m_dm_dt:
-            bdate_raw_parts.extend([m_dm_dt.group(2), m_dm_dt.group(1)])
-            yr_found = m_dm_dt.group(3) or ""
-            s_body = (s_body[:m_dm_dt.start()] + " " + s_body[m_dm_dt.end():]).strip()
-        if yr_found:
-            bdate_raw_parts.append(yr_found)
-        else:
-            m_yr_dt = re.search(r"\b((?:19|20)\d{2})\b", s_body)
-            if m_yr_dt:
-                bdate_raw_parts.append(m_yr_dt.group(1))
-                s_body = (s_body[:m_yr_dt.start()] + " " + s_body[m_yr_dt.end():]).strip()
-
-    s_body = re.sub(r"\s+", " ", s_body).strip()
-    bdate_val = _normalize_handwritten_date_to_iso(" ".join(bdate_raw_parts)) if bdate_raw_parts else ""
-
-    m_rel = re.search(rel_pat, s_body, flags=re.I)
-    if m_rel:
-        name_part = s_body[:m_rel.start()].strip(" .,-:;/'")
-        rel_code = m_rel.group(1).upper()
-        rel_val = rel_tokens_map.get(rel_code, rel_code)
-        tail_part = s_body[m_rel.end():].strip()
-    else:
-        # Fallback if Relationship code was slightly garbled: split at first Sex token (M/F) followed by an age or category
-        m_sex_split = re.search(r"\b([MF])\b\s+(?=(?:\d{1,2}\b|SC\b|A\b|Y\b|K\b))", s_body, flags=re.I)
-        if not m_sex_split:
+    def _parse_single_section3_row_text(row_text: str, row_num_default: int, prev_addr: str = "") -> tuple[dict | None, str]:
+        """Parses a single Section III Family Members table row transcription (even with 2-line wrapped names/dates flattened into 1 line)
+        into a normalized CTG member dict and returns (member_dict, updated_prev_addr)."""
+        s = re.sub(r"[|_]+", " ", str(row_text or "")).strip()
+        s = re.sub(r"\s+", " ", s).strip()
+        if len(s) < 4:
             return None, prev_addr
-        name_part = s_body[:m_sex_split.start()].strip(" .,-:;/'")
-        rel_val = "HEAD OF FAMILY" if row_num_default == 1 else "DEPENDENT"
-        tail_part = s_body[m_sex_split.start():].strip()
+        s_up = s.upper()
+        if _is_ocr_table_header_line(s_up):
+            return None, prev_addr
 
-    name_part = re.sub(r"^\s*(?:1[0-5]|[1-9])\b[\s.:\-]*", "", name_part).strip(" .,-:;/'")
-    name_part = re.sub(r"\b(?:1[0-5]|[1-9])\b", " ", name_part)
-    name_part = re.sub(r"\s+", " ", name_part).strip(" .,-:;/'")
-    if len(name_part) < 3 or _is_junk_ocr_header_name(name_part):
-        return None, prev_addr
+        rel_tokens_map = {
+            "HEAD OF FAMILY": "HEAD OF FAMILY", "HOF": "HEAD OF FAMILY", "H0F": "HEAD OF FAMILY", "NOF": "HEAD OF FAMILY", "HDF": "HEAD OF FAMILY", "HEAD": "HEAD OF FAMILY",
+            "HUSBAND": "HUSBAND", "HBD": "HUSBAND",
+            "WIFE": "WIFE", "WF": "WIFE", "WE": "WIFE", "WP": "WIFE", "WT": "WIFE", "WIPE": "WIFE",
+            "SON": "SON", "SN": "SON", "5N": "SON", "SON IN LAW": "SON IN LAW", "SON-IN-LAW": "SON IN LAW", "SONINLAW": "SON IN LAW",
+            "DAUGHTER": "DAUGHTER", "DT": "DAUGHTER", "0T": "DAUGHTER", "DI": "DAUGHTER", "D1": "DAUGHTER", "PT": "DAUGHTER", "DAUGHTER IN LAW": "DAUGHTER IN LAW", "DAUGHTER-IN-LAW": "DAUGHTER IN LAW", "DAUGHTERINLAW": "DAUGHTER IN LAW",
+            "DAUGTHER": "DAUGHTER", "PAUGHTER": "DAUGHTER", "PAUGTHER": "DAUGHTER", "PAUGHICK": "DAUGHTER", "PANTHER": "DAUGHTER",
+            "GRANDDAUGHTER": "GRANDDAUGHTER", "GDT": "GRANDDAUGHTER", "6DT": "GRANDDAUGHTER", "CDT": "GRANDDAUGHTER", "GOT": "GRANDDAUGHTER", "GDI": "GRANDDAUGHTER", "GD1": "GRANDDAUGHTER", "GD": "GRANDDAUGHTER",
+            "GRANDSON": "GRANDSON", "GSN": "GRANDSON", "6SN": "GRANDSON", "CSN": "GRANDSON", "G5N": "GRANDSON", "G8N": "GRANDSON", "GON": "GRANDSON", "GS": "GRANDSON",
+            "FATHER": "FATHER", "FA": "FATHER",
+            "MOTHER": "MOTHER", "MO": "MOTHER", "M0": "MOTHER", "MD": "MOTHER",
+            "BROTHER": "BROTHER", "BR": "BROTHER",
+            "SISTER": "SISTER", "SR": "SISTER", "5R": "SISTER",
+            "GRANDFATHER": "GRANDFATHER", "GF": "GRANDFATHER",
+            "GRANDMOTHER": "GRANDMOTHER", "GM": "GRANDMOTHER",
+            "NEPHEW": "RELATIVE", "MAYHEW": "RELATIVE", "NIECE": "RELATIVE", "NAGCE": "RELATIVE", "NIGCE": "RELATIVE",
+        }
+        rel_pat = r"\b(" + "|".join(sorted(rel_tokens_map.keys(), key=len, reverse=True)) + r")\b"
 
-    # Extract Sex (M or F right after Relationship)
-    m_sex = re.match(r"^\s*([MF]|MALE|FEMALE)\b", tail_part, flags=re.I)
-    sex_val: Any = ""
-    if m_sex:
-        sex_val = "FEMALE" if m_sex.group(1).upper().startswith("F") else "MALE"
-        tail_part = tail_part[m_sex.end():].strip()
+        # Strip leading row number 1..15
+        s_body = re.sub(r"^\s*(?:1[0-5]|[1-9])\b[\s.:\-]*", "", s).strip()
 
-    tail_after_bd = tail_part
-
-    # Extract Mobile Number if present
-    m_mob = re.search(r"(09\d{2}[\s\-]?\d{3}[\s\-]?\d{4}|\b09\d{9}\b)", tail_after_bd)
-    mob_val: Any = ""
-    if m_mob:
-        mob_val = re.sub(r"\D", "", m_mob.group(1))
-        tail_after_bd = (tail_after_bd[:m_mob.start()] + " " + tail_after_bd[m_mob.end():]).strip()
-
-    # Extract Age (2-digit or 1-digit integer between 1 and 99 near start of tail_after_bd)
-    age_val: Any = ""
-    m_age = re.search(r"^\s*([1-9]\d?)\b", tail_after_bd)
-    if not m_age:
-        m_age = re.search(r"\b([1-9]\d?)\b", tail_after_bd[:18])
-    if m_age and 1 <= int(m_age.group(1)) <= 99:
-        age_val = m_age.group(1)
-        tail_after_age = tail_after_bd[m_age.end():].strip()
-    else:
-        tail_after_age = tail_after_bd
-
-    # Extract Category (SC, A, Y, K), Civil Status (M, S, W, SP), Student/Working (W, S, N, NA)
-    toks_rem = tail_after_age.split()
-    cat_val: Any = ""
-    civ_val: Any = ""
-    sw_val: Any = ""
-    idx_scan = 0
-    if idx_scan < len(toks_rem) and toks_rem[idx_scan].upper().strip(".,") in ("SC", "5C", "50", "A", "Y", "4", "K", "ADULT", "YOUTH", "KID", "SENIOR"):
-        raw_c = toks_rem[idx_scan].upper().strip(".,")
-        cat_val = "SC" if raw_c in ("5C", "50", "SENIOR") else ("Y" if raw_c == "4" else raw_c)
-        idx_scan += 1
-    if idx_scan < len(toks_rem) and toks_rem[idx_scan].upper().strip(".,'") in ("M", "S", "5", "W", "SP", "MARRIED", "SINGLE", "WIDOWED", "SEPARATED"):
-        raw_cv = toks_rem[idx_scan].upper().strip(".,'")
-        civ_val = "S" if raw_cv == "5" else raw_cv
-        idx_scan += 1
-    if idx_scan < len(toks_rem) and toks_rem[idx_scan].upper().strip(".,';") in ("W", "S", "5", "N", "NA", "N/A", "WORKING", "STUDENT", "NONE"):
-        raw_sw = toks_rem[idx_scan].upper().strip(".,';")
-        sw_val = "S" if raw_sw == "5" else raw_sw
-        idx_scan += 1
-
-    rest_tokens = toks_rem[idx_scan:]
-    rest_joined_up = " ".join(rest_tokens).upper()
-    cm_val = "NO" if (" NO " in f" {rest_joined_up} " and " YES " not in f" {rest_joined_up} ") else "YES"
-    st_val = "INACTIVE" if "INACT" in rest_joined_up else "ACTIVE"
-    bap_val = "NO" if cm_val == "NO" else "YES"
-
-    # Extract trailing address tokens (after Yes/No/Active/Inactive)
-    addr_toks: Any = []
-    for rt in rest_tokens:
-        rt_u = rt.upper().strip(".,;")
-        if rt_u in ("YES", "Y", "NO", "N", "ACTIVE", "A", "INACTIVE", "I"):
-            addr_toks = []
-            continue
-        addr_toks.append(rt)
-    addr_raw = " ".join(addr_toks).strip(" .,-;|")
-    if addr_raw in ('"', "''", "”", "“", "11", "ii", "n", "u", "do", "DO", ""):
-        addr_val = prev_addr
-    else:
-        addr_val = _clean_ocr_place_names(addr_raw)
-        if addr_val:
-            prev_addr = addr_val
-
-    row_dict = _normalize_ctg_form_codes({
-        "No.": str(row_num_default),
-        "Full Name": name_part.title(),
-        "Relationship": rel_val,
-        "Sex": sex_val,
-        "Birthdate": bdate_val,
-        "Age": age_val,
-        "Category": cat_val,
-        "Civil Status": civ_val,
-        "Student/Working": sw_val or "NONE",
-        "Contact No.": mob_val,
-        "Church Member": cm_val,
-        "Status": st_val,
-        "Baptized": bap_val,
-        "Current Address (If living separately)": addr_val,
-    })
-    return row_dict, prev_addr
-
-
-
-
-
-
-def extract_members_from_uploaded_files_batch(uploaded_files_list: list, default_parish: str, model_name: str = "gemini-2.5-flash") -> list[dict]:
-    """
-    Unified Multi-Format Extractor for PDF (250 DPI via PyMuPDF fitz / pypdfium2), Images (JPG/PNG/WEBP), and Excel (.xlsx/.xls/.csv):
-    1. Renders all PDF pages / images into st.session_state["extracted_pdf_page_previews"] for Step 2 visual review & rotation.
-    2. Sends ALL pages/images/Excel rows together in a SINGLE Gemini API call (gemini-2.5-flash with FamilyFormExtraction response_schema).
-    3. Never guesses Head of Family from the filename, never invents a fake Row 1, and never defaults Emergency Contact to Head of Family.
-    """
-    _ = (model_name)
-    if not uploaded_files_list:
-        return []
-
-    all_extracted_members: Any = []
-    pdf_page_preview_jpegs: Any = []
-    vision_capable_files: Any = []
-
-    for f_info in uploaded_files_list:
-        f_bytes = f_info.get("bytes", b"")
-        f_name = str(f_info.get("name", ""))
-        ext = f_name.split(".")[-1].lower() if "." in f_name else ""
-
-        if ext in ("xlsx", "xls", "csv"):
-            parsed_xl: Any = []
-            try:
-                parsed_xl = _parse_multi_section_or_flat_excel_members(f_bytes, f_name, default_parish)
-            except Exception:
-                parsed_xl = []
-            if parsed_xl:
-                all_extracted_members.extend(parsed_xl)
-            else:
-                vision_capable_files.append(f_info)
-
-        elif ext == "pdf":
-            vision_capable_files.append(f_info)
-            pdf_pils = pdf_to_images(f_bytes, dpi=250)
-            for p_idx, p_im in enumerate(pdf_pils, 1):
-                p_prev = p_im
-                if max(p_prev.size) > 1000:
-                    _sc_p = 1000.0 / float(max(p_prev.size))
-                    p_prev = p_prev.resize((int(p_prev.width * _sc_p), int(p_prev.height * _sc_p)), Image.Resampling.BILINEAR)
-                jb_prev = io.BytesIO()
-                p_prev.save(jb_prev, format="JPEG", quality=78)
-                pdf_page_preview_jpegs.append({
-                    "caption": f"{f_name} — Page {p_idx}/{len(pdf_pils)}",
-                    "bytes": jb_prev.getvalue()
-                })
-
+        # Extract & strip any Birthdate tokens anywhere in s_body first (handles 2-line cells where 'Oct. 16' or 'NOV. 4 1981' appears before Relationship!)
+        month_rx = r"\b(?:Jan|January|Feb|February|Mar|March|Apr|April|May|Jun|June|Jul|July|Aug|August|Sep|Sept|September|Oct|October|Nov|November|Dec|December|Teb)\b\.?"
+        bdate_raw_parts: Any = []
+        m_num_dt = re.search(r"\b(\d{1,2}[-/.]\d{1,2}[-/.](?:19|20)?\d{2}|(?:19|20)\d{2}[-/.]\d{1,2}[-/.]\d{1,2})\b", s_body)
+        if m_num_dt:
+            bdate_raw_parts.append(m_num_dt.group(1))
+            s_body = (s_body[:m_num_dt.start()] + " " + s_body[m_num_dt.end():]).strip()
         else:
-            vision_capable_files.append(f_info)
-            try:
-                pil_rgb = Image.open(io.BytesIO(f_bytes)).convert("RGB")
-                jb_prev = io.BytesIO()
-                pil_rgb.save(jb_prev, format="JPEG", quality=85)
-                pdf_page_preview_jpegs.append({
-                    "caption": f"{f_name} — Form Image {len(pdf_page_preview_jpegs) + 1}",
-                    "bytes": jb_prev.getvalue()
-                })
-            except Exception:
-                pass
+            m_md_dt = re.search(rf"({month_rx})\s*(\d{{1,2}})\b(?:[\s,.\-]+((?:19|20)\d{{2}}))?", s_body, flags=re.I)
+            m_dm_dt = re.search(rf"\b(\d{{1,2}})\s+({month_rx})(?:[\s,.\-]+((?:19|20)\d{{2}}))?", s_body, flags=re.I)
+            yr_found: Any = ""
+            if m_md_dt:
+                bdate_raw_parts.extend([m_md_dt.group(1), m_md_dt.group(2)])
+                yr_found = m_md_dt.group(3) or ""
+                s_body = (s_body[:m_md_dt.start()] + " " + s_body[m_md_dt.end():]).strip()
+            elif m_dm_dt:
+                bdate_raw_parts.extend([m_dm_dt.group(2), m_dm_dt.group(1)])
+                yr_found = m_dm_dt.group(3) or ""
+                s_body = (s_body[:m_dm_dt.start()] + " " + s_body[m_dm_dt.end():]).strip()
+            if yr_found:
+                bdate_raw_parts.append(yr_found)
+            else:
+                m_yr_dt = re.search(r"\b((?:19|20)\d{2})\b", s_body)
+                if m_yr_dt:
+                    bdate_raw_parts.append(m_yr_dt.group(1))
+                    s_body = (s_body[:m_yr_dt.start()] + " " + s_body[m_yr_dt.end():]).strip()
 
-    if pdf_page_preview_jpegs:
-        st.session_state["extracted_pdf_page_previews"] = pdf_page_preview_jpegs
-    else:
-        st.session_state.pop("extracted_pdf_page_previews", None)
+        s_body = re.sub(r"\s+", " ", s_body).strip()
+        bdate_val = _normalize_handwritten_date_to_iso(" ".join(bdate_raw_parts)) if bdate_raw_parts else ""
 
-    if all_extracted_members and not vision_capable_files:
-        st.session_state["_last_extraction_tier_used"] = "Tier 1: Zero-AI Direct Excel/CSV Parser (openpyxl / pandas)"
-        st.session_state.pop("_last_gemini_extraction_error", None)
+        m_rel = re.search(rel_pat, s_body, flags=re.I)
+        if m_rel:
+            name_part = s_body[:m_rel.start()].strip(" .,-:;/'")
+            rel_code = m_rel.group(1).upper()
+            rel_val = rel_tokens_map.get(rel_code, rel_code)
+            tail_part = s_body[m_rel.end():].strip()
+        else:
+            # Fallback if Relationship code was slightly garbled: split at first Sex token (M/F) followed by an age or category
+            m_sex_split = re.search(r"\b([MF])\b\s+(?=(?:\d{1,2}\b|SC\b|A\b|Y\b|K\b))", s_body, flags=re.I)
+            if not m_sex_split:
+                return None, prev_addr
+            name_part = s_body[:m_sex_split.start()].strip(" .,-:;/'")
+            rel_val = "HEAD OF FAMILY" if row_num_default == 1 else "DEPENDENT"
+            tail_part = s_body[m_sex_split.start():].strip()
 
-    # TIER 2: Auto-Discovering Multi-Page 250-DPI Gemini Vision Extraction (via client.models.list())
-    if vision_capable_files:
-        extracted_json = process_uploaded_files(vision_capable_files)
-        step3_recs: Any = []
-        if extracted_json:
-            step3_recs = convert_family_form_extraction_to_step3_records(extracted_json, default_parish)
-            if step3_recs:
-                all_extracted_members.extend(step3_recs)
+        name_part = re.sub(r"^\s*(?:1[0-5]|[1-9])\b[\s.:\-]*", "", name_part).strip(" .,-:;/'")
+        name_part = re.sub(r"\b(?:1[0-5]|[1-9])\b", " ", name_part)
+        name_part = re.sub(r"\s+", " ", name_part).strip(" .,-:;/'")
+        if len(name_part) < 3 or _is_junk_ocr_header_name(name_part):
+            return None, prev_addr
 
-        # TIER 3: Offline / Non-AI Local Python OCR Fallback (RapidOCR / PaddleOCR / PyTesseract) if Tier 2 failed or quota exceeded
-        if not step3_recs:
-            tier3_imgs: Any = []
-            for vf in vision_capable_files:
-                v_name = str(vf.get("name", "")).lower()
-                v_bytes = vf.get("bytes", b"")
-                if v_name.endswith(".pdf"):
-                    tier3_imgs.extend(pdf_to_images(v_bytes, dpi=250))
-                elif v_name.endswith((".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tiff")):
-                    try:
-                        tier3_imgs.append(Image.open(io.BytesIO(v_bytes)).convert("RGB"))
-                    except Exception:
-                        pass
-            if tier3_imgs:
-                tier3_recs = tier3_offline_local_ocr_extract_family(tier3_imgs, default_parish)
-                if tier3_recs:
-                    all_extracted_members.extend(tier3_recs)
-                    st.session_state["_last_extraction_tier_used"] = "Tier 3: Offline Local Python OCR Fallback (RapidOCR / Spatial OCR)"
+        # Extract Sex (M or F right after Relationship)
+        m_sex = re.match(r"^\s*([MF]|MALE|FEMALE)\b", tail_part, flags=re.I)
+        sex_val: Any = ""
+        if m_sex:
+            sex_val = "FEMALE" if m_sex.group(1).upper().startswith("F") else "MALE"
+            tail_part = tail_part[m_sex.end():].strip()
 
-    if all_extracted_members:
-        all_extracted_members = _auto_clean_and_complete_family_records(all_extracted_members, default_parish)
-        st.session_state["staged_upload_df"] = pd.DataFrame(all_extracted_members)
-    gc.collect()
-    return all_extracted_members
+        tail_after_bd = tail_part
 
-def extract_members_from_uploaded_image_or_file(file_bytes: bytes, filename: str, mime_type: str, default_parish: str, model_name: str = "gemini-3.8-flash") -> list[dict]:
-    return extract_members_from_uploaded_files_batch(
-        [{"bytes": file_bytes, "name": filename, "type": mime_type}],
-        default_parish=default_parish,
-        model_name=model_name
-    )
+        # Extract Mobile Number if present
+        m_mob = re.search(r"(09\d{2}[\s\-]?\d{3}[\s\-]?\d{4}|\b09\d{9}\b)", tail_after_bd)
+        mob_val: Any = ""
+        if m_mob:
+            mob_val = re.sub(r"\D", "", m_mob.group(1))
+            tail_after_bd = (tail_after_bd[:m_mob.start()] + " " + tail_after_bd[m_mob.end():]).strip()
 
-# =====================================================================
-# 4. MAGDAGDAG NG MIYEMBRO & LITRATO (TWO-STEP EXCEL WORKFLOW + GEMINI OCR + BATCH UPLOAD)
-# =====================================================================
-if app_mode == "➕ Magdagdag ng Miyembro & Litrato":
-    render_breadcrumbs(["CTG Ministries Database", "2. Census & Member Directory", "PARISH CENSUS — FAMILY STATUS & REGISTRATION CENTER"])
-    if st.session_state.get("user_role") not in ("Master Admin", "Super Admin", "Diocese Admin", "Parish Leader", "Parish Leader Admin", "Encoder"):
-        st.error("🚫 Access Denied: Ang PARISH CENSUS — FAMILY STATUS & REGISTRATION CENTER ay para lamang sa mga awtorisadong Admin at Parish Leader Admin.")
-        st.stop()
-    render_title_with_logo(
-        "👨‍👩‍👧‍👦 PARISH CENSUS — FAMILY STATUS & REGISTRATION CENTER",
-        "Dedicated administrative page for Parish & Family Live Status, Google Drive Synchronization, and 4-Method Family/Member Registration."
-    )
-    allowed_parishes_add = get_allowed_parishes_for_current_user()
-    can_switch_add_parish = (st.session_state.user_role in ("Master Admin", "Diocese Admin"))
+        # Extract Age (2-digit or 1-digit integer between 1 and 99 near start of tail_after_bd)
+        age_val: Any = ""
+        m_age = re.search(r"^\s*([1-9]\d?)\b", tail_after_bd)
+        if not m_age:
+            m_age = re.search(r"\b([1-9]\d?)\b", tail_after_bd[:18])
+        if m_age and 1 <= int(m_age.group(1)) <= 99:
+            age_val = m_age.group(1)
+            tail_after_age = tail_after_bd[m_age.end():].strip()
+        else:
+            tail_after_age = tail_after_bd
 
-    # =================================================================
-    # 👨‍👩‍👧‍👦 PARISH CENSUS — FAMILY STATUS & REGISTRATION CENTER (DIRECT OPEN PANEL — NO DROPDOWN)
-    # =================================================================
-    with st.container():
-        st.markdown("##### 📊 SECTION A — FAMILY AND PARISH STATUS")
-        top_p_col1, top_p_col2 = st.columns([1.2, 2.3])
-        with top_p_col1:
-            _def_add_idx = allowed_parishes_add.index(st.session_state.assigned_parish) if st.session_state.assigned_parish in allowed_parishes_add else 0
-            def_p_auto = st.selectbox(
-                "🏛️ 1. Target na Parokya (RBAC Scoped):",
-                allowed_parishes_add,
-                index=_def_add_idx,
-                disabled=(not can_switch_add_parish),
-                key="auto_add_mem_parish"
-            )
-        is_hk_add_mode = (def_p_auto == "HONGKONG PARISH")
-        parish_cur_df = master_members_df[master_members_df["Parish"] == def_p_auto].copy() if not master_members_df.empty else pd.DataFrame()
-        cur_p_fams = parish_cur_df["Family ID"].replace("", pd.NA).dropna().nunique() if not parish_cur_df.empty else 0
-        cur_p_mems = len(parish_cur_df)
-        next_avail_fid = generate_next_family_id_for_parish(def_p_auto, master_members_df)
-        parish_folder_id_cur = CTG_MEMBERS_DB_PARISH_SUBFOLDER_IDS.get(def_p_auto, ALL_PARISH_DB_FOLDER_ID)
-        parish_folder_url_cur = f"https://drive.google.com/drive/folders/{parish_folder_id_cur}" if parish_folder_id_cur else ""
-        _add_drive_configured = is_census_drive_configured(ACTIVE_SPREADSHEET_URL)
-        _is_master_census_ui = (st.session_state.get("user_role") == "Master Admin" and st.session_state.get("login_role", "Master Admin") == "Master Admin")
-        _drive_links_badge = (
-            (
-                f"📂 <a href='{parish_folder_url_cur}' target='_blank'>Parish Drive Folder</a> • "
-                f"📗 <a href='{ACTIVE_SPREADSHEET_URL}' target='_blank'>Master Census Excel</a>"
-                if _is_master_census_ui
-                else "<span style='color:#4ADE80;font-weight:700;'>✅ Connected (App Preview Only)</span>"
-            )
-            if _add_drive_configured
-            else "<span style='color:#FBBF24;font-weight:700;'>⚠️ Google Drive file not yet configured.</span>"
-        )
+        # Extract Category (SC, A, Y, K), Civil Status (M, S, W, SP), Student/Working (W, S, N, NA)
+        toks_rem = tail_after_age.split()
+        cat_val: Any = ""
+        civ_val: Any = ""
+        sw_val: Any = ""
+        idx_scan = 0
+        if idx_scan < len(toks_rem) and toks_rem[idx_scan].upper().strip(".,") in ("SC", "5C", "50", "A", "Y", "4", "K", "ADULT", "YOUTH", "KID", "SENIOR"):
+            raw_c = toks_rem[idx_scan].upper().strip(".,")
+            cat_val = "SC" if raw_c in ("5C", "50", "SENIOR") else ("Y" if raw_c == "4" else raw_c)
+            idx_scan += 1
+        if idx_scan < len(toks_rem) and toks_rem[idx_scan].upper().strip(".,'") in ("M", "S", "5", "W", "SP", "MARRIED", "SINGLE", "WIDOWED", "SEPARATED"):
+            raw_cv = toks_rem[idx_scan].upper().strip(".,'")
+            civ_val = "S" if raw_cv == "5" else raw_cv
+            idx_scan += 1
+        if idx_scan < len(toks_rem) and toks_rem[idx_scan].upper().strip(".,';") in ("W", "S", "5", "N", "NA", "N/A", "WORKING", "STUDENT", "NONE"):
+            raw_sw = toks_rem[idx_scan].upper().strip(".,';")
+            sw_val = "S" if raw_sw == "5" else raw_sw
+            idx_scan += 1
 
-        with top_p_col2:
-            st.markdown(
-                f"<div class='full-text-card' style='padding:10px 14px;margin-bottom:0;border-left:4px solid #D4A640;background:#142747;'>"
-                f"<b>📊 {def_p_auto} Live Status:</b> <code>{cur_p_fams} Pamilya</code> • <code>{cur_p_mems} Miyembro</code><br>"
-                f"🆔 <b>Currently Selected / Next Family ID:</b> <code>{next_avail_fid}</code> | <b>Google Drive Status:</b> {_drive_links_badge}"
-                f"</div>",
-                unsafe_allow_html=True
-            )
+        rest_tokens = toks_rem[idx_scan:]
+        rest_joined_up = " ".join(rest_tokens).upper()
+        cm_val = "NO" if (" NO " in f" {rest_joined_up} " and " YES " not in f" {rest_joined_up} ") else "YES"
+        st_val = "INACTIVE" if "INACT" in rest_joined_up else "ACTIVE"
+        bap_val = "NO" if cm_val == "NO" else "YES"
 
-        st.divider()
-        st.markdown("##### 🧭 SECTION B — Piliin ang Paraan ng Pagpasok ng Miyembro / Pamilya")
-        entry_mode_choice = st.radio(
-            "Piliin ang Paraan ng Pagpasok ng Miyembro / Pamilya:",
-            [
-                "📤 Paraan 1: Mag-upload ng Form (PDF / Image / Excel — Auto-Read & Review)",
-                "👨‍👩‍👧‍👦 Add to Existing Family (Insert Forgotten/New Member Grouped with Family)",
-                "✍️ Paraan 2: Manual na Pag-encode ng Bagong Pamilya / Miyembro (Walang File)",
-                "📂 Paraan 3: Pumili at Mag-edit ng Naka-save nang Pamilya sa Parokya"
-            ],
-            horizontal=True,
-            key="member_upload_workflow_mode_radio"
-        )
+        # Extract trailing address tokens (after Yes/No/Active/Inactive)
+        addr_toks: Any = []
+        for rt in rest_tokens:
+            rt_u = rt.upper().strip(".,;")
+            if rt_u in ("YES", "Y", "NO", "N", "ACTIVE", "A", "INACTIVE", "I"):
+                addr_toks = []
+                continue
+            addr_toks.append(rt)
+        addr_raw = " ".join(addr_toks).strip(" .,-;|")
+        if addr_raw in ('"', "''", "”", "“", "11", "ii", "n", "u", "do", "DO", ""):
+            addr_val = prev_addr
+        else:
+            addr_val = _clean_ocr_place_names(addr_raw)
+            if addr_val:
+                prev_addr = addr_val
 
-        if st.session_state.get("_drive_needs_scope_upgrade") and st.session_state.user_role == "Master Admin":
-            st.warning(
-                "🔑 **Master Admin Notice:** Ang `GMAIL_REFRESH_TOKEN` sa Streamlit Cloud Secrets ay pang-Gmail lamang (`403 Scope`), kaya sa App pa lang naka-save ang bagong upload at hindi pa pumapasok sa Google Drive. "
-                "Pindutin ang button sa ibaba upang buksan ang **🛠️ App Settings**, gumawa ng bagong **Google Drive + Gmail Refresh Token**, at **awtomatikong ma-upload agad sa Google Drive ang lahat ng naka-save na pamilya at PDF**!"
-            )
-            if st.button("🛠️ Buksan ang Master Admin App Settings (Activate Google Drive Token & Push Pending Uploads)", type="primary", use_container_width=True, key="btn_jump_to_master_settings_token"):
-                st.session_state.app_mode_override = "🛠️ App Settings"
-                st.rerun()
+        row_dict = _normalize_ctg_form_codes({
+            "No.": str(row_num_default),
+            "Full Name": name_part.title(),
+            "Relationship": rel_val,
+            "Sex": sex_val,
+            "Birthdate": bdate_val,
+            "Age": age_val,
+            "Category": cat_val,
+            "Civil Status": civ_val,
+            "Student/Working": sw_val or "NONE",
+            "Contact No.": mob_val,
+            "Church Member": cm_val,
+            "Status": st_val,
+            "Baptized": bap_val,
+            "Current Address (If living separately)": addr_val,
+        })
+        return row_dict, prev_addr
 
-        if entry_mode_choice.startswith("👨‍👩‍👧‍👦 Add to Existing Family"):
-            with st.container(border=True):
-                st.markdown(f"#### 👨‍👩‍👧‍👦 Add to Existing Family — Insert New/Forgotten Member into `{def_p_auto}`")
-                st.caption(
-                    "Ang bagong miyembro ay **awtomatikong isisingit sa ilalim ng huling miyembro ng napiling Family ID (`last_member_index + 1`)** "
-                    "na may **Auto-Numbering (`max(No.) + 1`)** at **buong Excel Formulas** mula sa row sa itaas nito (hindi idadagdag sa pinakadulo ng sheet)."
-                )
-                if parish_cur_df.empty:
-                    st.info(f"Wala pang naka-save na pamilya sa {def_p_auto}.")
+
+
+
+
+
+    def extract_members_from_uploaded_files_batch(uploaded_files_list: list, default_parish: str, model_name: str = "gemini-2.5-flash") -> list[dict]:
+        """
+        Unified Multi-Format Extractor for PDF (250 DPI via PyMuPDF fitz / pypdfium2), Images (JPG/PNG/WEBP), and Excel (.xlsx/.xls/.csv):
+        1. Renders all PDF pages / images into st.session_state["extracted_pdf_page_previews"] for Step 2 visual review & rotation.
+        2. Sends ALL pages/images/Excel rows together in a SINGLE Gemini API call (gemini-2.5-flash with FamilyFormExtraction response_schema).
+        3. Never guesses Head of Family from the filename, never invents a fake Row 1, and never defaults Emergency Contact to Head of Family.
+        """
+        _ = (model_name)
+        if not uploaded_files_list:
+            return []
+
+        all_extracted_members: Any = []
+        pdf_page_preview_jpegs: Any = []
+        vision_capable_files: Any = []
+
+        for f_info in uploaded_files_list:
+            f_bytes = f_info.get("bytes", b"")
+            f_name = str(f_info.get("name", ""))
+            ext = f_name.split(".")[-1].lower() if "." in f_name else ""
+
+            if ext in ("xlsx", "xls", "csv"):
+                parsed_xl: Any = []
+                try:
+                    parsed_xl = _parse_multi_section_or_flat_excel_members(f_bytes, f_name, default_parish)
+                except Exception:
+                    parsed_xl = []
+                if parsed_xl:
+                    all_extracted_members.extend(parsed_xl)
                 else:
-                    ex_fam_choices: Any = []
-                    ex_fam_map: Any = {}
-                    for fid_v, grp_f in parish_cur_df.groupby("Family ID", sort=True):
-                        fid_s = str(fid_v).strip()
-                        if not fid_s:
-                            continue
-                        hofs_f = [str(x).strip() for x in grp_f["Head of Family"].unique() if str(x).strip() and str(x).strip().lower() != "nan"]
-                        hof_lbl = hofs_f[0] if hofs_f else str(grp_f.iloc[0]["Full Name"]).strip()
-                        lbl_f = f"{fid_s} — {hof_lbl} ({len(grp_f)} miyembro)"
-                        ex_fam_choices.append(lbl_f)
-                        ex_fam_map[lbl_f] = (fid_s, hof_lbl, grp_f)
+                    vision_capable_files.append(f_info)
 
-                    sel_ex_fam_lbl = st.selectbox(
-                        "🔍 Search & Select Existing Family ID (hal. CTG-LN-FAM-0003):",
-                        ex_fam_choices,
-                        key=f"add_to_existing_fam_sel_{def_p_auto}",
-                    )
-                    target_ex_fid, target_ex_hof, target_ex_grp = ex_fam_map[sel_ex_fam_lbl]
-
-                    cur_nos: Any = []
-                    for _, r_m in target_ex_grp.iterrows():
-                        try:
-                            cur_nos.append(int(float(str(r_m.get("No.", "0") or "0"))))
-                        except Exception:
-                            pass
-                    next_auto_no = (max(cur_nos) if cur_nos else len(target_ex_grp)) + 1
-
-                    st.info(
-                        f"🏠 **Napiling Pamilya:** `{target_ex_fid}` • **Head of Family:** **{target_ex_hof}** • "
-                        f"**Kasalukuyang Miyembro:** `{len(target_ex_grp)}` • **Auto-Assigned No. para sa Bagong Miyembro:** `No. {next_auto_no}`"
-                    )
-                    disp_ex_cols = [c for c in ["Family ID", "No.", "Full Name", "Relationship", "Sex", "Birthdate", "Age", "Category", "Status"] if c in target_ex_grp.columns]
-                    st.dataframe(target_ex_grp[disp_ex_cols], use_container_width=True, hide_index=True)
-
-                    with st.form(f"form_insert_member_existing_family_{def_p_auto}_{target_ex_fid}"):
-                        st.markdown(f"##### ➕ Encode New Family Member (`{target_ex_fid}` — Auto `No. {next_auto_no}`)")
-                        ef_c1, ef_c2, ef_c3 = st.columns(3)
-                        with ef_c1:
-                            in_ef_name = st.text_input("Buong Pangalan (Full Name):", placeholder="Hal. Juan C. Dela Cruz Jr.")
-                            in_ef_rel = st.selectbox(
-                                "Relasyon sa Head of Family (Relationship):",
-                                ["SON", "DAUGHTER", "WIFE", "HUSBAND", "GRANDSON", "GRANDDAUGHTER", "BROTHER", "SISTER", "MOTHER", "FATHER", "DEPENDENT"],
-                            )
-                            in_ef_sex = st.selectbox("Kasarian (Sex):", ["MALE", "FEMALE"])
-                            in_ef_bdate = st.text_input("Birthdate (YYYY-MM-DD):", placeholder="Hal. 2012-05-14")
-                        with ef_c2:
-                            in_ef_age = st.text_input("Edad (Age — Optional, Auto-Formula sa Excel):", placeholder="Hal. 14")
-                            in_ef_cat = st.selectbox("Category:", ["ADULT", "YOUTH", "KID", "SENIOR CITIZEN"])
-                            in_ef_civ = st.selectbox("Civil Status:", ["SINGLE", "MARRIED", "WIDOWED", "SEPARATED"])
-                            in_ef_sw = st.selectbox("Student / Working:", ["STUDENT", "WORKING", "NONE"])
-                        with ef_c3:
-                            in_ef_contact = st.text_input("Contact No.:", placeholder="Hal. 09171234567")
-                            in_ef_status = st.selectbox("Status:", list(ALL_PARISH_ACTIVE_STATUS_OPTIONS))
-                            in_ef_bap = st.selectbox("Baptized:", ["YES", "NO"])
-                            in_ef_bap_date = st.text_input("Baptism Date (Optional):", placeholder="YYYY-MM-DD")
-                        ef_r1, ef_r2 = st.columns([2.0, 1.0])
-                        with ef_r1:
-                            in_ef_rem = st.text_input("Remarks (Optional):")
-                        with ef_r2:
-                            in_ef_date_added = st.text_input("Date Added (YYYY-MM-DD):", value=get_philippine_now().strftime("%Y-%m-%d"))
-
-                        submit_ef_insert = st.form_submit_button(
-                            f"➕ Insert Member into {target_ex_fid} (Auto No. {next_auto_no} at Last Member + 1)",
-                            type="primary",
-                            use_container_width=True,
-                        )
-                        if submit_ef_insert:
-                            if not in_ef_name.strip():
-                                st.warning("Mangyaring ilagay ang Buong Pangalan (Full Name) ng bagong miyembro.")
-                            else:
-                                new_mem_payload = {
-                                    "Parish": def_p_auto,
-                                    "Family ID": target_ex_fid,
-                                    "Head of Family": target_ex_hof,
-                                    "No.": str(next_auto_no),
-                                    "Full Name": in_ef_name.strip(),
-                                    "Relationship": in_ef_rel,
-                                    "Sex": in_ef_sex,
-                                    "Birthdate": in_ef_bdate.strip(),
-                                    "Age": in_ef_age.strip(),
-                                    "Category": in_ef_cat,
-                                    "Civil Status": in_ef_civ,
-                                    "Student/Working": in_ef_sw,
-                                    "Contact No.": in_ef_contact.strip(),
-                                    "Church Member": "NO" if "NON" in in_ef_status.upper() else "YES",
-                                    "Status": in_ef_status,
-                                    "Baptized": in_ef_bap,
-                                    "Baptism Date": in_ef_bap_date.strip(),
-                                    "Current Address (If living separately)": "Same Address",
-                                    "Remarks": (f"{in_ef_rem.strip()} | Added: {in_ef_date_added.strip()}".strip(" |") if in_ef_date_added.strip() else in_ef_rem.strip()),
-                                }
-                                ok_ins, msg_ins, _ = insert_member_into_existing_family_grouped(
-                                    spreadsheet_url=ACTIVE_SPREADSHEET_URL,
-                                    parish_name=def_p_auto,
-                                    family_id=target_ex_fid,
-                                    new_member_data=new_mem_payload,
-                                )
-                                if ok_ins:
-                                    st.success(msg_ins)
-                                    st.rerun()
-                                else:
-                                    st.error(msg_ins)
-
-        if entry_mode_choice.startswith("📤 Paraan 1"):
-            with st.container(border=True):
-                st.markdown(f"#### 📤 Step 1: I-upload ang Family Registration Form para sa **{def_p_auto}**")
-                st.caption(
-                    "Mag-upload ng **Scanned Family Form PDF (`.pdf` — 1 PDF = 1 Buong Pamilya)**, **Form Images (`.jpg`, `.png`)**, o **Excel/CSV (`.xlsx`, `.csv`)**. "
-                    "Pagka-pili mo ng file, **awtomatiko itong babasahin ng app** at ipapakita sa **Step 2 (Form Image Viewer)** at **Step 3 (Unified Household & Family Members Editor)** sa ibaba!"
-                )
-                up_opt_c1, up_opt_c2 = st.columns([1.85, 1.15])
-                with up_opt_c1:
-                    up_w_key = st.session_state.get("uploader_widget_reset_key", 0)
-                    auto_mem_files = st.file_uploader(
-                        "Piliin o I-drag ang Family Registration Form PDF (.pdf), Images (.jpg, .png), o Excel (.xlsx, .csv):",
-                        type=["pdf", "jpg", "jpeg", "png", "webp", "bmp", "tiff", "xlsx", "csv"],
-                        accept_multiple_files=True,
-                        key=f"auto_add_mem_uploader_multi_{up_w_key}"
-                    )
-                with up_opt_c2:
-                    auto_save_on_drop = st.checkbox(
-                        "☁️ Auto-Upload ang Image/File sa Google Drive Folder (Sa App Muna ang Data Bago I-save sa Master Excel)",
-                        value=True,
-                        help="Kapag naka-check, ang raw Image o PDF file lamang ang direktang ia-upload sa Google Drive folder ng Parokya. Ang nabasang datos ng mga miyembro ay ilalagay muna sa Step 3 Editor sa App para ma-check at ma-edit mo bago pindutin ang 'Confirm & I-save / I-update sa Google Drive'.",
-                        key="chk_auto_save_on_file_drop"
-                    )
-                    if st.button("🧹 I-clear / Mag-upload ng Ibang File", use_container_width=True, key="btn_clear_current_upload_top"):
-                        st.session_state.pop("extracted_members_batch", None)
-                        st.session_state.pop("extracted_pdf_page_previews", None)
-                        st.session_state.pop("_last_processed_upload_sig", None)
-                        st.session_state.pop("_last_auto_save_banner", None)
-                        st.session_state.pop("_last_uploaded_drive_links", None)
-                        st.session_state.pop("_last_upload_folder_error", None)
-                        st.session_state["uploader_widget_reset_key"] = st.session_state.get("uploader_widget_reset_key", 0) + 1
-                        st.session_state["add_form_refresh_counter"] = st.session_state.get("add_form_refresh_counter", 0) + 1
-                        st.rerun()
-
-                if auto_mem_files:
-                    cur_file_sig = f"{def_p_auto}::" + "|".join(f"{uf.name}:{uf.size}" for uf in auto_mem_files)
-                    manual_reprocess_clicked = st.button(
-                        f"🔍 Basahin Muli ang File/Image & Ilagay sa App Editor ({def_p_auto})",
-                        type="primary",
-                        use_container_width=True,
-                        key="btn_single_one_click_upload_and_save_all"
-                    )
-
-                    if st.session_state.get("_last_processed_upload_sig") != cur_file_sig or manual_reprocess_clicked:
-                        reset_step3_editor_state_for_new_upload()
-                        with st.spinner(f"Binabasa ang lahat ng pahina at miyembro mula sa in-upload na form para sa {def_p_auto}..."):
-                            batch_payload: Any = []
-                            uploaded_drive_links: Any = []
-                            if is_current_user_read_only_viewer():
-                                st.error("🔒 Access Denied (Role: Viewer — Read-Only): Hindi pinapayagan ang Viewer account na mag-upload o mag-encode ng bagong miyembro.")
-                                st.stop()
-                            for u_f in auto_mem_files:
-                                u_f.seek(0)
-                                f_bytes_m = u_f.read()
-                                ok_sec_f, sec_f_msg, safe_srv_fn = validate_uploaded_file_security(f_bytes_m, u_f.name, getattr(u_f, "type", ""))
-                                if not ok_sec_f:
-                                    st.error(sec_f_msg)
-                                    continue
-                                ext_low = u_f.name.split(".")[-1].lower()
-                                mime_default = (
-                                    "application/pdf"
-                                    if ext_low == "pdf"
-                                    else (
-                                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                                        if ext_low == "xlsx"
-                                        else ("text/csv" if ext_low == "csv" else "image/jpeg")
-                                    )
-                                )
-                                batch_payload.append({
-                                    "bytes": f_bytes_m,
-                                    "name": u_f.name,
-                                    "type": u_f.type or mime_default
-                                })
-                            st.session_state["_pending_raw_upload_files"] = batch_payload
-                            ext_members = extract_members_from_uploaded_files_batch(
-                                batch_payload, def_p_auto, "gemini-3.8-flash"
-                            )
-                            st.session_state["_last_processed_upload_sig"] = cur_file_sig
-
-                            if auto_save_on_drop or manual_reprocess_clicked:
-                                upload_notices: Any = []
-                                for b_item in batch_payload:
-                                    up_link, up_msg = upload_member_image_to_parish_database_folder(
-                                        b_item["bytes"],
-                                        f"CTG_Form_{def_p_auto.replace(' ', '_')}_{b_item['name']}",
-                                        b_item["type"],
-                                        def_p_auto
-                                    )
-                                    if up_link:
-                                        uploaded_drive_links.append((b_item["name"], up_link))
-                                    elif up_msg:
-                                        upload_notices.append(up_msg)
-
-                                # Also upload the stitched Form Image (.jpg) if a PDF was uploaded so the actual Image is in Google Drive!
-                                if st.session_state.get("extracted_pdf_page_previews") and any(b["name"].lower().endswith(".pdf") for b in batch_payload):
-                                    stitched_jpg = build_stitched_family_form_jpeg_bytes(st.session_state["extracted_pdf_page_previews"])
-                                    if stitched_jpg:
-                                        base_pdf_nm = os.path.splitext(batch_payload[0]["name"])[0]
-                                        img_fn_drive = f"CTG_Form_Image_{def_p_auto.replace(' ', '_')}_{base_pdf_nm}.jpg"
-                                        img_link, _ = upload_member_image_to_parish_database_folder(
-                                            stitched_jpg, img_fn_drive, "image/jpeg", def_p_auto
-                                        )
-                                        if img_link:
-                                            uploaded_drive_links.append((f"{base_pdf_nm}.jpg (Form Image)", img_link))
-
-                                st.session_state["_last_uploaded_drive_links"] = uploaded_drive_links
-                                if upload_notices and not uploaded_drive_links:
-                                    st.session_state["_last_upload_folder_error"] = upload_notices[0]
-                                else:
-                                    st.session_state.pop("_last_upload_folder_error", None)
-
-                            target_p = def_p_auto if def_p_auto in get_allowed_parishes_for_current_user() else st.session_state.assigned_parish
-                            if not ext_members:
-                                gem_err = st.session_state.get("_last_gemini_extraction_error") or "Walang nabasang miyembro mula sa Gemini Vision API."
-                                st.session_state["_last_auto_save_banner"] = (
-                                    False,
-                                    f"❌ **Gemini AI Extraction Error:** `{gem_err}` — Pakisuri ang iyong `GEMINI_API_KEY` sa Streamlit Secrets / App Settings o pindutin ang **'🔍 Basahin Muli ang File/Image'**."
-                                )
-                            else:
-                                ext_members = _auto_clean_and_complete_family_records(ext_members, target_p, auto_mem_files[0].name)
-                                for em_it in ext_members:
-                                    em_it["Parish"] = target_p
-                                    if not _clean_cell_str(em_it.get("Family ID", "")) and target_p != "HONGKONG PARISH":
-                                        em_it["Family ID"] = next_avail_fid
-                                    if not _clean_cell_str(em_it.get("House / Street / Purok", "")) and _clean_cell_str(em_it.get("Barangay", "")):
-                                        em_it["House / Street / Purok"] = _clean_cell_str(em_it.get("Barangay", ""))
-                                st.session_state["extracted_members_batch"] = ext_members
-                                st.session_state["staged_upload_df"] = pd.DataFrame(ext_members)
-                                st.session_state["add_form_refresh_counter"] = st.session_state.get("add_form_refresh_counter", 0) + 1
-
-                                # Automatically generate CTG_Family_Form_{PARISH}_{FID}_{HOF}.xlsx upon image upload and upload to Parish Drive subfolder!
-                                try:
-                                    auto_fam_xlsx_b = build_populated_family_info_form_excel_bytes(ext_members)
-                                    auto_fid_s = _clean_cell_str(ext_members[0].get("Family ID", next_avail_fid)) or next_avail_fid
-                                    auto_hof_s = _clean_cell_str(ext_members[0].get("Head of Family", "") or ext_members[0].get("Full Name", "Family")) or "Family"
-                                    safe_auto_hof = re.sub(r"[^A-Za-z0-9_-]+", "_", auto_hof_s).strip("_") or "Family"
-                                    auto_xlsx_fn = f"CTG_Family_Form_{target_p.replace(' ', '_')}_{auto_fid_s}_{safe_auto_hof}.xlsx"
-                                    st.session_state["_last_generated_family_form_xlsx"] = (auto_xlsx_fn, auto_fam_xlsx_b)
-                                    if auto_save_on_drop or manual_reprocess_clicked:
-                                        x_auto_lnk, _ = upload_member_image_to_parish_database_folder(
-                                            auto_fam_xlsx_b,
-                                            auto_xlsx_fn,
-                                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                            target_p,
-                                        )
-                                        if x_auto_lnk:
-                                            cur_up_lnks = list(st.session_state.get("_last_uploaded_drive_links") or [])
-                                            cur_up_lnks = [(n, u) for (n, u) in cur_up_lnks if n != auto_xlsx_fn]
-                                            cur_up_lnks.append((auto_xlsx_fn, x_auto_lnk))
-                                            st.session_state["_last_uploaded_drive_links"] = cur_up_lnks
-                                except Exception:
-                                    pass
-                                record_security_audit_event(
-                                    "FILE_EXTRACTED",
-                                    f"IDP extracted {len(ext_members)} member record(s) from '{auto_mem_files[0].name}' for '{target_p}' (Head: '{ext_members[0].get('Head of Family', '')}')",
-                                    "INFO",
-                                    target_parish=target_p
-                                )
-                                _tier_lbl = st.session_state.get("_last_extraction_tier_used", "3-Tier Hybrid Extractor")
-                                st.session_state["_last_auto_save_banner"] = (
-                                    True,
-                                    f"✅ **Nabasa ang {len(ext_members)} Miyembro (`{_tier_lbl}`) at nailagay sa App (Step 3 Editor sa ibaba) para sa {target_p}!** "
-                                    f"Hindi pa ito naka-encode sa `CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx`. I-check o i-edit muna ang lahat ng fields sa Step 3, pagkatapos ay pindutin ang **'💾 Confirm & I-save / I-update sa Google Drive'** upang awtomatikong maipasok ang tamang datos sa Master Excel."
-                                )
-
-                    if st.session_state.get("_last_uploaded_drive_links"):
-                        if st.session_state.get("user_role") == "Master Admin":
-                            links_md = " • ".join(f"[📁 {fn_l}]({url_l})" for fn_l, url_l in st.session_state["_last_uploaded_drive_links"])
-                        else:
-                            links_md = " • ".join(f"📁 `{fn_l}`" for fn_l, _ in st.session_state["_last_uploaded_drive_links"])
-                        st.info(f"☁️ **Na-upload na ang Form Image & File (`CTG MEMBERS DATABASE ALL PARISH → {def_p_auto}`):** {links_md}")
-                    elif st.session_state.get("_last_upload_folder_error"):
-                        st.warning(f"⚠️ **Google Drive Folder Upload:** {st.session_state['_last_upload_folder_error']}")
-                    if st.session_state.get("_last_auto_save_banner"):
-                        ok_b, txt_b = st.session_state["_last_auto_save_banner"]
-                        if ok_b:
-                            st.success(txt_b)
-                        else:
-                            st.error(txt_b)
-                else:
-                    # No file currently selected in Paraan 1: clear any leftover data from a previous upload so only the next newly uploaded file is processed!
-                    if st.session_state.get("_last_processed_upload_sig"):
-                        st.session_state.pop("_last_processed_upload_sig", None)
-                        st.session_state.pop("extracted_members_batch", None)
-                        st.session_state.pop("extracted_pdf_page_previews", None)
-                        st.session_state.pop("_last_auto_save_banner", None)
-                        st.session_state.pop("_last_uploaded_drive_links", None)
-                        st.session_state.pop("_last_upload_folder_error", None)
-
-        elif entry_mode_choice.startswith("✍️ Paraan 2"):
-            with st.container(border=True):
-                st.markdown(f"#### ✍️ Step 1: Mag-encode ng Bagong Pamilya o Miyembro sa **{def_p_auto}**")
-                st.caption("Pindutin ang button sa ibaba upang magbukas ng malinis na Household & Family Members Table kung saan maaari kang mag-type nang direkta.")
-                mc_b1, mc_b2 = st.columns([1.4, 1.6])
-                with mc_b1:
-                    init_rows_cnt = 1 if is_hk_add_mode else st.number_input("Ilang miyembro ng pamilya ang ie-encode? (Default: 10 Rows gaya ng sa Form):", min_value=1, max_value=20, value=10, step=1, key="manual_init_rows_cnt")
-                with mc_b2:
-                    st.write("")
-                    if st.button(f"➕ Buksan ang Blank Family Table ({init_rows_cnt} Rows → {next_avail_fid})", type="primary", use_container_width=True, key="btn_init_blank_manual_family"):
-                        def_brgy_m = "" if is_hk_add_mode else def_p_auto.replace("PARISH", "").strip().title()
-                        def_city_m = "Hong Kong" if is_hk_add_mode else ("San Gabriel" if any(k in def_p_auto for k in ["LIPAY", "POBLACION", "MALANAS", "DUPLAS"]) else "")
-                        def_prov_m = "Hong Kong SAR" if is_hk_add_mode else ("La Union" if any(k in def_p_auto for k in ["LIPAY", "POBLACION", "MALANAS", "DUPLAS", "CABA"]) else "")
-                        def_zip_m = infer_philippine_postal_zip_code(def_p_auto)
-                        def_addr_m = ", ".join([x for x in [def_brgy_m, def_city_m, def_prov_m] if x])
-                        blank_batch: Any = []
-                        for r_i in range(1, int(init_rows_cnt) + 1):
-                            blank_batch.append({
-                                "Parish": def_p_auto,
-                                "Family ID": next_avail_fid,
-                                "Area/Zone": "",
-                                "Cell Group": "",
-                                "Head of Family": "",
-                                "No.": str(r_i),
-                                "Full Name": "",
-                                "Relationship": "HEAD OF FAMILY" if r_i == 1 else ("WIFE" if r_i == 2 else "SON"),
-                                "Sex": "FEMALE" if (is_hk_add_mode or r_i == 2) else "MALE",
-                                "Birthdate": "",
-                                "Age": "",
-                                "Category": "ADULT" if r_i <= 2 else "KID",
-                                "Civil Status": "MARRIED" if r_i <= 2 else "SINGLE",
-                                "Student/Working": "WORKING" if r_i <= 2 else "STUDENT",
-                                "Contact No.": "",
-                                "Church Member": "YES",
-                                "Status": "ACTIVE",
-                                "Baptized": "YES",
-                                "Baptism Date": "",
-                                "House / Street / Purok": def_addr_m,
-                                "Barangay": def_brgy_m,
-                                "City/Municipality": def_city_m,
-                                "Province / Area": def_prov_m,
-                                "ZIP Code": def_zip_m,
-                                "Current Address (If living separately)": def_addr_m,
-                                "Work Type": "",
-                                "Day Off": "",
-                                "Emergency Contact Name": "",
-                                "Emergency Relationship": "",
-                                "Emergency Contact Number": "",
-                                "Remarks": f"Added: {get_philippine_now().strftime('%Y-%m-%d')}",
-                            })
-                        st.session_state["extracted_members_batch"] = blank_batch
-                        st.session_state.pop("extracted_pdf_page_previews", None)
-                        st.session_state.pop("_last_auto_save_banner", None)
-                        st.session_state["add_form_refresh_counter"] = st.session_state.get("add_form_refresh_counter", 0) + 1
-                        st.rerun()
-
-        elif entry_mode_choice.startswith("📂 Paraan 3"):
-            with st.container(border=True):
-                st.markdown(f"#### 📂 Step 1: Pumili ng Naka-save nang Pamilya sa **{def_p_auto}** para I-review o I-edit")
-                if parish_cur_df.empty:
-                    st.info(f"Wala pang naka-save na pamilya sa {def_p_auto}.")
-                else:
-                    fam_choices: Any = []
-                    fam_lookup_dict: Any = {}
-                    for fid_v, grp_f in parish_cur_df.groupby("Family ID", sort=True):
-                        fid_s = str(fid_v).strip()
-                        if not fid_s:
-                            continue
-                        hof_s = str(grp_f.iloc[0].get("Head of Family", "") or grp_f.iloc[0].get("Full Name", "")).strip()
-                        lbl_f = f"{fid_s} — {hof_s} ({len(grp_f)} miyembro)"
-                        fam_choices.append(lbl_f)
-                        fam_lookup_dict[lbl_f] = fid_s
-                    ld_c1, ld_c2, ld_c3 = st.columns([1.8, 1.1, 1.1])
-                    with ld_c1:
-                        sel_existing_fam_lbl = st.selectbox("Piliin ang Family ID na gustong i-edit o burahin:", fam_choices, key="sel_existing_fam_to_load")
-                    with ld_c2:
-                        st.write("")
-                        if st.button("✏️ I-load at I-edit sa Ibaba", type="primary", use_container_width=True, key="btn_load_existing_fam_to_editor"):
-                            target_fid_load = fam_lookup_dict.get(sel_existing_fam_lbl, "")
-                            loaded_rows = parish_cur_df[parish_cur_df["Family ID"].astype(str).str.strip() == target_fid_load].to_dict(orient="records")
-                            if loaded_rows:
-                                st.session_state["extracted_members_batch"] = loaded_rows
-                                st.session_state.pop("extracted_pdf_page_previews", None)
-                                st.session_state.pop("_last_auto_save_banner", None)
-                                st.session_state["add_form_refresh_counter"] = st.session_state.get("add_form_refresh_counter", 0) + 1
-                                st.rerun()
-                    with ld_c3:
-                        st.write("")
-                        if (not is_current_user_read_only_viewer()) and st.button("🗑️ Burahin ang Pamilyang Ito (Para Ulitin)", use_container_width=True, key="btn_delete_existing_fam_paraan3"):
-                            target_fid_del = fam_lookup_dict.get(sel_existing_fam_lbl, "")
-                            if target_fid_del:
-                                with st.spinner(f"Binubura ang {target_fid_del} mula sa HEAD OF FAMILY MASTER at {def_p_auto}..."):
-                                    ok_del, msg_del = delete_family_or_parish_records_from_excel_and_sync(
-                                        ACTIVE_SPREADSHEET_URL, def_p_auto, family_id=target_fid_del
-                                    )
-                                    st.session_state.pop("extracted_members_batch", None)
-                                    st.cache_data.clear()
-                                    master_members_df, excel_filename = load_complete_parish_members(ACTIVE_SPREADSHEET_URL)
-                                    if ok_del:
-                                        st.success(f"✅ {msg_del}")
-                                    else:
-                                        st.warning(msg_del)
-                                    st.rerun()
-
-        # =================================================================
-        # STEP 2: VISUAL FORM PAGE VIEWER (EXPANDED BY DEFAULT WHEN IMAGES EXIST)
-        # =================================================================
-        if st.session_state.get("extracted_pdf_page_previews"):
-            pdf_prevs = st.session_state["extracted_pdf_page_previews"]
-            with st.container(border=True):
-                st.markdown(f"##### 📄 Step 2: Tingnan ang Naka-upload na Registration Form Images ({len(pdf_prevs)} Pahina — Sundan Habang Nag-e-edit sa Step 3 sa Ibaba)")
-                rot_c1, rot_c2, rot_c3 = st.columns([1.2, 1.2, 1.6])
-                with rot_c1:
-                    if st.button("🔄 I-rotate Lahat ng Pahina (180° Baligtarin)", use_container_width=True, key="btn_rot180_form_imgs"):
-                        for pp_it in pdf_prevs:
-                            try:
-                                im_r = Image.open(io.BytesIO(pp_it["bytes"])).rotate(180, expand=True)
-                                ob_r = io.BytesIO()
-                                im_r.save(ob_r, format="JPEG", quality=88)
-                                pp_it["bytes"] = ob_r.getvalue()
-                            except Exception:
-                                pass
-                        st.rerun()
-                with rot_c2:
-                    if st.button("⤵️ I-rotate Lahat ng Pahina (90° Pakanan)", use_container_width=True, key="btn_rot90_form_imgs"):
-                        for pp_it in pdf_prevs:
-                            try:
-                                im_r = Image.open(io.BytesIO(pp_it["bytes"])).rotate(270, expand=True)
-                                ob_r = io.BytesIO()
-                                im_r.save(ob_r, format="JPEG", quality=88)
-                                pp_it["bytes"] = ob_r.getvalue()
-                            except Exception:
-                                pass
-                        st.rerun()
-                with rot_c3:
-                    st.caption("💡 Awtomatikong inaayos ng app ang mga baligtad na scan, o pindutin ang Rotate button sa kaliwa.")
-                p_cols = st.columns(min(4, max(1, len(pdf_prevs))))
-                for idx_pp, pp_it in enumerate(pdf_prevs):
-                    with p_cols[idx_pp % len(p_cols)]:
-                        try:
-                            st.image(pp_it["bytes"], caption=pp_it["caption"], use_container_width=True)
-                        except Exception:
-                            st.caption(f"📄 {pp_it.get('caption', 'Page Preview')}")
-                zoom_opts = ["(Lahat ng Pahina sa Itaas — Pumili Dito Kung Gustong Palakihin ang Isang Pahina)"] + [
-                    f"🔍 Page {i_z + 1}: {p_z['caption']}" for i_z, p_z in enumerate(pdf_prevs)
-                ]
-                sel_zoom_page = st.selectbox(
-                    "🔍 Palakihin ang Pahina ng Form para Mas Malinaw Basahin Habang Nag-e-edit sa Ibaba:",
-                    zoom_opts,
-                    index=0,
-                    key="pdf_page_zoom_selector_box"
-                )
-                if sel_zoom_page != zoom_opts[0]:
-                    z_idx = zoom_opts.index(sel_zoom_page) - 1
-                    if 0 <= z_idx < len(pdf_prevs):
-                        try:
-                            st.image(pdf_prevs[z_idx]["bytes"], caption=f"Full-Size View: {pdf_prevs[z_idx]['caption']}", use_container_width=True)
-                        except Exception:
-                            st.caption(f"📄 Full-Size View: {pdf_prevs[z_idx].get('caption', 'Page Preview')}")
-
-
-        # =================================================================
-        # STEP 3: UNIFIED SINGLE HOUSEHOLD & FAMILY MEMBERS EDITOR (ALWAYS READY WITH 10-ROW III. FAMILY MEMBERS TABLE & 29-COL FULL VIEW)
-        # =================================================================
-        if not st.session_state.get("extracted_members_batch"):
-            _def_brgy_init = "" if is_hk_add_mode else def_p_auto.replace("PARISH", "").strip().title()
-            _def_city_init = "Hong Kong" if is_hk_add_mode else ("San Gabriel" if any(k in def_p_auto for k in ["LIPAY", "POBLACION", "MALANAS", "DUPLAS"]) else "")
-            _def_prov_init = "Hong Kong SAR" if is_hk_add_mode else ("La Union" if any(k in def_p_auto for k in ["LIPAY", "POBLACION", "MALANAS", "DUPLAS", "CABA"]) else "")
-            _def_zip_init = infer_philippine_postal_zip_code(def_p_auto)
-            _def_addr_init = ", ".join([x for x in [_def_brgy_init, _def_city_init, _def_prov_init] if x])
-            _default_10_rows: Any = []
-            for _ri in range(1, (2 if is_hk_add_mode else 11)):
-                _default_10_rows.append({
-                    "Parish": def_p_auto,
-                    "Family ID": next_avail_fid,
-                    "Area/Zone": "",
-                    "Cell Group": "",
-                    "Head of Family": "",
-                    "No.": str(_ri),
-                    "Full Name": "",
-                    "Relationship": "HEAD OF FAMILY" if _ri == 1 else "",
-                    "Sex": "",
-                    "Birthdate": "",
-                    "Age": "",
-                    "Category": "",
-                    "Civil Status": "",
-                    "Student/Working": "",
-                    "Contact No.": "",
-                    "Church Member": "YES",
-                    "Status": "ACTIVE",
-                    "Baptized": "YES",
-                    "Baptism Date": "",
-                    "House / Street / Purok": _def_addr_init,
-                    "Barangay": _def_brgy_init,
-                    "City/Municipality": _def_city_init,
-                    "Province / Area": _def_prov_init,
-                    "ZIP Code": _def_zip_init,
-                    "Current Address (If living separately)": _def_addr_init,
-                    "Work Type": "",
-                    "Day Off": "",
-                    "Emergency Contact Name": "",
-                    "Emergency Relationship": "",
-                    "Emergency Contact Number": "",
-                    "Remarks": "",
-                })
-            st.session_state["extracted_members_batch"] = _default_10_rows
-
-        if st.session_state.get("extracted_members_batch"):
-            ext_batch_cur = st.session_state["extracted_members_batch"]
-            # Strictly display only the members extracted from the current active upload or selected family (never overwrite with old cached families)
-            first_rec_meta = ext_batch_cur[0]
-            pv_rev_k = st.session_state.get("add_form_refresh_counter", 0)
-
-            with st.container(border=True):
-                st.markdown("#### 📋 Step 3: Unified Household Info & Family Members Editor (Review, Auto-Fix & Save to Google Drive)")
-                st.caption(
-                    "Nasa iisang lugar na ang lahat ng fields mula sa **Section I (Parish Info)**, **Section II (Household Info)**, **Section III (Family Members Table)**, "
-                    "**Section V (Emergency Contact)**, at **Section VI (Remarks)**. Maaari kang mag-edit o magdagdag ng row (`+`) sa table bago pindutin ang **💾 Confirm & Save / I-update sa Google Drive**."
-                )
-
-                # Live Data Completeness Audit Badge
-                _init_zip_meta = _clean_cell_str(first_rec_meta.get("ZIP Code", "")) or infer_philippine_postal_zip_code(
-                    parish=str(first_rec_meta.get("Parish", def_p_auto)),
-                    city=str(first_rec_meta.get("City/Municipality", "")),
-                    barangay=str(first_rec_meta.get("Barangay", "")),
-                    province=str(first_rec_meta.get("Province / Area", ""))
-                )
-                missing_notes: Any = []
-                if not _clean_cell_str(first_rec_meta.get("Head of Family", first_rec_meta.get("Full Name", ""))):
-                    missing_notes.append("Head of Family")
-                if not _clean_cell_str(first_rec_meta.get("Area/Zone", "")) and not is_hk_add_mode:
-                    missing_notes.append("Area/Zone")
-                if not _clean_cell_str(first_rec_meta.get("Contact No.", "")):
-                    missing_notes.append("Household Mobile No.")
-                if not _init_zip_meta and not is_hk_add_mode:
-                    missing_notes.append("ZIP Code")
-                if not _clean_cell_str(first_rec_meta.get("Emergency Contact Name", "")) and not is_hk_add_mode:
-                    missing_notes.append("Emergency Contact Name")
-                named_members_cnt = sum(1 for m_x in ext_batch_cur if _clean_cell_str(m_x.get("Full Name", "")))
-                if named_members_cnt == 0:
-                    missing_notes.append("Walang nakalistang Full Name sa III. Family Members Table")
-
-                if not missing_notes:
-                    st.success(f"✅ **Data Validation Check: Kumpleto ang Household Info (kasama ang ZIP Code) at {named_members_cnt} Miyembro sa Family Members Table!**")
-                else:
-                    st.warning(f"ℹ️ **Data Completeness Check ({named_members_cnt} Miyembro):** Pakisuri o punan ang: `{', '.join(missing_notes)}` (o pindutin ang **✨ Auto-Ayusin & Kumpletuhin ang Fields** sa ibaba).")
-
-                pv_h1, pv_h2, pv_h3, pv_h4 = st.columns(4)
-                with pv_h1:
-                    pv_parish = st.selectbox(
-                        "I. Parish:",
-                        allowed_parishes_add,
-                        index=allowed_parishes_add.index(first_rec_meta.get("Parish")) if first_rec_meta.get("Parish") in allowed_parishes_add else 0,
-                        disabled=(not can_switch_add_parish),
-                        key=f"pv_meta_parish_{pv_rev_k}"
-                    )
-                    pv_area = st.text_input("Area/Zone:", value=str(first_rec_meta.get("Area/Zone", "")), placeholder="Hal. 2 o Zone 1", key=f"pv_meta_area_{pv_rev_k}")
-                    pv_cell = st.text_input("Cell Group:", value=str(first_rec_meta.get("Cell Group", "")), placeholder="Optional", key=f"pv_meta_cell_{pv_rev_k}")
-                with pv_h2:
-                    locked_fid_val = str(first_rec_meta.get("Family ID", "")).strip()
-                    if not locked_fid_val:
-                        locked_fid_val = generate_next_family_id_for_parish(pv_parish, master_members_df)
-                    pv_fid = st.text_input(
-                        "II. Family ID / Record ID (Locked):",
-                        value=locked_fid_val,
-                        key=f"pv_meta_fid_{pv_rev_k}"
-                    )
-                    pv_hof = st.text_input("Head of Family:", value=str(first_rec_meta.get("Head of Family", first_rec_meta.get("Full Name", ""))), key=f"pv_meta_hof_{pv_rev_k}")
-                    pv_mob = st.text_input("Household Mobile No.:", value=str(first_rec_meta.get("Contact No.", "")), placeholder="09XXXXXXXXX", key=f"pv_meta_mob_{pv_rev_k}")
-                with pv_h3:
-                    pv_house = st.text_input("Complete Address (Street/Purok):", value=str(first_rec_meta.get("House / Street / Purok", "")), key=f"pv_meta_house_{pv_rev_k}")
-                    pv_brgy = st.text_input("Barangay:", value=str(first_rec_meta.get("Barangay", "")), key=f"pv_meta_brgy_{pv_rev_k}")
-                    pv_city = st.text_input("City/Municipality:", value=str(first_rec_meta.get("City/Municipality", "")), key=f"pv_meta_city_{pv_rev_k}")
-                with pv_h4:
-                    pv_prov_c, pv_zip_c = st.columns([1.35, 0.85])
-                    with pv_prov_c:
-                        pv_prov = st.text_input("Province / Area:", value=str(first_rec_meta.get("Province / Area", "")), key=f"pv_meta_prov_{pv_rev_k}")
-                    with pv_zip_c:
-                        pv_zip = st.text_input("ZIP Code:", value=_init_zip_meta, placeholder="Hal. 2513", key=f"pv_meta_zip_{pv_rev_k}")
-                    pv_em_name = st.text_input("V. Emergency Contact Name:", value=str(first_rec_meta.get("Emergency Contact Name", "")), key=f"pv_meta_em_n_{pv_rev_k}")
-                    em_rel_cur = str(first_rec_meta.get("Emergency Relationship", "")).strip()
-                    em_num_cur = str(first_rec_meta.get("Emergency Contact Number", "")).strip()
-                    pv_em_num = st.text_input(
-                        "Emergency Contact No. & Rel.:",
-                        value=f"{em_num_cur} ({em_rel_cur})".strip(" ()") if em_rel_cur else em_num_cur,
-                        placeholder="09XXXXXXXXX (Wife / Daughter)",
-                        key=f"pv_meta_em_c_{pv_rev_k}"
-                    )
-
-                rem_c1, rem_c2 = st.columns([2.2, 1.1])
-                with rem_c1:
-                    pv_rem = st.text_input("VI. Household Remarks / Certification Note:", value=str(first_rec_meta.get("Remarks", "")), key=f"pv_meta_rem_{pv_rev_k}")
-                with rem_c2:
-                    pv_photo = st.file_uploader("📸 Optional Member/Family Photo (I-save sa Drive):", type=["jpg", "jpeg", "png"], key=f"pv_meta_photo_{pv_rev_k}")
-
-                st.markdown("##### 👨‍👩‍👧‍👦 III. Family Members Table (Pindutin ang Cell para Mag-edit o Pindutin ang `+` sa Ibaba ng Table para Magdagdag ng Miyembro)")
-                preview_cols = [
-                    "No.", "Full Name", "Relationship", "Sex", "Birthdate", "Age",
-                    "Category", "Civil Status", "Student/Working", "Contact No.",
-                    "Church Member", "Status", "Baptized", "Baptism Date",
-                    "Current Address (If living separately)"
-                ]
-                if pv_parish == "HONGKONG PARISH":
-                    preview_cols.extend(["Work Type", "Day Off"])
-
-                df_preview_in = pd.DataFrame([
-                    {c_k: str(m_r.get(c_k, "")) for c_k in preview_cols}
-                    for m_r in ext_batch_cur
-                ])
-
-                rel_valid_opts = [
-                    "", "HEAD OF FAMILY", "HUSBAND", "WIFE", "SON", "DAUGHTER",
-                    "SON IN LAW", "DAUGHTER IN LAW",
-                    "FATHER", "MOTHER", "BROTHER", "SISTER", "GRANDFATHER",
-                    "GRANDMOTHER", "GRANDSON", "GRANDDAUGHTER", "RELATIVE", "OTHER", "DEPENDENT"
-                ]
-                cat_valid_opts = ["", "ADULT", "SENIOR CITIZEN"] if pv_parish == "HONGKONG PARISH" else ["", "ADULT", "YOUTH", "KID", "SENIOR CITIZEN"]
-                sw_valid_opts = [
-                    "", "WORKING", "STUDENT", "NONE", "OFW - WORKING", "DOMESTIC HELPER",
-                    "CAREGIVER", "DRIVER", "F&B / HOSPITALITY", "OFFICE / PROFESSIONAL",
-                    "PRIEST", "Church Staff", "Farmer", "Housekeeper"
-                ]
-
-                col_cfg_editor = {
-                    "No.": st.column_config.TextColumn("No.", width="small"),
-                    "Full Name": st.column_config.TextColumn("Full Name (Kumpletong Pangalan)", width="medium"),
-                    "Relationship": st.column_config.SelectboxColumn("Relationship", options=rel_valid_opts, width="medium"),
-                    "Sex": st.column_config.SelectboxColumn("Sex", options=["", "MALE", "FEMALE"], width="small"),
-                    "Birthdate": st.column_config.TextColumn("Birthdate (YYYY-MM-DD)", width="small"),
-                    "Age": st.column_config.TextColumn("Age", width="small"),
-                    "Category": st.column_config.SelectboxColumn("Category", options=cat_valid_opts, width="small"),
-                    "Civil Status": st.column_config.SelectboxColumn("Civil Status", options=["", "MARRIED", "SINGLE", "WIDOWED", "SEPARATED"], width="small"),
-                    "Student/Working": st.column_config.SelectboxColumn("Student/Working", options=sw_valid_opts, width="medium"),
-                    "Contact No.": st.column_config.TextColumn("Contact No.", width="medium"),
-                    "Church Member": st.column_config.SelectboxColumn("Church Member", options=["YES", "NO"], width="small"),
-                    "Status": st.column_config.SelectboxColumn("Status", options=ALL_PARISH_ACTIVE_STATUS_OPTIONS, width="medium"),
-                    "Baptized": st.column_config.SelectboxColumn("Baptized", options=["YES", "NO"], width="small"),
-                    "Baptism Date": st.column_config.TextColumn("Baptism Date", width="small"),
-                    "Current Address (If living separately)": st.column_config.TextColumn("Current Address", width="large"),
-                }
-
-                edited_preview_df = st.data_editor(
-                    df_preview_in,
-                    column_config=col_cfg_editor,
-                    num_rows="dynamic",
-                    use_container_width=True,
-                    hide_index=True,
-                    key=f"extracted_members_preview_data_editor_{pv_rev_k}"
-                )
-
-                # Build the authoritative, live-synced 29-Column Master Upload payload directly from the user's edits
-                _em_num_29 = _normalize_phone_sim_number(pv_em_num.split("(")[0].strip()) or pv_em_num.split("(")[0].strip()
-                _em_rel_29 = pv_em_num.split("(")[1].rstrip(")").strip() if "(" in pv_em_num else str(first_rec_meta.get("Emergency Relationship", ""))
-                _full_addr_29 = ", ".join([x for x in [pv_house, pv_brgy, pv_city, pv_prov] if x.strip() and x.strip().upper() not in pv_house.strip().upper()])
-                if pv_house.strip():
-                    _full_addr_29 = pv_house.strip() if not _full_addr_29 else f"{pv_house.strip()}, {_full_addr_29}"
-
-                # Sync Head of Family name if the user edited the HEAD OF FAMILY row (or Row 1) inside III. Family Members Table
-                _table_hof_candidate: Any = ""
-                for _, _rh in edited_preview_df.iterrows():
-                    _r_fn_h = _clean_cell_str(_rh.get("Full Name", ""))
-                    _r_rel_h = _clean_cell_str(_rh.get("Relationship", "")).upper()
-                    if _r_fn_h and (_r_rel_h == "HEAD OF FAMILY" or not _table_hof_candidate):
-                        _table_hof_candidate = _r_fn_h
-                        if _r_rel_h == "HEAD OF FAMILY":
-                            break
-                _orig_hof_meta = _clean_cell_str(first_rec_meta.get("Head of Family", first_rec_meta.get("Full Name", "")))
-                if _table_hof_candidate and pv_hof.strip() == _orig_hof_meta and _table_hof_candidate != _orig_hof_meta:
-                    _resolved_hof_29 = _table_hof_candidate
-                else:
-                    _resolved_hof_29 = pv_hof.strip() or _table_hof_candidate
-
-                _rows_29: Any = []
-                for _i29, _r29 in edited_preview_df.iterrows():
-                    _fn29 = _clean_cell_str(_r29.get("Full Name", ""))
-                    if not _fn29:
-                        continue
-                    _orig_row_in = df_preview_in.iloc[_i29].to_dict() if _i29 < len(df_preview_in) else {}
-                    _raw_ag29 = _clean_cell_str(_r29.get("Age", ""))
-                    _raw_bd29 = _clean_cell_str(_r29.get("Birthdate", ""))
-                    _bd29 = _normalize_handwritten_date_to_iso(_raw_bd29, age_hint=_raw_ag29) if _raw_bd29 else ""
-                    _bd_changed = (_raw_bd29 != _clean_cell_str(_orig_row_in.get("Birthdate", "")))
-                    _ag_changed = (_raw_ag29 != _clean_cell_str(_orig_row_in.get("Age", "")))
-                    if _ag_changed and _raw_ag29:
-                        _ag29 = _raw_ag29
-                    elif _bd29:
-                        _ag29 = compute_age_from_birthdate(_bd29) or _raw_ag29
-                    else:
-                        _ag29 = _raw_ag29
-
-                    _raw_ct29 = _clean_cell_str(_r29.get("Category", "")).upper()
-                    if _raw_ct29 in ("KIDS", "K"):
-                        _raw_ct29 = "KID"
-                    elif _raw_ct29 in ("SC", "SENIOR", "SENIORS"):
-                        _raw_ct29 = "SENIOR CITIZEN"
-                    _orig_ct_in = _clean_cell_str(_orig_row_in.get("Category", "")).upper()
-                    _ct_changed = (_raw_ct29 != _orig_ct_in)
-                    # Always respect the user's selected Category in III. Family Members Table;
-                    # only auto-compute Category from Age if Category was NOT manually changed AND (Birthdate/Age changed or Category is empty)
-                    if _ct_changed and _raw_ct29:
-                        _ct29 = _raw_ct29
-                    elif (_bd_changed or _ag_changed) and not _ct_changed and _ag29 and str(_ag29).isdigit():
-                        _ct29 = compute_category_from_age(_ag29) or _raw_ct29
-                    elif _raw_ct29:
-                        _ct29 = _raw_ct29
-                    elif _ag29 and str(_ag29).isdigit():
-                        _ct29 = compute_category_from_age(_ag29)
-                    else:
-                        _ct29 = "ADULT"
-
-                    _rel29 = "HEAD OF FAMILY" if pv_parish == "HONGKONG PARISH" else (_clean_cell_str(_r29.get("Relationship", "")) or ("HEAD OF FAMILY" if len(_rows_29) == 0 else "DEPENDENT"))
-                    _sex29 = _clean_cell_str(_r29.get("Sex", "")).upper()
-                    if not _sex29:
-                        _sex29 = "FEMALE" if _rel29 in ("WIFE", "DAUGHTER", "DAUGHTER IN LAW", "MOTHER", "SISTER", "GRANDMOTHER", "GRANDDAUGHTER") else "MALE"
-                    _civ29 = _clean_cell_str(_r29.get("Civil Status", "")).upper() or ("MARRIED" if _rel29 in ("WIFE", "HUSBAND") else "SINGLE")
-                    _raw_sw29 = _clean_cell_str(_r29.get("Student/Working", ""))
-                    if _raw_sw29.upper() in ("NONE", "N", "N/A", "NA"):
-                        _sw29 = "NONE"
-                    elif _raw_sw29:
-                        _sw29 = _raw_sw29
-                    else:
-                        _sw29 = "NONE" if _ct29 == "SENIOR CITIZEN" else ("STUDENT" if _ct29 in ("KID", "YOUTH") else "NONE")
-                    _con29 = _normalize_phone_sim_number(_clean_cell_str(_r29.get("Contact No.", ""))) or _clean_cell_str(_r29.get("Contact No.", "")) or (_normalize_phone_sim_number(pv_mob.strip()) if len(_rows_29) == 0 else "")
-                    _bapd29 = _normalize_handwritten_date_to_iso(_clean_cell_str(_r29.get("Baptism Date", ""))) if _clean_cell_str(_r29.get("Baptism Date", "")) else ""
-
-                    _rows_29.append({
-                        "Parish": pv_parish,
-                        "Family ID": pv_fid.strip() if pv_parish != "HONGKONG PARISH" else "",
-                        "Head of Family": _fn29 if pv_parish == "HONGKONG PARISH" else (_resolved_hof_29 or _fn29),
-                        "No.": str(len(_rows_29) + 1),
-                        "Full Name": _fn29,
-                        "Relationship": _rel29,
-                        "Sex": _sex29,
-                        "Birthdate": _bd29,
-                        "Age": _ag29,
-                        "Category": _ct29,
-                        "Civil Status": _civ29,
-                        "Student/Working": _sw29,
-                        "Contact No.": _con29,
-                        "Church Member": _clean_cell_str(_r29.get("Church Member", "YES")) or "YES",
-                        "Status": _clean_cell_str(_r29.get("Status", "ACTIVE")) or "ACTIVE",
-                        "Baptized": _clean_cell_str(_r29.get("Baptized", "YES")) or "YES",
-                        "Baptism Date": _bapd29,
-                        "Current Address (If living separately)": _clean_cell_str(_r29.get("Current Address (If living separately)", "")) or _full_addr_29,
-                        "Remarks": pv_rem.strip(),
-                        "Area/Zone": pv_area.strip(),
-                        "Cell Group": pv_cell.strip(),
-                        "House / Street / Purok": pv_house.strip() or _full_addr_29,
-                        "Barangay": pv_brgy.strip(),
-                        "City/Municipality": pv_city.strip(),
-                        "Province / Area": pv_prov.strip(),
-                        "ZIP Code": pv_zip.strip() or infer_philippine_postal_zip_code(pv_parish, pv_city, pv_brgy, pv_prov) or "2513",
-                        "Emergency Contact Name": pv_em_name.strip(),
-                        "Emergency Relationship": _em_rel_29,
-                        "Emergency Contact Number": _em_num_29,
-                        "Work Type": _clean_cell_str(_r29.get("Work Type", "")) if pv_parish == "HONGKONG PARISH" else "",
-                        "Day Off": _clean_cell_str(_r29.get("Day Off", "")) if pv_parish == "HONGKONG PARISH" else "",
+            elif ext == "pdf":
+                vision_capable_files.append(f_info)
+                pdf_pils = pdf_to_images(f_bytes, dpi=250)
+                for p_idx, p_im in enumerate(pdf_pils, 1):
+                    p_prev = p_im
+                    if max(p_prev.size) > 1000:
+                        _sc_p = 1000.0 / float(max(p_prev.size))
+                        p_prev = p_prev.resize((int(p_prev.width * _sc_p), int(p_prev.height * _sc_p)), Image.Resampling.BILINEAR)
+                    jb_prev = io.BytesIO()
+                    p_prev.save(jb_prev, format="JPEG", quality=78)
+                    pdf_page_preview_jpegs.append({
+                        "caption": f"{f_name} — Page {p_idx}/{len(pdf_pils)}",
+                        "bytes": jb_prev.getvalue()
                     })
 
+            else:
+                vision_capable_files.append(f_info)
+                try:
+                    pil_rgb = Image.open(io.BytesIO(f_bytes)).convert("RGB")
+                    jb_prev = io.BytesIO()
+                    pil_rgb.save(jb_prev, format="JPEG", quality=85)
+                    pdf_page_preview_jpegs.append({
+                        "caption": f"{f_name} — Form Image {len(pdf_page_preview_jpegs) + 1}",
+                        "bytes": jb_prev.getvalue()
+                    })
+                except Exception:
+                    pass
+
+        if pdf_page_preview_jpegs:
+            st.session_state["extracted_pdf_page_previews"] = pdf_page_preview_jpegs
+        else:
+            st.session_state.pop("extracted_pdf_page_previews", None)
+
+        if all_extracted_members and not vision_capable_files:
+            st.session_state["_last_extraction_tier_used"] = "Tier 1: Zero-AI Direct Excel/CSV Parser (openpyxl / pandas)"
+            st.session_state.pop("_last_gemini_extraction_error", None)
+
+        # TIER 2: Auto-Discovering Multi-Page 250-DPI Gemini Vision Extraction (via client.models.list())
+        if vision_capable_files:
+            extracted_json = process_uploaded_files(vision_capable_files)
+            step3_recs: Any = []
+            if extracted_json:
+                step3_recs = convert_family_form_extraction_to_step3_records(extracted_json, default_parish)
+                if step3_recs:
+                    all_extracted_members.extend(step3_recs)
+
+            # TIER 3: Offline / Non-AI Local Python OCR Fallback (RapidOCR / PaddleOCR / PyTesseract) if Tier 2 failed or quota exceeded
+            if not step3_recs:
+                tier3_imgs: Any = []
+                for vf in vision_capable_files:
+                    v_name = str(vf.get("name", "")).lower()
+                    v_bytes = vf.get("bytes", b"")
+                    if v_name.endswith(".pdf"):
+                        tier3_imgs.extend(pdf_to_images(v_bytes, dpi=250))
+                    elif v_name.endswith((".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tiff")):
+                        try:
+                            tier3_imgs.append(Image.open(io.BytesIO(v_bytes)).convert("RGB"))
+                        except Exception:
+                            pass
+                if tier3_imgs:
+                    tier3_recs = tier3_offline_local_ocr_extract_family(tier3_imgs, default_parish)
+                    if tier3_recs:
+                        all_extracted_members.extend(tier3_recs)
+                        st.session_state["_last_extraction_tier_used"] = "Tier 3: Offline Local Python OCR Fallback (RapidOCR / Spatial OCR)"
+
+        if all_extracted_members:
+            all_extracted_members = _auto_clean_and_complete_family_records(all_extracted_members, default_parish)
+            st.session_state["staged_upload_df"] = pd.DataFrame(all_extracted_members)
+        gc.collect()
+        return all_extracted_members
+
+    def extract_members_from_uploaded_image_or_file(file_bytes: bytes, filename: str, mime_type: str, default_parish: str, model_name: str = "gemini-3.8-flash") -> list[dict]:
+        return extract_members_from_uploaded_files_batch(
+            [{"bytes": file_bytes, "name": filename, "type": mime_type}],
+            default_parish=default_parish,
+            model_name=model_name
+        )
+
+    # =====================================================================
+    # 4. MAGDAGDAG NG MIYEMBRO & LITRATO (TWO-STEP EXCEL WORKFLOW + GEMINI OCR + BATCH UPLOAD)
+    # =====================================================================
+    if app_mode == "➕ Magdagdag ng Miyembro & Litrato":
+        render_breadcrumbs(["CTG Ministries Database", "2. Census & Member Directory", "PARISH CENSUS — FAMILY STATUS & REGISTRATION CENTER"])
+        if st.session_state.get("user_role") not in ("Master Admin", "Super Admin", "Diocese Admin", "Parish Leader", "Parish Leader Admin", "Encoder"):
+            st.error("🚫 Access Denied: Ang PARISH CENSUS — FAMILY STATUS & REGISTRATION CENTER ay para lamang sa mga awtorisadong Admin at Parish Leader Admin.")
+            st.stop()
+        render_title_with_logo(
+            "👨‍👩‍👧‍👦 PARISH CENSUS — FAMILY STATUS & REGISTRATION CENTER",
+            "Dedicated administrative page for Parish & Family Live Status, Google Drive Synchronization, and 4-Method Family/Member Registration."
+        )
+        allowed_parishes_add = get_allowed_parishes_for_current_user()
+        can_switch_add_parish = (st.session_state.user_role in ("Master Admin", "Diocese Admin"))
+
+        # =================================================================
+        # 👨‍👩‍👧‍👦 PARISH CENSUS — FAMILY STATUS & REGISTRATION CENTER (DIRECT OPEN PANEL — NO DROPDOWN)
+        # =================================================================
+        with st.container():
+            st.markdown("##### 📊 SECTION A — FAMILY AND PARISH STATUS")
+            top_p_col1, top_p_col2 = st.columns([1.2, 2.3])
+            with top_p_col1:
+                _def_add_idx = allowed_parishes_add.index(st.session_state.assigned_parish) if st.session_state.assigned_parish in allowed_parishes_add else 0
+                def_p_auto = st.selectbox(
+                    "🏛️ 1. Target na Parokya (RBAC Scoped):",
+                    allowed_parishes_add,
+                    index=_def_add_idx,
+                    disabled=(not can_switch_add_parish),
+                    key="auto_add_mem_parish"
+                )
+            is_hk_add_mode = (def_p_auto == "HONGKONG PARISH")
+            parish_cur_df = master_members_df[master_members_df["Parish"] == def_p_auto].copy() if not master_members_df.empty else pd.DataFrame()
+            cur_p_fams = parish_cur_df["Family ID"].replace("", pd.NA).dropna().nunique() if not parish_cur_df.empty else 0
+            cur_p_mems = len(parish_cur_df)
+            next_avail_fid = generate_next_family_id_for_parish(def_p_auto, master_members_df)
+            parish_folder_id_cur = CTG_MEMBERS_DB_PARISH_SUBFOLDER_IDS.get(def_p_auto, ALL_PARISH_DB_FOLDER_ID)
+            parish_folder_url_cur = f"https://drive.google.com/drive/folders/{parish_folder_id_cur}" if parish_folder_id_cur else ""
+            _add_drive_configured = is_census_drive_configured(ACTIVE_SPREADSHEET_URL)
+            _is_master_census_ui = (st.session_state.get("user_role") == "Master Admin" and st.session_state.get("login_role", "Master Admin") == "Master Admin")
+            _drive_links_badge = (
+                (
+                    f"📂 <a href='{parish_folder_url_cur}' target='_blank'>Parish Drive Folder</a> • "
+                    f"📗 <a href='{ACTIVE_SPREADSHEET_URL}' target='_blank'>Master Census Excel</a>"
+                    if _is_master_census_ui
+                    else "<span style='color:#4ADE80;font-weight:700;'>✅ Connected (App Preview Only)</span>"
+                )
+                if _add_drive_configured
+                else "<span style='color:#FBBF24;font-weight:700;'>⚠️ Google Drive file not yet configured.</span>"
+            )
+
+            with top_p_col2:
+                st.markdown(
+                    f"<div class='full-text-card' style='padding:10px 14px;margin-bottom:0;border-left:4px solid #D4A640;background:#142747;'>"
+                    f"<b>📊 {def_p_auto} Live Status:</b> <code>{cur_p_fams} Pamilya</code> • <code>{cur_p_mems} Miyembro</code><br>"
+                    f"🆔 <b>Currently Selected / Next Family ID:</b> <code>{next_avail_fid}</code> | <b>Google Drive Status:</b> {_drive_links_badge}"
+                    f"</div>",
+                    unsafe_allow_html=True
+                )
+
+            st.divider()
+            st.markdown("##### 🧭 SECTION B — Piliin ang Paraan ng Pagpasok ng Miyembro / Pamilya")
+            entry_mode_choice = st.radio(
+                "Piliin ang Paraan ng Pagpasok ng Miyembro / Pamilya:",
+                [
+                    "📤 Paraan 1: Mag-upload ng Form (PDF / Image / Excel — Auto-Read & Review)",
+                    "👨‍👩‍👧‍👦 Add to Existing Family (Insert Forgotten/New Member Grouped with Family)",
+                    "✍️ Paraan 2: Manual na Pag-encode ng Bagong Pamilya / Miyembro (Walang File)",
+                    "📂 Paraan 3: Pumili at Mag-edit ng Naka-save nang Pamilya sa Parokya"
+                ],
+                horizontal=True,
+                key="member_upload_workflow_mode_radio"
+            )
+
+            if st.session_state.get("_drive_needs_scope_upgrade") and st.session_state.user_role == "Master Admin":
+                st.warning(
+                    "🔑 **Master Admin Notice:** Ang `GMAIL_REFRESH_TOKEN` sa Streamlit Cloud Secrets ay pang-Gmail lamang (`403 Scope`), kaya sa App pa lang naka-save ang bagong upload at hindi pa pumapasok sa Google Drive. "
+                    "Pindutin ang button sa ibaba upang buksan ang **🛠️ App Settings**, gumawa ng bagong **Google Drive + Gmail Refresh Token**, at **awtomatikong ma-upload agad sa Google Drive ang lahat ng naka-save na pamilya at PDF**!"
+                )
+                if st.button("🛠️ Buksan ang Master Admin App Settings (Activate Google Drive Token & Push Pending Uploads)", type="primary", use_container_width=True, key="btn_jump_to_master_settings_token"):
+                    st.session_state.app_mode_override = "🛠️ App Settings"
+                    st.rerun()
+
+            if entry_mode_choice.startswith("👨‍👩‍👧‍👦 Add to Existing Family"):
                 with st.container(border=True):
-                    st.markdown("##### 📋 Tingnan ang Buong 29-Column Master Upload Format (Parish • Family ID • Head of Family • III. Family Members • Address • ZIP Code • Emergency Contact)")
-                    st.caption("Ito ang eksaktong 29-column final records (awtomatikong naka-sync sa bawat edit mo sa III. Family Members Table at ZIP Code sa itaas) na direktang ipapasok sa Google Drive Excel kapag pinindot mo ang Confirm & I-save:")
-                    st.dataframe(pd.DataFrame(_rows_29), use_container_width=True, hide_index=True)
-
-                pv_btn_c1, pv_btn_c2, pv_btn_c3 = st.columns([1.8, 1.25, 1.05])
-                with pv_btn_c2:
-                    if st.button("✨ Auto-Ayusin & Kumpletuhin ang Lahat ng Fields", use_container_width=True, key="btn_auto_fix_preview_fields"):
-                        raw_to_fix: Any = []
-                        em_num_parsed = _normalize_phone_sim_number(pv_em_num.split("(")[0].strip()) or pv_em_num.split("(")[0].strip()
-                        em_rel_parsed = pv_em_num.split("(")[1].rstrip(")").strip() if "(" in pv_em_num else str(first_rec_meta.get("Emergency Relationship", ""))
-                        inferred_zip_fx = pv_zip.strip() or infer_philippine_postal_zip_code(pv_parish, pv_city.strip(), pv_brgy.strip(), pv_prov.strip()) or "2513"
-                        for idx_fx, erow in edited_preview_df.iterrows():
-                            fn_ed = _clean_cell_str(erow.get("Full Name", ""))
-                            if not fn_ed:
+                    st.markdown(f"#### 👨‍👩‍👧‍👦 Add to Existing Family — Insert New/Forgotten Member into `{def_p_auto}`")
+                    st.caption(
+                        "Ang bagong miyembro ay **awtomatikong isisingit sa ilalim ng huling miyembro ng napiling Family ID (`last_member_index + 1`)** "
+                        "na may **Auto-Numbering (`max(No.) + 1`)** at **buong Excel Formulas** mula sa row sa itaas nito (hindi idadagdag sa pinakadulo ng sheet)."
+                    )
+                    if parish_cur_df.empty:
+                        st.info(f"Wala pang naka-save na pamilya sa {def_p_auto}.")
+                    else:
+                        ex_fam_choices: Any = []
+                        ex_fam_map: Any = {}
+                        for fid_v, grp_f in parish_cur_df.groupby("Family ID", sort=True):
+                            fid_s = str(fid_v).strip()
+                            if not fid_s:
                                 continue
-                            if fn_ed.isupper() or fn_ed.islower():
-                                fn_ed = fn_ed.title()
-                            d_fx = first_rec_meta.copy()
-                            for c_k in preview_cols:
-                                d_fx[c_k] = _clean_cell_str(erow.get(c_k, ""))
-                            d_fx["Full Name"] = fn_ed
-                            d_fx["Parish"] = pv_parish
-                            d_fx["Family ID"] = pv_fid.strip()
-                            d_fx["Head of Family"] = (pv_hof.strip().title() if (pv_hof.strip().isupper() or pv_hof.strip().islower()) else pv_hof.strip()) or fn_ed
-                            d_fx["Area/Zone"] = pv_area.strip()
-                            d_fx["Cell Group"] = pv_cell.strip()
-                            d_fx["House / Street / Purok"] = pv_house.strip()
-                            d_fx["Barangay"] = pv_brgy.strip()
-                            d_fx["City/Municipality"] = pv_city.strip()
-                            d_fx["Province / Area"] = pv_prov.strip()
-                            d_fx["ZIP Code"] = inferred_zip_fx
-                            d_fx["Contact No."] = _normalize_phone_sim_number(d_fx.get("Contact No.", "")) or (_normalize_phone_sim_number(pv_mob.strip()) if idx_fx == 0 else d_fx.get("Contact No.", ""))
-                            d_fx["Emergency Contact Name"] = pv_em_name.strip().title() if (pv_em_name.strip().isupper() or pv_em_name.strip().islower()) else pv_em_name.strip()
-                            d_fx["Emergency Relationship"] = em_rel_parsed
-                            d_fx["Emergency Contact Number"] = em_num_parsed
-                            d_fx["Remarks"] = pv_rem.strip()
-                            raw_to_fix.append(d_fx)
-                        fixed_batch = _auto_clean_and_complete_family_records(raw_to_fix, pv_parish)
-                        if fixed_batch:
-                            for fb_r in fixed_batch:
-                                if not _clean_cell_str(fb_r.get("ZIP Code", "")):
-                                    fb_r["ZIP Code"] = inferred_zip_fx
-                            st.session_state["extracted_members_batch"] = fixed_batch
-                            st.session_state["add_form_refresh_counter"] = st.session_state.get("add_form_refresh_counter", 0) + 1
-                            st.success("✨ Awtomatikong naayos at nakumpleto ang lahat ng fields, Age, Category, Mobile No., Address, at ZIP Code!")
-                            st.rerun()
-                with pv_btn_c3:
-                    if st.button("🆕 Susunod na Pamilya (Reset)", use_container_width=True, key="btn_reset_for_next_family"):
-                        st.session_state.pop("extracted_members_batch", None)
-                        st.session_state.pop("extracted_pdf_page_previews", None)
-                        st.session_state.pop("_last_processed_upload_sig", None)
-                        st.session_state.pop("_last_auto_save_banner", None)
-                        st.session_state.pop("_last_uploaded_drive_links", None)
-                        st.session_state.pop("_last_upload_folder_error", None)
-                        st.session_state["uploader_widget_reset_key"] = st.session_state.get("uploader_widget_reset_key", 0) + 1
-                        st.session_state["add_form_refresh_counter"] = st.session_state.get("add_form_refresh_counter", 0) + 1
-                        st.rerun()
-                with pv_btn_c1:
-                    _filled_cnt_btn = sum(1 for _, _er in edited_preview_df.iterrows() if _clean_cell_str(_er.get("Full Name", "")))
-                    if st.button(f"💾 Confirm & I-save / I-update sa Google Drive ({_filled_cnt_btn} Miyembro → {pv_fid})", type="primary", use_container_width=True, key="btn_save_preview_editor_to_drive"):
-                        # Ensure any uploaded Form PDF / Form Images are ALSO uploaded to CTG MEMBERS DATABASE ALL PARISH -> pv_parish!
-                        if not st.session_state.get("_last_uploaded_drive_links"):
-                            new_up_links: Any = []
-                            for b_item in st.session_state.get("_pending_raw_upload_files", []):
-                                u_lnk, u_m = upload_member_image_to_parish_database_folder(
-                                    b_item["bytes"],
-                                    f"CTG_Form_{pv_parish.replace(' ', '_')}_{pv_fid.strip()}_{b_item['name']}",
-                                    b_item["type"],
-                                    pv_parish
-                                )
-                                if u_lnk:
-                                    new_up_links.append((b_item["name"], u_lnk))
-                            if st.session_state.get("extracted_pdf_page_previews"):
-                                stitched_b = build_stitched_family_form_jpeg_bytes(st.session_state["extracted_pdf_page_previews"])
-                                if stitched_b:
-                                    img_lnk, _ = upload_member_image_to_parish_database_folder(
-                                        stitched_b,
-                                        f"CTG_Form_Image_{pv_parish.replace(' ', '_')}_{pv_fid.strip()}_{(pv_hof.strip() or 'Family').replace(' ', '_')}.jpg",
-                                        "image/jpeg",
-                                        pv_parish
-                                    )
-                                    if img_lnk:
-                                        new_up_links.append((f"{pv_fid.strip()}_Form_Image.jpg", img_lnk))
-                            if new_up_links:
-                                st.session_state["_last_uploaded_drive_links"] = new_up_links
+                            hofs_f = [str(x).strip() for x in grp_f["Head of Family"].unique() if str(x).strip() and str(x).strip().lower() != "nan"]
+                            hof_lbl = hofs_f[0] if hofs_f else str(grp_f.iloc[0]["Full Name"]).strip()
+                            lbl_f = f"{fid_s} — {hof_lbl} ({len(grp_f)} miyembro)"
+                            ex_fam_choices.append(lbl_f)
+                            ex_fam_map[lbl_f] = (fid_s, hof_lbl, grp_f)
 
-                        if pv_photo is not None:
-                            with st.spinner(f"Ina-upload ang litrato sa CTG MEMBERS DATABASE ALL PARISH → {pv_parish}..."):
-                                p_bytes = pv_photo.read()
-                                p_link, p_msg = upload_member_image_to_parish_database_folder(
-                                    p_bytes,
-                                    f"CTG_Member_{pv_fid.strip()}_{pv_hof.strip() or 'Photo'}.jpg",
-                                    pv_photo.type or "image/jpeg",
-                                    pv_parish
-                                )
-                                if p_link:
-                                    st.info(f"📸 Na-upload ang litrato sa Google Drive ([Buksan]({p_link}))")
+                        sel_ex_fam_lbl = st.selectbox(
+                            "🔍 Search & Select Existing Family ID (hal. CTG-LN-FAM-0003):",
+                            ex_fam_choices,
+                            key=f"add_to_existing_fam_sel_{def_p_auto}",
+                        )
+                        target_ex_fid, target_ex_hof, target_ex_grp = ex_fam_map[sel_ex_fam_lbl]
 
-                        # Submit the EXACT 29-column rows displayed in 'Tingnan ang Buong 29-Column Master Upload Format' (_rows_29)
-                        # without running _auto_clean_and_complete_family_records so 100% of the user's manual edits and row order are preserved!
-                        valid_edited_rows = [r_item.copy() for r_item in _rows_29]
-                        if not valid_edited_rows:
-                            st.warning("⚠️ Walang nakalistang Full Name sa III. Family Members Table.")
-                        else:
-                            with st.spinner(f"Sine-save at ina-update ang {len(valid_edited_rows)} miyembro sa Google Drive (HEAD OF FAMILY MASTER + {pv_parish})..."):
-                                if pv_parish == "HONGKONG PARISH":
-                                    saved_c = 0
-                                    msgs_c: Any = []
-                                    for m_hk in valid_edited_rows:
-                                        ok_h, msg_h = append_new_member_to_excel_and_sync(ACTIVE_SPREADSHEET_URL, m_hk, [])
-                                        if ok_h:
-                                            saved_c += 1
-                                        msgs_c.append(msg_h)
-                                    ok_all_pv = (saved_c > 0)
-                                    final_pv_msg = " | ".join(msgs_c)
+                        cur_nos: Any = []
+                        for _, r_m in target_ex_grp.iterrows():
+                            try:
+                                cur_nos.append(int(float(str(r_m.get("No.", "0") or "0"))))
+                            except Exception:
+                                pass
+                        next_auto_no = (max(cur_nos) if cur_nos else len(target_ex_grp)) + 1
+
+                        st.info(
+                            f"🏠 **Napiling Pamilya:** `{target_ex_fid}` • **Head of Family:** **{target_ex_hof}** • "
+                            f"**Kasalukuyang Miyembro:** `{len(target_ex_grp)}` • **Auto-Assigned No. para sa Bagong Miyembro:** `No. {next_auto_no}`"
+                        )
+                        disp_ex_cols = [c for c in ["Family ID", "No.", "Full Name", "Relationship", "Sex", "Birthdate", "Age", "Category", "Status"] if c in target_ex_grp.columns]
+                        st.dataframe(target_ex_grp[disp_ex_cols], use_container_width=True, hide_index=True)
+
+                        with st.form(f"form_insert_member_existing_family_{def_p_auto}_{target_ex_fid}"):
+                            st.markdown(f"##### ➕ Encode New Family Member (`{target_ex_fid}` — Auto `No. {next_auto_no}`)")
+                            ef_c1, ef_c2, ef_c3 = st.columns(3)
+                            with ef_c1:
+                                in_ef_name = st.text_input("Buong Pangalan (Full Name):", placeholder="Hal. Juan C. Dela Cruz Jr.")
+                                in_ef_rel = st.selectbox(
+                                    "Relasyon sa Head of Family (Relationship):",
+                                    ["SON", "DAUGHTER", "WIFE", "HUSBAND", "GRANDSON", "GRANDDAUGHTER", "BROTHER", "SISTER", "MOTHER", "FATHER", "DEPENDENT"],
+                                )
+                                in_ef_sex = st.selectbox("Kasarian (Sex):", ["MALE", "FEMALE"])
+                                in_ef_bdate = st.text_input("Birthdate (YYYY-MM-DD):", placeholder="Hal. 2012-05-14")
+                            with ef_c2:
+                                in_ef_age = st.text_input("Edad (Age — Optional, Auto-Formula sa Excel):", placeholder="Hal. 14")
+                                in_ef_cat = st.selectbox("Category:", ["ADULT", "YOUTH", "KID", "SENIOR CITIZEN"])
+                                in_ef_civ = st.selectbox("Civil Status:", ["SINGLE", "MARRIED", "WIDOWED", "SEPARATED"])
+                                in_ef_sw = st.selectbox("Student / Working:", ["STUDENT", "WORKING", "NONE"])
+                            with ef_c3:
+                                in_ef_contact = st.text_input("Contact No.:", placeholder="Hal. 09171234567")
+                                in_ef_status = st.selectbox("Status:", list(ALL_PARISH_ACTIVE_STATUS_OPTIONS))
+                                in_ef_bap = st.selectbox("Baptized:", ["YES", "NO"])
+                                in_ef_bap_date = st.text_input("Baptism Date (Optional):", placeholder="YYYY-MM-DD")
+                            ef_r1, ef_r2 = st.columns([2.0, 1.0])
+                            with ef_r1:
+                                in_ef_rem = st.text_input("Remarks (Optional):")
+                            with ef_r2:
+                                in_ef_date_added = st.text_input("Date Added (YYYY-MM-DD):", value=get_philippine_now().strftime("%Y-%m-%d"))
+
+                            submit_ef_insert = st.form_submit_button(
+                                f"➕ Insert Member into {target_ex_fid} (Auto No. {next_auto_no} at Last Member + 1)",
+                                type="primary",
+                                use_container_width=True,
+                            )
+                            if submit_ef_insert:
+                                if not in_ef_name.strip():
+                                    st.warning("Mangyaring ilagay ang Buong Pangalan (Full Name) ng bagong miyembro.")
                                 else:
-                                    ok_all_pv, final_pv_msg = append_new_member_to_excel_and_sync(
-                                        ACTIVE_SPREADSHEET_URL,
-                                        valid_edited_rows[0],
-                                        valid_edited_rows[1:] if len(valid_edited_rows) > 1 else []
+                                    new_mem_payload = {
+                                        "Parish": def_p_auto,
+                                        "Family ID": target_ex_fid,
+                                        "Head of Family": target_ex_hof,
+                                        "No.": str(next_auto_no),
+                                        "Full Name": in_ef_name.strip(),
+                                        "Relationship": in_ef_rel,
+                                        "Sex": in_ef_sex,
+                                        "Birthdate": in_ef_bdate.strip(),
+                                        "Age": in_ef_age.strip(),
+                                        "Category": in_ef_cat,
+                                        "Civil Status": in_ef_civ,
+                                        "Student/Working": in_ef_sw,
+                                        "Contact No.": in_ef_contact.strip(),
+                                        "Church Member": "NO" if "NON" in in_ef_status.upper() else "YES",
+                                        "Status": in_ef_status,
+                                        "Baptized": in_ef_bap,
+                                        "Baptism Date": in_ef_bap_date.strip(),
+                                        "Current Address (If living separately)": "Same Address",
+                                        "Remarks": (f"{in_ef_rem.strip()} | Added: {in_ef_date_added.strip()}".strip(" |") if in_ef_date_added.strip() else in_ef_rem.strip()),
+                                    }
+                                    ok_ins, msg_ins, _ = insert_member_into_existing_family_grouped(
+                                        spreadsheet_url=ACTIVE_SPREADSHEET_URL,
+                                        parish_name=def_p_auto,
+                                        family_id=target_ex_fid,
+                                        new_member_data=new_mem_payload,
                                     )
-                                if ok_all_pv:
-                                    saved_fid_now = _clean_cell_str(valid_edited_rows[0].get("Family ID", pv_fid.strip()))
-                                    for vr in valid_edited_rows:
-                                        vr["Family ID"] = saved_fid_now
-                                    st.session_state["extracted_members_batch"] = valid_edited_rows
-                                    # Generate clean formatted Family Form .xlsx using openpyxl and upload to Parish Google Drive folder
-                                    try:
-                                        fam_xlsx_bytes = build_populated_family_info_form_excel_bytes(valid_edited_rows)
-                                        safe_hof_fn = re.sub(r"[^A-Za-z0-9_-]+", "_", (_resolved_hof_29 or "Family").strip()).strip("_")
-                                        xlsx_drive_fn = f"CTG_Family_Form_{pv_parish.replace(' ', '_')}_{saved_fid_now}_{safe_hof_fn}.xlsx"
-                                        x_lnk, _ = upload_member_image_to_parish_database_folder(
-                                            fam_xlsx_bytes,
-                                            xlsx_drive_fn,
-                                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                            pv_parish
+                                    if ok_ins:
+                                        st.success(msg_ins)
+                                        st.rerun()
+                                    else:
+                                        st.error(msg_ins)
+
+            if entry_mode_choice.startswith("📤 Paraan 1"):
+                with st.container(border=True):
+                    st.markdown(f"#### 📤 Step 1: I-upload ang Family Registration Form para sa **{def_p_auto}**")
+                    st.caption(
+                        "Mag-upload ng **Scanned Family Form PDF (`.pdf` — 1 PDF = 1 Buong Pamilya)**, **Form Images (`.jpg`, `.png`)**, o **Excel/CSV (`.xlsx`, `.csv`)**. "
+                        "Pagka-pili mo ng file, **awtomatiko itong babasahin ng app** at ipapakita sa **Step 2 (Form Image Viewer)** at **Step 3 (Unified Household & Family Members Editor)** sa ibaba!"
+                    )
+                    up_opt_c1, up_opt_c2 = st.columns([1.85, 1.15])
+                    with up_opt_c1:
+                        up_w_key = st.session_state.get("uploader_widget_reset_key", 0)
+                        auto_mem_files = st.file_uploader(
+                            "Piliin o I-drag ang Family Registration Form PDF (.pdf), Images (.jpg, .png), o Excel (.xlsx, .csv):",
+                            type=["pdf", "jpg", "jpeg", "png", "webp", "bmp", "tiff", "xlsx", "csv"],
+                            accept_multiple_files=True,
+                            key=f"auto_add_mem_uploader_multi_{up_w_key}"
+                        )
+                    with up_opt_c2:
+                        auto_save_on_drop = st.checkbox(
+                            "☁️ Auto-Upload ang Image/File sa Google Drive Folder (Sa App Muna ang Data Bago I-save sa Master Excel)",
+                            value=True,
+                            help="Kapag naka-check, ang raw Image o PDF file lamang ang direktang ia-upload sa Google Drive folder ng Parokya. Ang nabasang datos ng mga miyembro ay ilalagay muna sa Step 3 Editor sa App para ma-check at ma-edit mo bago pindutin ang 'Confirm & I-save / I-update sa Google Drive'.",
+                            key="chk_auto_save_on_file_drop"
+                        )
+                        if st.button("🧹 I-clear / Mag-upload ng Ibang File", use_container_width=True, key="btn_clear_current_upload_top"):
+                            st.session_state.pop("extracted_members_batch", None)
+                            st.session_state.pop("extracted_pdf_page_previews", None)
+                            st.session_state.pop("_last_processed_upload_sig", None)
+                            st.session_state.pop("_last_auto_save_banner", None)
+                            st.session_state.pop("_last_uploaded_drive_links", None)
+                            st.session_state.pop("_last_upload_folder_error", None)
+                            st.session_state["uploader_widget_reset_key"] = st.session_state.get("uploader_widget_reset_key", 0) + 1
+                            st.session_state["add_form_refresh_counter"] = st.session_state.get("add_form_refresh_counter", 0) + 1
+                            st.rerun()
+
+                    if auto_mem_files:
+                        cur_file_sig = f"{def_p_auto}::" + "|".join(f"{uf.name}:{uf.size}" for uf in auto_mem_files)
+                        manual_reprocess_clicked = st.button(
+                            f"🔍 Basahin Muli ang File/Image & Ilagay sa App Editor ({def_p_auto})",
+                            type="primary",
+                            use_container_width=True,
+                            key="btn_single_one_click_upload_and_save_all"
+                        )
+
+                        if st.session_state.get("_last_processed_upload_sig") != cur_file_sig or manual_reprocess_clicked:
+                            reset_step3_editor_state_for_new_upload()
+                            with st.spinner(f"Binabasa ang lahat ng pahina at miyembro mula sa in-upload na form para sa {def_p_auto}..."):
+                                batch_payload: Any = []
+                                uploaded_drive_links: Any = []
+                                if is_current_user_read_only_viewer():
+                                    st.error("🔒 Access Denied (Role: Viewer — Read-Only): Hindi pinapayagan ang Viewer account na mag-upload o mag-encode ng bagong miyembro.")
+                                    st.stop()
+                                for u_f in auto_mem_files:
+                                    u_f.seek(0)
+                                    f_bytes_m = u_f.read()
+                                    ok_sec_f, sec_f_msg, safe_srv_fn = validate_uploaded_file_security(f_bytes_m, u_f.name, getattr(u_f, "type", ""))
+                                    if not ok_sec_f:
+                                        st.error(sec_f_msg)
+                                        continue
+                                    ext_low = u_f.name.split(".")[-1].lower()
+                                    mime_default = (
+                                        "application/pdf"
+                                        if ext_low == "pdf"
+                                        else (
+                                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                                            if ext_low == "xlsx"
+                                            else ("text/csv" if ext_low == "csv" else "image/jpeg")
                                         )
-                                        if x_lnk:
-                                            cur_lnks = list(st.session_state.get("_last_uploaded_drive_links") or [])
-                                            cur_lnks.append((xlsx_drive_fn, x_lnk))
-                                            st.session_state["_last_uploaded_drive_links"] = cur_lnks
+                                    )
+                                    batch_payload.append({
+                                        "bytes": f_bytes_m,
+                                        "name": u_f.name,
+                                        "type": u_f.type or mime_default
+                                    })
+                                st.session_state["_pending_raw_upload_files"] = batch_payload
+                                ext_members = extract_members_from_uploaded_files_batch(
+                                    batch_payload, def_p_auto, "gemini-3.8-flash"
+                                )
+                                st.session_state["_last_processed_upload_sig"] = cur_file_sig
+
+                                if auto_save_on_drop or manual_reprocess_clicked:
+                                    upload_notices: Any = []
+                                    for b_item in batch_payload:
+                                        up_link, up_msg = upload_member_image_to_parish_database_folder(
+                                            b_item["bytes"],
+                                            f"CTG_Form_{def_p_auto.replace(' ', '_')}_{b_item['name']}",
+                                            b_item["type"],
+                                            def_p_auto
+                                        )
+                                        if up_link:
+                                            uploaded_drive_links.append((b_item["name"], up_link))
+                                        elif up_msg:
+                                            upload_notices.append(up_msg)
+
+                                    # Also upload the stitched Form Image (.jpg) if a PDF was uploaded so the actual Image is in Google Drive!
+                                    if st.session_state.get("extracted_pdf_page_previews") and any(b["name"].lower().endswith(".pdf") for b in batch_payload):
+                                        stitched_jpg = build_stitched_family_form_jpeg_bytes(st.session_state["extracted_pdf_page_previews"])
+                                        if stitched_jpg:
+                                            base_pdf_nm = os.path.splitext(batch_payload[0]["name"])[0]
+                                            img_fn_drive = f"CTG_Form_Image_{def_p_auto.replace(' ', '_')}_{base_pdf_nm}.jpg"
+                                            img_link, _ = upload_member_image_to_parish_database_folder(
+                                                stitched_jpg, img_fn_drive, "image/jpeg", def_p_auto
+                                            )
+                                            if img_link:
+                                                uploaded_drive_links.append((f"{base_pdf_nm}.jpg (Form Image)", img_link))
+
+                                    st.session_state["_last_uploaded_drive_links"] = uploaded_drive_links
+                                    if upload_notices and not uploaded_drive_links:
+                                        st.session_state["_last_upload_folder_error"] = upload_notices[0]
+                                    else:
+                                        st.session_state.pop("_last_upload_folder_error", None)
+
+                                target_p = def_p_auto if def_p_auto in get_allowed_parishes_for_current_user() else st.session_state.assigned_parish
+                                if not ext_members:
+                                    gem_err = st.session_state.get("_last_gemini_extraction_error") or "Walang nabasang miyembro mula sa Gemini Vision API."
+                                    st.session_state["_last_auto_save_banner"] = (
+                                        False,
+                                        f"❌ **Gemini AI Extraction Error:** `{gem_err}` — Pakisuri ang iyong `GEMINI_API_KEY` sa Streamlit Secrets / App Settings o pindutin ang **'🔍 Basahin Muli ang File/Image'**."
+                                    )
+                                else:
+                                    ext_members = _auto_clean_and_complete_family_records(ext_members, target_p, auto_mem_files[0].name)
+                                    for em_it in ext_members:
+                                        em_it["Parish"] = target_p
+                                        if not _clean_cell_str(em_it.get("Family ID", "")) and target_p != "HONGKONG PARISH":
+                                            em_it["Family ID"] = next_avail_fid
+                                        if not _clean_cell_str(em_it.get("House / Street / Purok", "")) and _clean_cell_str(em_it.get("Barangay", "")):
+                                            em_it["House / Street / Purok"] = _clean_cell_str(em_it.get("Barangay", ""))
+                                    st.session_state["extracted_members_batch"] = ext_members
+                                    st.session_state["staged_upload_df"] = pd.DataFrame(ext_members)
+                                    st.session_state["add_form_refresh_counter"] = st.session_state.get("add_form_refresh_counter", 0) + 1
+
+                                    # Automatically generate CTG_Family_Form_{PARISH}_{FID}_{HOF}.xlsx upon image upload and upload to Parish Drive subfolder!
+                                    try:
+                                        auto_fam_xlsx_b = build_populated_family_info_form_excel_bytes(ext_members)
+                                        auto_fid_s = _clean_cell_str(ext_members[0].get("Family ID", next_avail_fid)) or next_avail_fid
+                                        auto_hof_s = _clean_cell_str(ext_members[0].get("Head of Family", "") or ext_members[0].get("Full Name", "Family")) or "Family"
+                                        safe_auto_hof = re.sub(r"[^A-Za-z0-9_-]+", "_", auto_hof_s).strip("_") or "Family"
+                                        auto_xlsx_fn = f"CTG_Family_Form_{target_p.replace(' ', '_')}_{auto_fid_s}_{safe_auto_hof}.xlsx"
+                                        st.session_state["_last_generated_family_form_xlsx"] = (auto_xlsx_fn, auto_fam_xlsx_b)
+                                        if auto_save_on_drop or manual_reprocess_clicked:
+                                            x_auto_lnk, _ = upload_member_image_to_parish_database_folder(
+                                                auto_fam_xlsx_b,
+                                                auto_xlsx_fn,
+                                                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                                target_p,
+                                            )
+                                            if x_auto_lnk:
+                                                cur_up_lnks = list(st.session_state.get("_last_uploaded_drive_links") or [])
+                                                cur_up_lnks = [(n, u) for (n, u) in cur_up_lnks if n != auto_xlsx_fn]
+                                                cur_up_lnks.append((auto_xlsx_fn, x_auto_lnk))
+                                                st.session_state["_last_uploaded_drive_links"] = cur_up_lnks
                                     except Exception:
                                         pass
                                     record_security_audit_event(
-                                        "RECORD_SAVED_TO_DRIVE",
-                                        f"Saved family '{saved_fid_now}' ({len(valid_edited_rows)} members, Head: '{_resolved_hof_29}', ZIP: '{pv_zip.strip()}') to Google Drive & Master Excel in '{pv_parish}'",
+                                        "FILE_EXTRACTED",
+                                        f"IDP extracted {len(ext_members)} member record(s) from '{auto_mem_files[0].name}' for '{target_p}' (Head: '{ext_members[0].get('Head of Family', '')}')",
                                         "INFO",
-                                        target_parish=pv_parish
+                                        target_parish=target_p
                                     )
-                                    if st.session_state.get("user_role") == "Master Admin":
+                                    _tier_lbl = st.session_state.get("_last_extraction_tier_used", "3-Tier Hybrid Extractor")
+                                    st.session_state["_last_auto_save_banner"] = (
+                                        True,
+                                        f"✅ **Nabasa ang {len(ext_members)} Miyembro (`{_tier_lbl}`) at nailagay sa App (Step 3 Editor sa ibaba) para sa {target_p}!** "
+                                        f"Hindi pa ito naka-encode sa `CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx`. I-check o i-edit muna ang lahat ng fields sa Step 3, pagkatapos ay pindutin ang **'💾 Confirm & I-save / I-update sa Google Drive'** upang awtomatikong maipasok ang tamang datos sa Master Excel."
+                                    )
+
+                        if st.session_state.get("_last_uploaded_drive_links"):
+                            if st.session_state.get("user_role") == "Master Admin":
+                                links_md = " • ".join(f"[📁 {fn_l}]({url_l})" for fn_l, url_l in st.session_state["_last_uploaded_drive_links"])
+                            else:
+                                links_md = " • ".join(f"📁 `{fn_l}`" for fn_l, _ in st.session_state["_last_uploaded_drive_links"])
+                            st.info(f"☁️ **Na-upload na ang Form Image & File (`CTG MEMBERS DATABASE ALL PARISH → {def_p_auto}`):** {links_md}")
+                        elif st.session_state.get("_last_upload_folder_error"):
+                            st.warning(f"⚠️ **Google Drive Folder Upload:** {st.session_state['_last_upload_folder_error']}")
+                        if st.session_state.get("_last_auto_save_banner"):
+                            ok_b, txt_b = st.session_state["_last_auto_save_banner"]
+                            if ok_b:
+                                st.success(txt_b)
+                            else:
+                                st.error(txt_b)
+                    else:
+                        # No file currently selected in Paraan 1: clear any leftover data from a previous upload so only the next newly uploaded file is processed!
+                        if st.session_state.get("_last_processed_upload_sig"):
+                            st.session_state.pop("_last_processed_upload_sig", None)
+                            st.session_state.pop("extracted_members_batch", None)
+                            st.session_state.pop("extracted_pdf_page_previews", None)
+                            st.session_state.pop("_last_auto_save_banner", None)
+                            st.session_state.pop("_last_uploaded_drive_links", None)
+                            st.session_state.pop("_last_upload_folder_error", None)
+
+            elif entry_mode_choice.startswith("✍️ Paraan 2"):
+                with st.container(border=True):
+                    st.markdown(f"#### ✍️ Step 1: Mag-encode ng Bagong Pamilya o Miyembro sa **{def_p_auto}**")
+                    st.caption("Pindutin ang button sa ibaba upang magbukas ng malinis na Household & Family Members Table kung saan maaari kang mag-type nang direkta.")
+                    mc_b1, mc_b2 = st.columns([1.4, 1.6])
+                    with mc_b1:
+                        init_rows_cnt = 1 if is_hk_add_mode else st.number_input("Ilang miyembro ng pamilya ang ie-encode? (Default: 10 Rows gaya ng sa Form):", min_value=1, max_value=20, value=10, step=1, key="manual_init_rows_cnt")
+                    with mc_b2:
+                        st.write("")
+                        if st.button(f"➕ Buksan ang Blank Family Table ({init_rows_cnt} Rows → {next_avail_fid})", type="primary", use_container_width=True, key="btn_init_blank_manual_family"):
+                            def_brgy_m = "" if is_hk_add_mode else def_p_auto.replace("PARISH", "").strip().title()
+                            def_city_m = "Hong Kong" if is_hk_add_mode else ("San Gabriel" if any(k in def_p_auto for k in ["LIPAY", "POBLACION", "MALANAS", "DUPLAS"]) else "")
+                            def_prov_m = "Hong Kong SAR" if is_hk_add_mode else ("La Union" if any(k in def_p_auto for k in ["LIPAY", "POBLACION", "MALANAS", "DUPLAS", "CABA"]) else "")
+                            def_zip_m = infer_philippine_postal_zip_code(def_p_auto)
+                            def_addr_m = ", ".join([x for x in [def_brgy_m, def_city_m, def_prov_m] if x])
+                            blank_batch: Any = []
+                            for r_i in range(1, int(init_rows_cnt) + 1):
+                                blank_batch.append({
+                                    "Parish": def_p_auto,
+                                    "Family ID": next_avail_fid,
+                                    "Area/Zone": "",
+                                    "Cell Group": "",
+                                    "Head of Family": "",
+                                    "No.": str(r_i),
+                                    "Full Name": "",
+                                    "Relationship": "HEAD OF FAMILY" if r_i == 1 else ("WIFE" if r_i == 2 else "SON"),
+                                    "Sex": "FEMALE" if (is_hk_add_mode or r_i == 2) else "MALE",
+                                    "Birthdate": "",
+                                    "Age": "",
+                                    "Category": "ADULT" if r_i <= 2 else "KID",
+                                    "Civil Status": "MARRIED" if r_i <= 2 else "SINGLE",
+                                    "Student/Working": "WORKING" if r_i <= 2 else "STUDENT",
+                                    "Contact No.": "",
+                                    "Church Member": "YES",
+                                    "Status": "ACTIVE",
+                                    "Baptized": "YES",
+                                    "Baptism Date": "",
+                                    "House / Street / Purok": def_addr_m,
+                                    "Barangay": def_brgy_m,
+                                    "City/Municipality": def_city_m,
+                                    "Province / Area": def_prov_m,
+                                    "ZIP Code": def_zip_m,
+                                    "Current Address (If living separately)": def_addr_m,
+                                    "Work Type": "",
+                                    "Day Off": "",
+                                    "Emergency Contact Name": "",
+                                    "Emergency Relationship": "",
+                                    "Emergency Contact Number": "",
+                                    "Remarks": f"Added: {get_philippine_now().strftime('%Y-%m-%d')}",
+                                })
+                            st.session_state["extracted_members_batch"] = blank_batch
+                            st.session_state.pop("extracted_pdf_page_previews", None)
+                            st.session_state.pop("_last_auto_save_banner", None)
+                            st.session_state["add_form_refresh_counter"] = st.session_state.get("add_form_refresh_counter", 0) + 1
+                            st.rerun()
+
+            elif entry_mode_choice.startswith("📂 Paraan 3"):
+                with st.container(border=True):
+                    st.markdown(f"#### 📂 Step 1: Pumili ng Naka-save nang Pamilya sa **{def_p_auto}** para I-review o I-edit")
+                    if parish_cur_df.empty:
+                        st.info(f"Wala pang naka-save na pamilya sa {def_p_auto}.")
+                    else:
+                        fam_choices: Any = []
+                        fam_lookup_dict: Any = {}
+                        for fid_v, grp_f in parish_cur_df.groupby("Family ID", sort=True):
+                            fid_s = str(fid_v).strip()
+                            if not fid_s:
+                                continue
+                            hof_s = str(grp_f.iloc[0].get("Head of Family", "") or grp_f.iloc[0].get("Full Name", "")).strip()
+                            lbl_f = f"{fid_s} — {hof_s} ({len(grp_f)} miyembro)"
+                            fam_choices.append(lbl_f)
+                            fam_lookup_dict[lbl_f] = fid_s
+                        ld_c1, ld_c2, ld_c3 = st.columns([1.8, 1.1, 1.1])
+                        with ld_c1:
+                            sel_existing_fam_lbl = st.selectbox("Piliin ang Family ID na gustong i-edit o burahin:", fam_choices, key="sel_existing_fam_to_load")
+                        with ld_c2:
+                            st.write("")
+                            if st.button("✏️ I-load at I-edit sa Ibaba", type="primary", use_container_width=True, key="btn_load_existing_fam_to_editor"):
+                                target_fid_load = fam_lookup_dict.get(sel_existing_fam_lbl, "")
+                                loaded_rows = parish_cur_df[parish_cur_df["Family ID"].astype(str).str.strip() == target_fid_load].to_dict(orient="records")
+                                if loaded_rows:
+                                    st.session_state["extracted_members_batch"] = loaded_rows
+                                    st.session_state.pop("extracted_pdf_page_previews", None)
+                                    st.session_state.pop("_last_auto_save_banner", None)
+                                    st.session_state["add_form_refresh_counter"] = st.session_state.get("add_form_refresh_counter", 0) + 1
+                                    st.rerun()
+                        with ld_c3:
+                            st.write("")
+                            if (not is_current_user_read_only_viewer()) and st.button("🗑️ Burahin ang Pamilyang Ito (Para Ulitin)", use_container_width=True, key="btn_delete_existing_fam_paraan3"):
+                                target_fid_del = fam_lookup_dict.get(sel_existing_fam_lbl, "")
+                                if target_fid_del:
+                                    with st.spinner(f"Binubura ang {target_fid_del} mula sa HEAD OF FAMILY MASTER at {def_p_auto}..."):
+                                        ok_del, msg_del = delete_family_or_parish_records_from_excel_and_sync(
+                                            ACTIVE_SPREADSHEET_URL, def_p_auto, family_id=target_fid_del
+                                        )
+                                        st.session_state.pop("extracted_members_batch", None)
+                                        st.cache_data.clear()
+                                        master_members_df, excel_filename = load_complete_parish_members(ACTIVE_SPREADSHEET_URL)
+                                        if ok_del:
+                                            st.success(f"✅ {msg_del}")
+                                        else:
+                                            st.warning(msg_del)
+                                        st.rerun()
+
+            # =================================================================
+            # STEP 2: VISUAL FORM PAGE VIEWER (EXPANDED BY DEFAULT WHEN IMAGES EXIST)
+            # =================================================================
+            if st.session_state.get("extracted_pdf_page_previews"):
+                pdf_prevs = st.session_state["extracted_pdf_page_previews"]
+                with st.container(border=True):
+                    st.markdown(f"##### 📄 Step 2: Tingnan ang Naka-upload na Registration Form Images ({len(pdf_prevs)} Pahina — Sundan Habang Nag-e-edit sa Step 3 sa Ibaba)")
+                    rot_c1, rot_c2, rot_c3 = st.columns([1.2, 1.2, 1.6])
+                    with rot_c1:
+                        if st.button("🔄 I-rotate Lahat ng Pahina (180° Baligtarin)", use_container_width=True, key="btn_rot180_form_imgs"):
+                            for pp_it in pdf_prevs:
+                                try:
+                                    im_r = Image.open(io.BytesIO(pp_it["bytes"])).rotate(180, expand=True)
+                                    ob_r = io.BytesIO()
+                                    im_r.save(ob_r, format="JPEG", quality=88)
+                                    pp_it["bytes"] = ob_r.getvalue()
+                                except Exception:
+                                    pass
+                            st.rerun()
+                    with rot_c2:
+                        if st.button("⤵️ I-rotate Lahat ng Pahina (90° Pakanan)", use_container_width=True, key="btn_rot90_form_imgs"):
+                            for pp_it in pdf_prevs:
+                                try:
+                                    im_r = Image.open(io.BytesIO(pp_it["bytes"])).rotate(270, expand=True)
+                                    ob_r = io.BytesIO()
+                                    im_r.save(ob_r, format="JPEG", quality=88)
+                                    pp_it["bytes"] = ob_r.getvalue()
+                                except Exception:
+                                    pass
+                            st.rerun()
+                    with rot_c3:
+                        st.caption("💡 Awtomatikong inaayos ng app ang mga baligtad na scan, o pindutin ang Rotate button sa kaliwa.")
+                    p_cols = st.columns(min(4, max(1, len(pdf_prevs))))
+                    for idx_pp, pp_it in enumerate(pdf_prevs):
+                        with p_cols[idx_pp % len(p_cols)]:
+                            try:
+                                st.image(pp_it["bytes"], caption=pp_it["caption"], use_container_width=True)
+                            except Exception:
+                                st.caption(f"📄 {pp_it.get('caption', 'Page Preview')}")
+                    zoom_opts = ["(Lahat ng Pahina sa Itaas — Pumili Dito Kung Gustong Palakihin ang Isang Pahina)"] + [
+                        f"🔍 Page {i_z + 1}: {p_z['caption']}" for i_z, p_z in enumerate(pdf_prevs)
+                    ]
+                    sel_zoom_page = st.selectbox(
+                        "🔍 Palakihin ang Pahina ng Form para Mas Malinaw Basahin Habang Nag-e-edit sa Ibaba:",
+                        zoom_opts,
+                        index=0,
+                        key="pdf_page_zoom_selector_box"
+                    )
+                    if sel_zoom_page != zoom_opts[0]:
+                        z_idx = zoom_opts.index(sel_zoom_page) - 1
+                        if 0 <= z_idx < len(pdf_prevs):
+                            try:
+                                st.image(pdf_prevs[z_idx]["bytes"], caption=f"Full-Size View: {pdf_prevs[z_idx]['caption']}", use_container_width=True)
+                            except Exception:
+                                st.caption(f"📄 Full-Size View: {pdf_prevs[z_idx].get('caption', 'Page Preview')}")
+
+
+            # =================================================================
+            # STEP 3: UNIFIED SINGLE HOUSEHOLD & FAMILY MEMBERS EDITOR (ALWAYS READY WITH 10-ROW III. FAMILY MEMBERS TABLE & 29-COL FULL VIEW)
+            # =================================================================
+            if not st.session_state.get("extracted_members_batch"):
+                _def_brgy_init = "" if is_hk_add_mode else def_p_auto.replace("PARISH", "").strip().title()
+                _def_city_init = "Hong Kong" if is_hk_add_mode else ("San Gabriel" if any(k in def_p_auto for k in ["LIPAY", "POBLACION", "MALANAS", "DUPLAS"]) else "")
+                _def_prov_init = "Hong Kong SAR" if is_hk_add_mode else ("La Union" if any(k in def_p_auto for k in ["LIPAY", "POBLACION", "MALANAS", "DUPLAS", "CABA"]) else "")
+                _def_zip_init = infer_philippine_postal_zip_code(def_p_auto)
+                _def_addr_init = ", ".join([x for x in [_def_brgy_init, _def_city_init, _def_prov_init] if x])
+                _default_10_rows: Any = []
+                for _ri in range(1, (2 if is_hk_add_mode else 11)):
+                    _default_10_rows.append({
+                        "Parish": def_p_auto,
+                        "Family ID": next_avail_fid,
+                        "Area/Zone": "",
+                        "Cell Group": "",
+                        "Head of Family": "",
+                        "No.": str(_ri),
+                        "Full Name": "",
+                        "Relationship": "HEAD OF FAMILY" if _ri == 1 else "",
+                        "Sex": "",
+                        "Birthdate": "",
+                        "Age": "",
+                        "Category": "",
+                        "Civil Status": "",
+                        "Student/Working": "",
+                        "Contact No.": "",
+                        "Church Member": "YES",
+                        "Status": "ACTIVE",
+                        "Baptized": "YES",
+                        "Baptism Date": "",
+                        "House / Street / Purok": _def_addr_init,
+                        "Barangay": _def_brgy_init,
+                        "City/Municipality": _def_city_init,
+                        "Province / Area": _def_prov_init,
+                        "ZIP Code": _def_zip_init,
+                        "Current Address (If living separately)": _def_addr_init,
+                        "Work Type": "",
+                        "Day Off": "",
+                        "Emergency Contact Name": "",
+                        "Emergency Relationship": "",
+                        "Emergency Contact Number": "",
+                        "Remarks": "",
+                    })
+                st.session_state["extracted_members_batch"] = _default_10_rows
+
+            if st.session_state.get("extracted_members_batch"):
+                ext_batch_cur = st.session_state["extracted_members_batch"]
+                # Strictly display only the members extracted from the current active upload or selected family (never overwrite with old cached families)
+                first_rec_meta = ext_batch_cur[0]
+                pv_rev_k = st.session_state.get("add_form_refresh_counter", 0)
+
+                with st.container(border=True):
+                    st.markdown("#### 📋 Step 3: Unified Household Info & Family Members Editor (Review, Auto-Fix & Save to Google Drive)")
+                    st.caption(
+                        "Nasa iisang lugar na ang lahat ng fields mula sa **Section I (Parish Info)**, **Section II (Household Info)**, **Section III (Family Members Table)**, "
+                        "**Section V (Emergency Contact)**, at **Section VI (Remarks)**. Maaari kang mag-edit o magdagdag ng row (`+`) sa table bago pindutin ang **💾 Confirm & Save / I-update sa Google Drive**."
+                    )
+
+                    # Live Data Completeness Audit Badge
+                    _init_zip_meta = _clean_cell_str(first_rec_meta.get("ZIP Code", "")) or infer_philippine_postal_zip_code(
+                        parish=str(first_rec_meta.get("Parish", def_p_auto)),
+                        city=str(first_rec_meta.get("City/Municipality", "")),
+                        barangay=str(first_rec_meta.get("Barangay", "")),
+                        province=str(first_rec_meta.get("Province / Area", ""))
+                    )
+                    missing_notes: Any = []
+                    if not _clean_cell_str(first_rec_meta.get("Head of Family", first_rec_meta.get("Full Name", ""))):
+                        missing_notes.append("Head of Family")
+                    if not _clean_cell_str(first_rec_meta.get("Area/Zone", "")) and not is_hk_add_mode:
+                        missing_notes.append("Area/Zone")
+                    if not _clean_cell_str(first_rec_meta.get("Contact No.", "")):
+                        missing_notes.append("Household Mobile No.")
+                    if not _init_zip_meta and not is_hk_add_mode:
+                        missing_notes.append("ZIP Code")
+                    if not _clean_cell_str(first_rec_meta.get("Emergency Contact Name", "")) and not is_hk_add_mode:
+                        missing_notes.append("Emergency Contact Name")
+                    named_members_cnt = sum(1 for m_x in ext_batch_cur if _clean_cell_str(m_x.get("Full Name", "")))
+                    if named_members_cnt == 0:
+                        missing_notes.append("Walang nakalistang Full Name sa III. Family Members Table")
+
+                    if not missing_notes:
+                        st.success(f"✅ **Data Validation Check: Kumpleto ang Household Info (kasama ang ZIP Code) at {named_members_cnt} Miyembro sa Family Members Table!**")
+                    else:
+                        st.warning(f"ℹ️ **Data Completeness Check ({named_members_cnt} Miyembro):** Pakisuri o punan ang: `{', '.join(missing_notes)}` (o pindutin ang **✨ Auto-Ayusin & Kumpletuhin ang Fields** sa ibaba).")
+
+                    pv_h1, pv_h2, pv_h3, pv_h4 = st.columns(4)
+                    with pv_h1:
+                        pv_parish = st.selectbox(
+                            "I. Parish:",
+                            allowed_parishes_add,
+                            index=allowed_parishes_add.index(first_rec_meta.get("Parish")) if first_rec_meta.get("Parish") in allowed_parishes_add else 0,
+                            disabled=(not can_switch_add_parish),
+                            key=f"pv_meta_parish_{pv_rev_k}"
+                        )
+                        pv_area = st.text_input("Area/Zone:", value=str(first_rec_meta.get("Area/Zone", "")), placeholder="Hal. 2 o Zone 1", key=f"pv_meta_area_{pv_rev_k}")
+                        pv_cell = st.text_input("Cell Group:", value=str(first_rec_meta.get("Cell Group", "")), placeholder="Optional", key=f"pv_meta_cell_{pv_rev_k}")
+                    with pv_h2:
+                        locked_fid_val = str(first_rec_meta.get("Family ID", "")).strip()
+                        if not locked_fid_val:
+                            locked_fid_val = generate_next_family_id_for_parish(pv_parish, master_members_df)
+                        pv_fid = st.text_input(
+                            "II. Family ID / Record ID (Locked):",
+                            value=locked_fid_val,
+                            key=f"pv_meta_fid_{pv_rev_k}"
+                        )
+                        pv_hof = st.text_input("Head of Family:", value=str(first_rec_meta.get("Head of Family", first_rec_meta.get("Full Name", ""))), key=f"pv_meta_hof_{pv_rev_k}")
+                        pv_mob = st.text_input("Household Mobile No.:", value=str(first_rec_meta.get("Contact No.", "")), placeholder="09XXXXXXXXX", key=f"pv_meta_mob_{pv_rev_k}")
+                    with pv_h3:
+                        pv_house = st.text_input("Complete Address (Street/Purok):", value=str(first_rec_meta.get("House / Street / Purok", "")), key=f"pv_meta_house_{pv_rev_k}")
+                        pv_brgy = st.text_input("Barangay:", value=str(first_rec_meta.get("Barangay", "")), key=f"pv_meta_brgy_{pv_rev_k}")
+                        pv_city = st.text_input("City/Municipality:", value=str(first_rec_meta.get("City/Municipality", "")), key=f"pv_meta_city_{pv_rev_k}")
+                    with pv_h4:
+                        pv_prov_c, pv_zip_c = st.columns([1.35, 0.85])
+                        with pv_prov_c:
+                            pv_prov = st.text_input("Province / Area:", value=str(first_rec_meta.get("Province / Area", "")), key=f"pv_meta_prov_{pv_rev_k}")
+                        with pv_zip_c:
+                            pv_zip = st.text_input("ZIP Code:", value=_init_zip_meta, placeholder="Hal. 2513", key=f"pv_meta_zip_{pv_rev_k}")
+                        pv_em_name = st.text_input("V. Emergency Contact Name:", value=str(first_rec_meta.get("Emergency Contact Name", "")), key=f"pv_meta_em_n_{pv_rev_k}")
+                        em_rel_cur = str(first_rec_meta.get("Emergency Relationship", "")).strip()
+                        em_num_cur = str(first_rec_meta.get("Emergency Contact Number", "")).strip()
+                        pv_em_num = st.text_input(
+                            "Emergency Contact No. & Rel.:",
+                            value=f"{em_num_cur} ({em_rel_cur})".strip(" ()") if em_rel_cur else em_num_cur,
+                            placeholder="09XXXXXXXXX (Wife / Daughter)",
+                            key=f"pv_meta_em_c_{pv_rev_k}"
+                        )
+
+                    rem_c1, rem_c2 = st.columns([2.2, 1.1])
+                    with rem_c1:
+                        pv_rem = st.text_input("VI. Household Remarks / Certification Note:", value=str(first_rec_meta.get("Remarks", "")), key=f"pv_meta_rem_{pv_rev_k}")
+                    with rem_c2:
+                        pv_photo = st.file_uploader("📸 Optional Member/Family Photo (I-save sa Drive):", type=["jpg", "jpeg", "png"], key=f"pv_meta_photo_{pv_rev_k}")
+
+                    st.markdown("##### 👨‍👩‍👧‍👦 III. Family Members Table (Pindutin ang Cell para Mag-edit o Pindutin ang `+` sa Ibaba ng Table para Magdagdag ng Miyembro)")
+                    preview_cols = [
+                        "No.", "Full Name", "Relationship", "Sex", "Birthdate", "Age",
+                        "Category", "Civil Status", "Student/Working", "Contact No.",
+                        "Church Member", "Status", "Baptized", "Baptism Date",
+                        "Current Address (If living separately)"
+                    ]
+                    if pv_parish == "HONGKONG PARISH":
+                        preview_cols.extend(["Work Type", "Day Off"])
+
+                    df_preview_in = pd.DataFrame([
+                        {c_k: str(m_r.get(c_k, "")) for c_k in preview_cols}
+                        for m_r in ext_batch_cur
+                    ])
+
+                    rel_valid_opts = [
+                        "", "HEAD OF FAMILY", "HUSBAND", "WIFE", "SON", "DAUGHTER",
+                        "SON IN LAW", "DAUGHTER IN LAW",
+                        "FATHER", "MOTHER", "BROTHER", "SISTER", "GRANDFATHER",
+                        "GRANDMOTHER", "GRANDSON", "GRANDDAUGHTER", "RELATIVE", "OTHER", "DEPENDENT"
+                    ]
+                    cat_valid_opts = ["", "ADULT", "SENIOR CITIZEN"] if pv_parish == "HONGKONG PARISH" else ["", "ADULT", "YOUTH", "KID", "SENIOR CITIZEN"]
+                    sw_valid_opts = [
+                        "", "WORKING", "STUDENT", "NONE", "OFW - WORKING", "DOMESTIC HELPER",
+                        "CAREGIVER", "DRIVER", "F&B / HOSPITALITY", "OFFICE / PROFESSIONAL",
+                        "PRIEST", "Church Staff", "Farmer", "Housekeeper"
+                    ]
+
+                    col_cfg_editor = {
+                        "No.": st.column_config.TextColumn("No.", width="small"),
+                        "Full Name": st.column_config.TextColumn("Full Name (Kumpletong Pangalan)", width="medium"),
+                        "Relationship": st.column_config.SelectboxColumn("Relationship", options=rel_valid_opts, width="medium"),
+                        "Sex": st.column_config.SelectboxColumn("Sex", options=["", "MALE", "FEMALE"], width="small"),
+                        "Birthdate": st.column_config.TextColumn("Birthdate (YYYY-MM-DD)", width="small"),
+                        "Age": st.column_config.TextColumn("Age", width="small"),
+                        "Category": st.column_config.SelectboxColumn("Category", options=cat_valid_opts, width="small"),
+                        "Civil Status": st.column_config.SelectboxColumn("Civil Status", options=["", "MARRIED", "SINGLE", "WIDOWED", "SEPARATED"], width="small"),
+                        "Student/Working": st.column_config.SelectboxColumn("Student/Working", options=sw_valid_opts, width="medium"),
+                        "Contact No.": st.column_config.TextColumn("Contact No.", width="medium"),
+                        "Church Member": st.column_config.SelectboxColumn("Church Member", options=["YES", "NO"], width="small"),
+                        "Status": st.column_config.SelectboxColumn("Status", options=ALL_PARISH_ACTIVE_STATUS_OPTIONS, width="medium"),
+                        "Baptized": st.column_config.SelectboxColumn("Baptized", options=["YES", "NO"], width="small"),
+                        "Baptism Date": st.column_config.TextColumn("Baptism Date", width="small"),
+                        "Current Address (If living separately)": st.column_config.TextColumn("Current Address", width="large"),
+                    }
+
+                    edited_preview_df = st.data_editor(
+                        df_preview_in,
+                        column_config=col_cfg_editor,
+                        num_rows="dynamic",
+                        use_container_width=True,
+                        hide_index=True,
+                        key=f"extracted_members_preview_data_editor_{pv_rev_k}"
+                    )
+
+                    # Build the authoritative, live-synced 29-Column Master Upload payload directly from the user's edits
+                    _em_num_29 = _normalize_phone_sim_number(pv_em_num.split("(")[0].strip()) or pv_em_num.split("(")[0].strip()
+                    _em_rel_29 = pv_em_num.split("(")[1].rstrip(")").strip() if "(" in pv_em_num else str(first_rec_meta.get("Emergency Relationship", ""))
+                    _full_addr_29 = ", ".join([x for x in [pv_house, pv_brgy, pv_city, pv_prov] if x.strip() and x.strip().upper() not in pv_house.strip().upper()])
+                    if pv_house.strip():
+                        _full_addr_29 = pv_house.strip() if not _full_addr_29 else f"{pv_house.strip()}, {_full_addr_29}"
+
+                    # Sync Head of Family name if the user edited the HEAD OF FAMILY row (or Row 1) inside III. Family Members Table
+                    _table_hof_candidate: Any = ""
+                    for _, _rh in edited_preview_df.iterrows():
+                        _r_fn_h = _clean_cell_str(_rh.get("Full Name", ""))
+                        _r_rel_h = _clean_cell_str(_rh.get("Relationship", "")).upper()
+                        if _r_fn_h and (_r_rel_h == "HEAD OF FAMILY" or not _table_hof_candidate):
+                            _table_hof_candidate = _r_fn_h
+                            if _r_rel_h == "HEAD OF FAMILY":
+                                break
+                    _orig_hof_meta = _clean_cell_str(first_rec_meta.get("Head of Family", first_rec_meta.get("Full Name", "")))
+                    if _table_hof_candidate and pv_hof.strip() == _orig_hof_meta and _table_hof_candidate != _orig_hof_meta:
+                        _resolved_hof_29 = _table_hof_candidate
+                    else:
+                        _resolved_hof_29 = pv_hof.strip() or _table_hof_candidate
+
+                    _rows_29: Any = []
+                    for _i29, _r29 in edited_preview_df.iterrows():
+                        _fn29 = _clean_cell_str(_r29.get("Full Name", ""))
+                        if not _fn29:
+                            continue
+                        _orig_row_in = df_preview_in.iloc[_i29].to_dict() if _i29 < len(df_preview_in) else {}
+                        _raw_ag29 = _clean_cell_str(_r29.get("Age", ""))
+                        _raw_bd29 = _clean_cell_str(_r29.get("Birthdate", ""))
+                        _bd29 = _normalize_handwritten_date_to_iso(_raw_bd29, age_hint=_raw_ag29) if _raw_bd29 else ""
+                        _bd_changed = (_raw_bd29 != _clean_cell_str(_orig_row_in.get("Birthdate", "")))
+                        _ag_changed = (_raw_ag29 != _clean_cell_str(_orig_row_in.get("Age", "")))
+                        if _ag_changed and _raw_ag29:
+                            _ag29 = _raw_ag29
+                        elif _bd29:
+                            _ag29 = compute_age_from_birthdate(_bd29) or _raw_ag29
+                        else:
+                            _ag29 = _raw_ag29
+
+                        _raw_ct29 = _clean_cell_str(_r29.get("Category", "")).upper()
+                        if _raw_ct29 in ("KIDS", "K"):
+                            _raw_ct29 = "KID"
+                        elif _raw_ct29 in ("SC", "SENIOR", "SENIORS"):
+                            _raw_ct29 = "SENIOR CITIZEN"
+                        _orig_ct_in = _clean_cell_str(_orig_row_in.get("Category", "")).upper()
+                        _ct_changed = (_raw_ct29 != _orig_ct_in)
+                        # Always respect the user's selected Category in III. Family Members Table;
+                        # only auto-compute Category from Age if Category was NOT manually changed AND (Birthdate/Age changed or Category is empty)
+                        if _ct_changed and _raw_ct29:
+                            _ct29 = _raw_ct29
+                        elif (_bd_changed or _ag_changed) and not _ct_changed and _ag29 and str(_ag29).isdigit():
+                            _ct29 = compute_category_from_age(_ag29) or _raw_ct29
+                        elif _raw_ct29:
+                            _ct29 = _raw_ct29
+                        elif _ag29 and str(_ag29).isdigit():
+                            _ct29 = compute_category_from_age(_ag29)
+                        else:
+                            _ct29 = "ADULT"
+
+                        _rel29 = "HEAD OF FAMILY" if pv_parish == "HONGKONG PARISH" else (_clean_cell_str(_r29.get("Relationship", "")) or ("HEAD OF FAMILY" if len(_rows_29) == 0 else "DEPENDENT"))
+                        _sex29 = _clean_cell_str(_r29.get("Sex", "")).upper()
+                        if not _sex29:
+                            _sex29 = "FEMALE" if _rel29 in ("WIFE", "DAUGHTER", "DAUGHTER IN LAW", "MOTHER", "SISTER", "GRANDMOTHER", "GRANDDAUGHTER") else "MALE"
+                        _civ29 = _clean_cell_str(_r29.get("Civil Status", "")).upper() or ("MARRIED" if _rel29 in ("WIFE", "HUSBAND") else "SINGLE")
+                        _raw_sw29 = _clean_cell_str(_r29.get("Student/Working", ""))
+                        if _raw_sw29.upper() in ("NONE", "N", "N/A", "NA"):
+                            _sw29 = "NONE"
+                        elif _raw_sw29:
+                            _sw29 = _raw_sw29
+                        else:
+                            _sw29 = "NONE" if _ct29 == "SENIOR CITIZEN" else ("STUDENT" if _ct29 in ("KID", "YOUTH") else "NONE")
+                        _con29 = _normalize_phone_sim_number(_clean_cell_str(_r29.get("Contact No.", ""))) or _clean_cell_str(_r29.get("Contact No.", "")) or (_normalize_phone_sim_number(pv_mob.strip()) if len(_rows_29) == 0 else "")
+                        _bapd29 = _normalize_handwritten_date_to_iso(_clean_cell_str(_r29.get("Baptism Date", ""))) if _clean_cell_str(_r29.get("Baptism Date", "")) else ""
+
+                        _rows_29.append({
+                            "Parish": pv_parish,
+                            "Family ID": pv_fid.strip() if pv_parish != "HONGKONG PARISH" else "",
+                            "Head of Family": _fn29 if pv_parish == "HONGKONG PARISH" else (_resolved_hof_29 or _fn29),
+                            "No.": str(len(_rows_29) + 1),
+                            "Full Name": _fn29,
+                            "Relationship": _rel29,
+                            "Sex": _sex29,
+                            "Birthdate": _bd29,
+                            "Age": _ag29,
+                            "Category": _ct29,
+                            "Civil Status": _civ29,
+                            "Student/Working": _sw29,
+                            "Contact No.": _con29,
+                            "Church Member": _clean_cell_str(_r29.get("Church Member", "YES")) or "YES",
+                            "Status": _clean_cell_str(_r29.get("Status", "ACTIVE")) or "ACTIVE",
+                            "Baptized": _clean_cell_str(_r29.get("Baptized", "YES")) or "YES",
+                            "Baptism Date": _bapd29,
+                            "Current Address (If living separately)": _clean_cell_str(_r29.get("Current Address (If living separately)", "")) or _full_addr_29,
+                            "Remarks": pv_rem.strip(),
+                            "Area/Zone": pv_area.strip(),
+                            "Cell Group": pv_cell.strip(),
+                            "House / Street / Purok": pv_house.strip() or _full_addr_29,
+                            "Barangay": pv_brgy.strip(),
+                            "City/Municipality": pv_city.strip(),
+                            "Province / Area": pv_prov.strip(),
+                            "ZIP Code": pv_zip.strip() or infer_philippine_postal_zip_code(pv_parish, pv_city, pv_brgy, pv_prov) or "2513",
+                            "Emergency Contact Name": pv_em_name.strip(),
+                            "Emergency Relationship": _em_rel_29,
+                            "Emergency Contact Number": _em_num_29,
+                            "Work Type": _clean_cell_str(_r29.get("Work Type", "")) if pv_parish == "HONGKONG PARISH" else "",
+                            "Day Off": _clean_cell_str(_r29.get("Day Off", "")) if pv_parish == "HONGKONG PARISH" else "",
+                        })
+
+                    with st.container(border=True):
+                        st.markdown("##### 📋 Tingnan ang Buong 29-Column Master Upload Format (Parish • Family ID • Head of Family • III. Family Members • Address • ZIP Code • Emergency Contact)")
+                        st.caption("Ito ang eksaktong 29-column final records (awtomatikong naka-sync sa bawat edit mo sa III. Family Members Table at ZIP Code sa itaas) na direktang ipapasok sa Google Drive Excel kapag pinindot mo ang Confirm & I-save:")
+                        st.dataframe(pd.DataFrame(_rows_29), use_container_width=True, hide_index=True)
+
+                    pv_btn_c1, pv_btn_c2, pv_btn_c3 = st.columns([1.8, 1.25, 1.05])
+                    with pv_btn_c2:
+                        if st.button("✨ Auto-Ayusin & Kumpletuhin ang Lahat ng Fields", use_container_width=True, key="btn_auto_fix_preview_fields"):
+                            raw_to_fix: Any = []
+                            em_num_parsed = _normalize_phone_sim_number(pv_em_num.split("(")[0].strip()) or pv_em_num.split("(")[0].strip()
+                            em_rel_parsed = pv_em_num.split("(")[1].rstrip(")").strip() if "(" in pv_em_num else str(first_rec_meta.get("Emergency Relationship", ""))
+                            inferred_zip_fx = pv_zip.strip() or infer_philippine_postal_zip_code(pv_parish, pv_city.strip(), pv_brgy.strip(), pv_prov.strip()) or "2513"
+                            for idx_fx, erow in edited_preview_df.iterrows():
+                                fn_ed = _clean_cell_str(erow.get("Full Name", ""))
+                                if not fn_ed:
+                                    continue
+                                if fn_ed.isupper() or fn_ed.islower():
+                                    fn_ed = fn_ed.title()
+                                d_fx = first_rec_meta.copy()
+                                for c_k in preview_cols:
+                                    d_fx[c_k] = _clean_cell_str(erow.get(c_k, ""))
+                                d_fx["Full Name"] = fn_ed
+                                d_fx["Parish"] = pv_parish
+                                d_fx["Family ID"] = pv_fid.strip()
+                                d_fx["Head of Family"] = (pv_hof.strip().title() if (pv_hof.strip().isupper() or pv_hof.strip().islower()) else pv_hof.strip()) or fn_ed
+                                d_fx["Area/Zone"] = pv_area.strip()
+                                d_fx["Cell Group"] = pv_cell.strip()
+                                d_fx["House / Street / Purok"] = pv_house.strip()
+                                d_fx["Barangay"] = pv_brgy.strip()
+                                d_fx["City/Municipality"] = pv_city.strip()
+                                d_fx["Province / Area"] = pv_prov.strip()
+                                d_fx["ZIP Code"] = inferred_zip_fx
+                                d_fx["Contact No."] = _normalize_phone_sim_number(d_fx.get("Contact No.", "")) or (_normalize_phone_sim_number(pv_mob.strip()) if idx_fx == 0 else d_fx.get("Contact No.", ""))
+                                d_fx["Emergency Contact Name"] = pv_em_name.strip().title() if (pv_em_name.strip().isupper() or pv_em_name.strip().islower()) else pv_em_name.strip()
+                                d_fx["Emergency Relationship"] = em_rel_parsed
+                                d_fx["Emergency Contact Number"] = em_num_parsed
+                                d_fx["Remarks"] = pv_rem.strip()
+                                raw_to_fix.append(d_fx)
+                            fixed_batch = _auto_clean_and_complete_family_records(raw_to_fix, pv_parish)
+                            if fixed_batch:
+                                for fb_r in fixed_batch:
+                                    if not _clean_cell_str(fb_r.get("ZIP Code", "")):
+                                        fb_r["ZIP Code"] = inferred_zip_fx
+                                st.session_state["extracted_members_batch"] = fixed_batch
+                                st.session_state["add_form_refresh_counter"] = st.session_state.get("add_form_refresh_counter", 0) + 1
+                                st.success("✨ Awtomatikong naayos at nakumpleto ang lahat ng fields, Age, Category, Mobile No., Address, at ZIP Code!")
+                                st.rerun()
+                    with pv_btn_c3:
+                        if st.button("🆕 Susunod na Pamilya (Reset)", use_container_width=True, key="btn_reset_for_next_family"):
+                            st.session_state.pop("extracted_members_batch", None)
+                            st.session_state.pop("extracted_pdf_page_previews", None)
+                            st.session_state.pop("_last_processed_upload_sig", None)
+                            st.session_state.pop("_last_auto_save_banner", None)
+                            st.session_state.pop("_last_uploaded_drive_links", None)
+                            st.session_state.pop("_last_upload_folder_error", None)
+                            st.session_state["uploader_widget_reset_key"] = st.session_state.get("uploader_widget_reset_key", 0) + 1
+                            st.session_state["add_form_refresh_counter"] = st.session_state.get("add_form_refresh_counter", 0) + 1
+                            st.rerun()
+                    with pv_btn_c1:
+                        _filled_cnt_btn = sum(1 for _, _er in edited_preview_df.iterrows() if _clean_cell_str(_er.get("Full Name", "")))
+                        if st.button(f"💾 Confirm & I-save / I-update sa Google Drive ({_filled_cnt_btn} Miyembro → {pv_fid})", type="primary", use_container_width=True, key="btn_save_preview_editor_to_drive"):
+                            # Ensure any uploaded Form PDF / Form Images are ALSO uploaded to CTG MEMBERS DATABASE ALL PARISH -> pv_parish!
+                            if not st.session_state.get("_last_uploaded_drive_links"):
+                                new_up_links: Any = []
+                                for b_item in st.session_state.get("_pending_raw_upload_files", []):
+                                    u_lnk, u_m = upload_member_image_to_parish_database_folder(
+                                        b_item["bytes"],
+                                        f"CTG_Form_{pv_parish.replace(' ', '_')}_{pv_fid.strip()}_{b_item['name']}",
+                                        b_item["type"],
+                                        pv_parish
+                                    )
+                                    if u_lnk:
+                                        new_up_links.append((b_item["name"], u_lnk))
+                                if st.session_state.get("extracted_pdf_page_previews"):
+                                    stitched_b = build_stitched_family_form_jpeg_bytes(st.session_state["extracted_pdf_page_previews"])
+                                    if stitched_b:
+                                        img_lnk, _ = upload_member_image_to_parish_database_folder(
+                                            stitched_b,
+                                            f"CTG_Form_Image_{pv_parish.replace(' ', '_')}_{pv_fid.strip()}_{(pv_hof.strip() or 'Family').replace(' ', '_')}.jpg",
+                                            "image/jpeg",
+                                            pv_parish
+                                        )
+                                        if img_lnk:
+                                            new_up_links.append((f"{pv_fid.strip()}_Form_Image.jpg", img_lnk))
+                                if new_up_links:
+                                    st.session_state["_last_uploaded_drive_links"] = new_up_links
+
+                            if pv_photo is not None:
+                                with st.spinner(f"Ina-upload ang litrato sa CTG MEMBERS DATABASE ALL PARISH → {pv_parish}..."):
+                                    p_bytes = pv_photo.read()
+                                    p_link, p_msg = upload_member_image_to_parish_database_folder(
+                                        p_bytes,
+                                        f"CTG_Member_{pv_fid.strip()}_{pv_hof.strip() or 'Photo'}.jpg",
+                                        pv_photo.type or "image/jpeg",
+                                        pv_parish
+                                    )
+                                    if p_link:
+                                        st.info(f"📸 Na-upload ang litrato sa Google Drive ([Buksan]({p_link}))")
+
+                            # Submit the EXACT 29-column rows displayed in 'Tingnan ang Buong 29-Column Master Upload Format' (_rows_29)
+                            # without running _auto_clean_and_complete_family_records so 100% of the user's manual edits and row order are preserved!
+                            valid_edited_rows = [r_item.copy() for r_item in _rows_29]
+                            if not valid_edited_rows:
+                                st.warning("⚠️ Walang nakalistang Full Name sa III. Family Members Table.")
+                            else:
+                                with st.spinner(f"Sine-save at ina-update ang {len(valid_edited_rows)} miyembro sa Google Drive (HEAD OF FAMILY MASTER + {pv_parish})..."):
+                                    if pv_parish == "HONGKONG PARISH":
+                                        saved_c = 0
+                                        msgs_c: Any = []
+                                        for m_hk in valid_edited_rows:
+                                            ok_h, msg_h = append_new_member_to_excel_and_sync(ACTIVE_SPREADSHEET_URL, m_hk, [])
+                                            if ok_h:
+                                                saved_c += 1
+                                            msgs_c.append(msg_h)
+                                        ok_all_pv = (saved_c > 0)
+                                        final_pv_msg = " | ".join(msgs_c)
+                                    else:
+                                        ok_all_pv, final_pv_msg = append_new_member_to_excel_and_sync(
+                                            ACTIVE_SPREADSHEET_URL,
+                                            valid_edited_rows[0],
+                                            valid_edited_rows[1:] if len(valid_edited_rows) > 1 else []
+                                        )
+                                    if ok_all_pv:
+                                        saved_fid_now = _clean_cell_str(valid_edited_rows[0].get("Family ID", pv_fid.strip()))
+                                        for vr in valid_edited_rows:
+                                            vr["Family ID"] = saved_fid_now
+                                        st.session_state["extracted_members_batch"] = valid_edited_rows
+                                        # Generate clean formatted Family Form .xlsx using openpyxl and upload to Parish Google Drive folder
                                         try:
-                                            sync_all_app_data_to_external_hard_drive()
+                                            fam_xlsx_bytes = build_populated_family_info_form_excel_bytes(valid_edited_rows)
+                                            safe_hof_fn = re.sub(r"[^A-Za-z0-9_-]+", "_", (_resolved_hof_29 or "Family").strip()).strip("_")
+                                            xlsx_drive_fn = f"CTG_Family_Form_{pv_parish.replace(' ', '_')}_{saved_fid_now}_{safe_hof_fn}.xlsx"
+                                            x_lnk, _ = upload_member_image_to_parish_database_folder(
+                                                fam_xlsx_bytes,
+                                                xlsx_drive_fn,
+                                                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                                pv_parish
+                                            )
+                                            if x_lnk:
+                                                cur_lnks = list(st.session_state.get("_last_uploaded_drive_links") or [])
+                                                cur_lnks.append((xlsx_drive_fn, x_lnk))
+                                                st.session_state["_last_uploaded_drive_links"] = cur_lnks
                                         except Exception:
                                             pass
-                                    st.session_state["_last_auto_save_banner"] = (True, f"✅ {final_pv_msg}")
-                                    st.session_state["add_form_refresh_counter"] = st.session_state.get("add_form_refresh_counter", 0) + 1
-                                    st.cache_data.clear()
-                                    master_members_df, excel_filename = load_complete_parish_members(ACTIVE_SPREADSHEET_URL)
-                                    st.success(f"✅ {final_pv_msg}")
-                                    st.rerun()
-                                else:
-                                    st.error(final_pv_msg)
-
-
-    # =================================================================
-    # LIVE DATABASE VERIFICATION TABLE FOR THE SELECTED PARISH
-    # =================================================================
-    st.markdown("---")
-    with st.expander(f"📊 Live Verification: Mga Naka-save nang Pamilya at Miyembro sa {def_p_auto} ({cur_p_fams} Pamilya • {cur_p_mems} Miyembro)", expanded=True):
-        st.caption(f"Ito ang live na listahan ng lahat ng naka-save sa **`{def_p_auto}`** sheet at **`HEAD OF FAMILY MASTER`** sa `CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx`.")
-        if parish_cur_df.empty:
-            st.info(f"Wala pang naka-save na miyembro sa {def_p_auto}.")
-        else:
-            disp_cols_ver = [
-                c for c in [
-                    "Family ID", "No.", "Full Name", "Relationship", "Sex", "Birthdate", "Age",
-                    "Category", "Civil Status", "Student/Working", "Contact No.",
-                    "Church Member", "Status", "Baptized", "Area/Zone",
-                    "Emergency Contact Name", "Emergency Relationship", "Emergency Contact Number",
-                    "Current Address (If living separately)", "Remarks"
-                ]
-                if c in parish_cur_df.columns
-            ]
-            st.dataframe(parish_cur_df[disp_cols_ver], use_container_width=True, hide_index=True)
-    st.stop()
-
-elif app_mode == "🙏 Prayer Wall & Categorizer":
-    st.session_state["active_page_id"] = "home_overview"
-    st.session_state["nav_radio"] = "🏠 Home Overview"
-    st.rerun()
-
-# =====================================================================
-# 6. ANNOUNCEMENT BROADCASTER
-# =====================================================================
-elif app_mode == "📢 Announcement Broadcaster":
-    render_breadcrumbs(["CTG Ministries Database", "4. Admin Control & Queue", "Announcement Broadcaster"])
-    render_title_with_logo("AI Announcement Broadcaster")
-    blang = st.selectbox("Wika:", ["Tagalog", "Ilokano", "English"])
-    et = st.text_input("Pamagat:")
-    ed = st.text_area("Detalye:")
-    em = st.text_input("Email ng Tatanggap:")
-    if st.button("Magpadala", type="primary"):
-        if et and ed and em:
-            client = genai.Client(api_key=get_valid_gemini_keys()[0])
-            body = safe_generate_content(
-                client,
-                selected_model,
-                f"Gumawa ng pormal na announcement mula sa Church of the Temple of God (CTG) "
-                f"(kung saan ang araw ng pagsamba ay tuwing Sabado / Saturday) tungkol sa {et}. Detalye: {ed}. Isulat sa {blang}."
-            ).text
-            res = send_email_via_gmail(em, f"CTG Announcement: {et}", body)
-            st.success(res)
-        else:
-            st.warning("Punan ang lahat.")
-    st.stop()
-
-# =====================================================================
-# 7. APP SETTINGS (THEME, EXCEL DRIVE MANAGER, AT API CREDENTIALS + 403 FIX)
-# =====================================================================
-elif app_mode == "🛠️ App Settings":
-    render_breadcrumbs(["CTG Ministries Database", "5. Community & System", "App Settings & Security"])
-    render_title_with_logo("🛠️ App Controller, Theme, Excel Sync & Configuration Settings", "I-customize ang hitsura ng app, i-manage ang Google Drive Excel File, at i-update ang API settings.")
-
-    is_master_admin_settings = (st.session_state.user_role == "Master Admin")
-    if not is_master_admin_settings:
-        st.info("🔒 **Protected Access Mode:** Ang iyong account ay may pahintulot lamang sa sarili mong **Theme Preferences** at **Account Security**. Ang Master Admin Settings, Secrets, Hard Drive Backup, at System Controls ay protektado.")
-        tab_ui, tab_security = st.tabs([
-            "🎨 Theme & Display Preferences",
-            "🔐 Aking Account Security & Password"
-        ])
-        tab_heads: Any = None
-        tab_excel: Any = None
-        tab_api: Any = None
-        tab_health: Any = None
-    else:
-        tab_ui, tab_heads, tab_security, tab_excel, tab_api, tab_health = st.tabs([
-            "🎨 Theme, Display & App Controller",
-            "👑 Supreme Head, Asawa & 2 Diocese Heads Editor",
-            "🔐 Account Security, Username/Password & Access Control",
-            "📊 Google Drive Links & Separate Upload Center",
-            "🔑 API & Google Drive / Gmail Credentials (Fix 403 Scope)",
-            "🩺 System Health & Diagnostics"
-        ])
-
-    with tab_ui:
-        st.subheader("🎛️ App Appearance & Controller Settings")
-        c_u1, c_u2 = st.columns(2)
-        with c_u1:
-            theme_list = ["🌙 Dark Mode", "☀️ Light Mode", "⛪ Royal Blue Ministry"]
-            new_ui_theme = st.radio(
-                "1. Pumili ng Kulay / Theme ng App:",
-                theme_list,
-                index=theme_list.index(st.session_state.ui_theme) if st.session_state.ui_theme in theme_list else 0
-            )
-            font_list = ["Normal (100%)", "Large (115%)", "Extra Large (130%)"]
-            new_ui_font = st.radio(
-                "2. Laki ng Teksto (Font Size Controller):",
-                font_list,
-                index=font_list.index(st.session_state.ui_font_size) if st.session_state.ui_font_size in font_list else 0
-            )
-        with c_u2:
-            dens_list = ["Standard (Comfortable)", "Compact (Mas Maraming Data)"]
-            new_ui_dens = st.radio(
-                "3. Card & Table Layout Spacing:",
-                dens_list,
-                index=dens_list.index(st.session_state.ui_density) if st.session_state.ui_density in dens_list else 0
-            )
-            lang_list = ["Tagalog", "Ilokano", "English"]
-            new_ui_lang = st.selectbox(
-                "4. Wika ng App at AI Assistant (Ilokano, Tagalog, English):",
-                lang_list,
-                index=lang_list.index(st.session_state.ui_default_lang) if st.session_state.ui_default_lang in lang_list else 0
-            )
-            new_side_rec = st.checkbox(
-                "5. Laging ipakita ang Records Panel sa gilid ng Workspace",
-                value=st.session_state.ui_show_side_records
-            )
-
-        st.divider()
-        col_btn_ui1, col_btn_ui2 = st.columns([1.5, 1.5])
-        with col_btn_ui1:
-            if st.button("✅ I-apply ang Theme at Controller Settings", type="primary", use_container_width=True):
-                st.session_state.ui_theme = new_ui_theme
-                st.session_state.ui_font_size = new_ui_font
-                st.session_state.ui_density = new_ui_dens
-                st.session_state.ui_default_lang = new_ui_lang
-                st.session_state.ui_show_side_records = new_side_rec
-                st.success("Na-update na ang Theme at App Controller!")
-                st.rerun()
-        with col_btn_ui2:
-            if st.button("🧹 I-clear ang App Cache & Refresh Data", use_container_width=True):
-                st.cache_data.clear()
-                st.cache_resource.clear()
-                st.success("Na-clear na ang cache at na-refresh ang data!")
-                st.rerun()
-
-    if tab_heads is not None:
-        with tab_heads:
-            if st.session_state.user_role == "Master Admin" or st.session_state.get("login_role") == "Master Admin":
-                render_master_admin_heads_editor_panel(context_key="app_settings_heads")
-            else:
-                _my_p_set = st.session_state.get("assigned_parish", PARISH_ORDER[0])
-                _my_r_set = get_default_parish_leader_role_title(_my_p_set)
-                st.info(f"🔒 Ang **👑 Master Admin Editor (Supreme Head, Asawa, at 2 Diocese Heads)** ay para lamang sa **Master Admin**. Maaari mong i-update ang iyong **{_my_r_set} Profile & Picture ({_my_p_set})** sa kaliwang Sidebar Control Panel (`👤 I-edit ang Aking {_my_r_set} Profile & Picture`).")
-
-    with tab_security:
-        st.subheader("🔐 Account Security, Encrypted Passwords (PBKDF2-SHA256) & User Access Control")
-        st.caption("Ang lahat ng passwords ay naka-encrypt gamit ang **PBKDF2-HMAC-SHA256 (120,000 iterations + cryptographic salt)** upang maging ligtas ang buong database.")
-
-        acc_reg = load_encrypted_accounts_registry()
-        is_master_sec = (st.session_state.user_role == "Master Admin" or st.session_state.get("login_role") == "Master Admin")
-        my_slot_key = "MASTER ADMIN" if is_master_sec else (get_current_diocese_scope_key() if is_current_user_diocese_admin() else st.session_state.get("assigned_parish", PARISH_ORDER[0]))
-        my_acc_obj = acc_reg.get(my_slot_key, {})
-
-        if not is_master_sec:
-            st.markdown(f"#### 👤 Aking Account Security — `{my_slot_key}`")
-            st.info(
-                f"📌 **Kasalukuyang Username:** `{my_acc_obj.get('username', my_slot_key.lower())}` | "
-                f"**Encryption:** `PBKDF2-HMAC-SHA256` | "
-                f"**1-Time Self-Setup Status:** `{'✅ Nakapagpalit Na (Locked)' if my_acc_obj.get('one_time_changed') else '🟢 Maaari Pang Magpalit (1 Beses)'}`"
-            )
-            if my_acc_obj.get("one_time_changed"):
-                st.warning(
-                    "🔒 **Tapos na ang iyong 1-Time Username & Password Setup.** "
-                    "Para sa seguridad ng parokya, isang beses lamang maaaring magpalit ang Parish User nang mag-isa. "
-                    "Kung kailangan mong magpa-reset ng Username o Password, makipag-ugnayan sa **Master Admin**."
-                )
-            else:
-                with st.form("parish_user_one_time_cred_form"):
-                    st.markdown("##### ✍️ Gumawa ng Iyong Sariling Username at Encrypted Password (1-Time Only)")
-                    st.caption("Babala: Isang beses mo lamang itong mababago nang mag-isa. Tandaang mabuti ang iyong ilalagay na Username at Password.")
-                    new_u_self = st.text_input("👤 Bagong Username:", value=str(my_acc_obj.get("username", ""))).strip().lower()
-                    new_p_self = st.text_input("🔑 Bagong Password (Case-Sensitive):", type="password").strip()
-                    conf_p_self = st.text_input("🔑 Kumpirmahin ang Bagong Password:", type="password").strip()
-                    if st.form_submit_button("💾 I-encrypt at I-save ang Aking Bagong Username & Password (1-Time Setup)", type="primary", use_container_width=True):
-                        if not new_u_self or len(new_u_self) < 3:
-                            st.error("⚠️ Ang Username ay dapat may kahit 3 characters.")
-                        elif not new_p_self or len(new_p_self) < 4:
-                            st.error("⚠️ Ang Password ay dapat may kahit 4 characters.")
-                        elif new_p_self != conf_p_self:
-                            st.error("❌ Hindi magkatugma ang Bagong Password at Kumpirmasyon ng Password.")
-                        else:
-                            # Ensure username doesn't collide with another parish
-                            collision: Any = False
-                            for k_o, v_o in acc_reg.items():
-                                if k_o != my_slot_key and str(v_o.get("username", "")).strip().lower() == new_u_self:
-                                    collision = True
-                                    break
-                            if collision:
-                                st.error("⚠️ Ginagamit na ng ibang Parokya ang Username na iyan. Pumili ng ibang Username.")
-                            else:
-                                acc_reg[my_slot_key]["username"] = new_u_self
-                                acc_reg[my_slot_key]["pw_hash"] = encrypt_password_pbkdf2(new_p_self)
-                                acc_reg[my_slot_key]["one_time_changed"] = True
-                                acc_reg[my_slot_key]["updated_at"] = get_philippine_datetime_str()
-                                save_encrypted_accounts_registry(acc_reg)
-                                record_security_audit_event("AUTH_PASSWORD_RESET", f"1-Time self credential setup completed for '{my_slot_key}' (new username='{new_u_self}')", severity="LOW", outcome="SUCCESS")
-                                st.session_state.logged_in_username = new_u_self
-                                st.success(f"✅ Matagumpay na na-save at na-encrypt ang iyong bagong Username (`{new_u_self}`) at Password!")
-                                st.rerun()
-        else:
-            st.markdown("#### 🛡️ Master Admin Control: Lahat ng User Accounts, Access Lock & Encrypted Password Manager")
-            st.caption("Bilang Master Admin, kontrolado mo ang access ng lahat ng 10 Parokya. Maaari mong i-lock/i-unlock ang access ng kahit sinong user, buksan muli ang kanilang 1-Time Password Setup, o direktang palitan ang kanilang Username at Encrypted Password.")
-
-            acc_rows_disp: Any = []
-            for slot_k in ["MASTER ADMIN"] + DIOCESE_ACCOUNT_KEYS + PARISH_ORDER + [f"{p} (ENCODER)" for p in PARISH_ORDER] + [f"{p} (VIEWER)" for p in PARISH_ORDER]:
-                ao = acc_reg.get(slot_k, {})
-                h_str = str(ao.get("pw_hash", ""))
-                enc_badge = "PBKDF2-HMAC-SHA256 (Salted)" if h_str.startswith("pbkdf2_sha256$") else "SHA-256 Digest"
-                acc_rows_disp.append({
-                    "Account / Parokya": slot_k,
-                    "Role": ao.get("role", "Parish Leader"),
-                    "Active Username": ao.get("username", ""),
-                    "Access Status": "🟢 Active (Allowed)" if ao.get("is_active", True) else "🔴 Locked (Disabled)",
-                    "1-Time Self-Change": "✅ Used (Locked)" if ao.get("one_time_changed") else "🟢 Available (1x)",
-                    "Password Encryption": enc_badge,
-                    "Last Updated": ao.get("updated_at", ""),
-                })
-            st.dataframe(pd.DataFrame(acc_rows_disp), use_container_width=True, hide_index=True)
-
-            st.markdown("##### ⚙️ I-manage ang Account, 5-Tier RBAC Role, Access Lock, o Encrypted Password")
-            target_slots_all = list(acc_reg.keys())
-            sel_acc_slot = st.selectbox("🎯 Piliin ang Account / Parokya na I-ma-manage:", target_slots_all, key="admin_sec_slot_sel")
-            sel_ao = acc_reg.get(sel_acc_slot, {})
-            role_choices = ["Master Admin", "Diocese Admin", "Parish Leader", "Encoder", "Viewer"]
-            cur_r_val = str(sel_ao.get("role", "Parish Leader"))
-            cur_r_idx = role_choices.index(cur_r_val) if cur_r_val in role_choices else 2
-
-            with st.form("master_admin_manage_account_form"):
-                mc1, mc2, mc3, mc4 = st.columns([1.2, 1.2, 1.1, 1.3])
-                with mc1:
-                    adm_new_u = st.text_input("👤 Username:", value=str(sel_ao.get("username", ""))).strip().lower()
-                with mc2:
-                    adm_new_p = st.text_input("🔑 Bagong Password (Mag-type lang kung papalitan):", type="password", placeholder="Leave blank to keep current password").strip()
-                with mc3:
-                    adm_new_role = st.selectbox(
-                        "🛡️ RBAC Role:",
-                        role_choices,
-                        index=cur_r_idx,
-                        format_func=normalize_rbac_role_display,
-                        disabled=(sel_acc_slot == "MASTER ADMIN")
-                    )
-                with mc4:
-                    adm_is_act = st.checkbox(
-                        "🟢 Active Access (Pinapayagang Mag-login)",
-                        value=bool(sel_ao.get("is_active", True)),
-                        disabled=(sel_acc_slot == "MASTER ADMIN")
-                    )
-                    adm_reset_1x = st.checkbox(
-                        "🔓 I-reset ang 1-Time Change Limit & Brute-Force Lockout",
-                        value=not bool(sel_ao.get("one_time_changed", False))
-                    )
-
-                if st.form_submit_button(f"💾 I-save ang Security Settings para sa '{sel_acc_slot}'", type="primary", use_container_width=True):
-                    if not adm_new_u:
-                        st.warning("Pakilagay ang Username.")
-                    else:
-                        acc_reg[sel_acc_slot]["username"] = adm_new_u
-                        if adm_new_p:
-                            acc_reg[sel_acc_slot]["pw_hash"] = encrypt_password_pbkdf2(adm_new_p)
-                        if sel_acc_slot != "MASTER ADMIN":
-                            acc_reg[sel_acc_slot]["is_active"] = bool(adm_is_act)
-                            acc_reg[sel_acc_slot]["role"] = adm_new_role
-                        acc_reg[sel_acc_slot]["one_time_changed"] = (not bool(adm_reset_1x))
-                        acc_reg[sel_acc_slot]["updated_at"] = f"{get_philippine_datetime_str()} (by Super Admin)"
-                        _LOGIN_RATE_LIMIT_TRACKER.pop(adm_new_u, None)
-                        save_encrypted_accounts_registry(acc_reg)
-                        record_security_audit_event("ADMIN_ACCOUNT_UPDATED", f"Updated account '{sel_acc_slot}' (user='{adm_new_u}', role='{adm_new_role}', active={adm_is_act})", "INFO")
-                        st.success(f"✅ Matagumpay na na-update ang Account at 5-Tier RBAC Settings para sa **{sel_acc_slot}**!")
-                        st.rerun()
-
-            st.divider()
-            # =====================================================================
-            # 🛡️ CTG SECURITY MONITORING & INTRUSION DETECTION DASHBOARD (MASTER ADMIN)
-            # =====================================================================
-            aud_events_all = load_live_security_audit_events()
-
-            now_ts_dash = time.time()
-            active_lockouts = [
-                v for v in _LOGIN_RATE_LIMIT_TRACKER.values()
-                if isinstance(v, dict) and float(v.get("locked_until", 0.0) or 0.0) > now_ts_dash
-            ]
-            disabled_reg_accs = [
-                k for k, v in acc_reg.items()
-                if isinstance(v, dict) and not v.get("is_active", True)
-            ]
-            locked_total_cnt = len(active_lockouts) + len(disabled_reg_accs)
-
-            succ_logins_cnt = sum(1 for e in aud_events_all if str(e.get("event_type", "")) in ("AUTH_LOGIN_SUCCESS", "LOGIN_SUCCESS"))
-            fail_logins_cnt = sum(1 for e in aud_events_all if str(e.get("event_type", "")) in ("AUTH_LOGIN_FAILED", "AUTH_ACCOUNT_LOCKOUT", "AUTH_LOCKOUT_BLOCKED"))
-            suspicious_cnt = sum(
-                1 for e in aud_events_all
-                if str(e.get("risk_level", e.get("severity", ""))).upper() in ("CRITICAL", "HIGH", "MEDIUM", "WARNING")
-                or str(e.get("outcome", "")) == "FAILURE"
-                or bool(e.get("ids_rule"))
-            )
-            access_viol_cnt = sum(
-                1 for e in aud_events_all
-                if any(k in str(e.get("event_type", "")) for k in ("RBAC_", "VIOLATION", "UNAUTHORIZED", "SPOOF", "BOMB", "MALICIOUS"))
-            )
-            admin_changes_cnt = sum(
-                1 for e in aud_events_all
-                if any(k in str(e.get("event_type", "")) for k in ("ADMIN_", "ROLE_", "PASSWORD_RESET", "BACKUP_RESTORED", "USER_ACCOUNT"))
-            )
-            file_activity_cnt = sum(
-                1 for e in aud_events_all
-                if any(k in str(e.get("event_type", "")) for k in ("FILE_UPLOAD", "FILE_DOWNLOAD", "FILE_EXTRACTED", "RECORD_SAVED_TO_DRIVE", "UPLOAD_"))
-            )
-
-            chain_ok, chain_cnt, chain_msg = verify_audit_log_hash_chain(aud_events_all)
-            chain_badge_col = "#10B981" if chain_ok else "#EF4444"
-
-            # Build recent 6 events rows for the dark CTG Security Monitoring card
-            recent_trs_html: Any = []
-            for ev_r in aud_events_all[-6:][::-1]:
-                dt_disp = html_esc(ev_r.get("timestamp") or ev_r.get("utc_timestamp") or "—")
-                ev_type_disp = html_esc(ev_r.get("event_type", "EVENT"))
-                ev_act_disp = html_esc(ev_r.get("attempted_username") or ev_r.get("actor") or "system")
-                ev_det_disp = html_esc(str(ev_r.get("details", ""))[:85])
-                r_lvl = str(ev_r.get("risk_level") or ev_r.get("severity") or "Informational").capitalize()
-                out_v = str(ev_r.get("outcome") or ("FAILURE" if r_lvl in ("Critical", "High") else "SUCCESS"))
-                st_col = "#EF4444" if (out_v == "FAILURE" or r_lvl in ("Critical", "High")) else ("#F59E0B" if r_lvl == "Medium" else "#10B981")
-                recent_trs_html.append(
-                    f"<tr style='border-bottom:1px solid rgba(255,255,255,0.07);'>"
-                    f"<td style='padding:10px 8px;color:#94A3B8;font-size:0.82rem;white-space:nowrap;'>{dt_disp}</td>"
-                    f"<td style='padding:10px 8px;color:#F8FAFC;font-size:0.84rem;'><b>{ev_type_disp}</b> • <code>{ev_act_disp}</code> — <span style='color:#CBD5E1;'>{ev_det_disp}</span></td>"
-                    f"<td style='padding:10px 8px;text-align:right;white-space:nowrap;'><span style='background:{st_col}22;color:{st_col};border:1px solid {st_col}66;padding:2px 9px;border-radius:12px;font-size:0.75rem;font-weight:700;'>{html_esc(r_lvl)} • {html_esc(out_v)}</span></td>"
-                    f"</tr>"
-                )
-            if not recent_trs_html:
-                recent_trs_html.append(
-                    "<tr><td style='padding:12px 8px;color:#64748B;'>—</td>"
-                    "<td style='padding:12px 8px;color:#94A3B8;'>No security events recorded yet</td>"
-                    "<td style='padding:12px 8px;text-align:right;color:#64748B;'>—</td></tr>"
-                )
-
-            st.markdown(
-                f"<div style='background:#08090C;border:1px solid rgba(255,255,255,0.12);border-radius:16px;padding:26px 28px;margin:14px 0 18px 0;box-shadow:0 10px 30px rgba(0,0,0,0.45);'>"
-                f"<div style='display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px;margin-bottom:20px;'>"
-                f"<div>"
-                f"<div style='font-size:1.38rem;font-weight:800;color:#FFFFFF;letter-spacing:-0.3px;'>CTG Security Monitoring</div>"
-                f"<div style='font-size:0.86rem;color:#94A3B8;margin-top:3px;'>Live Intrusion Detection &amp; Tamper-Evident Audit Telemetry — Master Admin View</div>"
-                f"</div>"
-                f"<span style='background:{chain_badge_col}1F;color:{chain_badge_col};border:1px solid {chain_badge_col}66;padding:4px 12px;border-radius:999px;font-size:0.76rem;font-weight:700;'>"
-                f"🔗 Hash Chain: {html_esc(chain_msg)}</span>"
-                f"</div>"
-                f"<div style='display:grid;grid-template-columns:repeat(auto-fit, minmax(210px, 1fr));gap:22px;margin-bottom:22px;'>"
-                f"<div>"
-                f"<div style='color:#EF4444;font-size:1.1rem;margin-bottom:6px;'>🛡️</div>"
-                f"<div style='font-size:2.1rem;font-weight:800;color:#EF4444;line-height:1.1;'>{suspicious_cnt}</div>"
-                f"<div style='font-size:0.98rem;font-weight:700;color:#FFFFFF;margin-top:6px;'>Suspicious Attempts</div>"
-                f"<div style='font-size:0.80rem;color:#94A3B8;margin-top:2px;'>Unusual login activity ({fail_logins_cnt} failed logins)</div>"
-                f"</div>"
-                f"<div>"
-                f"<div style='color:#F97316;font-size:1.1rem;margin-bottom:6px;'>🔒</div>"
-                f"<div style='font-size:2.1rem;font-weight:800;color:#FFFFFF;line-height:1.1;'>{locked_total_cnt}</div>"
-                f"<div style='font-size:0.98rem;font-weight:700;color:#FFFFFF;margin-top:6px;'>Locked Accounts</div>"
-                f"<div style='font-size:0.80rem;color:#94A3B8;margin-top:2px;'>Temporary session lockouts &amp; disabled accounts</div>"
-                f"</div>"
-                f"<div>"
-                f"<div style='color:#94A3B8;font-size:1.1rem;margin-bottom:6px;'>👥</div>"
-                f"<div style='font-size:2.1rem;font-weight:800;color:#FFFFFF;line-height:1.1;'>{succ_logins_cnt}</div>"
-                f"<div style='font-size:0.98rem;font-weight:700;color:#FFFFFF;margin-top:6px;'>Successful Logins</div>"
-                f"<div style='font-size:0.80rem;color:#94A3B8;margin-top:2px;'>Recorded sessions ({admin_changes_cnt} admin changes)</div>"
-                f"</div>"
-                f"<div>"
-                f"<div style='color:#EF4444;font-size:1.1rem;margin-bottom:6px;'>❎</div>"
-                f"<div style='font-size:2.1rem;font-weight:800;color:#FFFFFF;line-height:1.1;'>{access_viol_cnt}</div>"
-                f"<div style='font-size:0.98rem;font-weight:700;color:#FFFFFF;margin-top:6px;'>Access Violations</div>"
-                f"<div style='font-size:0.80rem;color:#94A3B8;margin-top:2px;'>Unauthorized resource requests ({file_activity_cnt} file events)</div>"
-                f"</div>"
-                f"</div>"
-                f"<div style='font-size:1.02rem;font-weight:700;color:#FFFFFF;margin-bottom:10px;'>Recent Security Events</div>"
-                f"<div style='overflow-x:auto;'>"
-                f"<table style='width:100%;border-collapse:collapse;'>"
-                f"<thead><tr style='border-bottom:1px solid rgba(255,255,255,0.14);'>"
-                f"<th style='text-align:left;padding:8px;color:#CBD5E1;font-size:0.80rem;'>Date / Time</th>"
-                f"<th style='text-align:left;padding:8px;color:#CBD5E1;font-size:0.80rem;'>Event</th>"
-                f"<th style='text-align:right;padding:8px;color:#CBD5E1;font-size:0.80rem;'>Status</th>"
-                f"</tr></thead>"
-                f"<tbody>{''.join(recent_trs_html)}</tbody>"
-                f"</table></div></div>",
-                unsafe_allow_html=True
-            )
-
-            # 6-Way Searchable & Filterable Audit Log Explorer + Configurable Intrusion Detection Rules
-            with st.expander("🔍 Searchable & Filterable Audit Logs (Date Range • Username • Role • Parish • Event Type • Risk Level)", expanded=True):
-                if not aud_events_all:
-                    st.info("Wala pang naitalang security event.")
-                else:
-                    df_aud = pd.DataFrame(aud_events_all[::-1])
-                    for req_c, def_v in [
-                        ("event_id", ""), ("utc_timestamp", ""), ("timestamp", ""), ("user_id", ""),
-                        ("attempted_username", ""), ("user_role", ""), ("assigned_parish", ""),
-                        ("event_type", ""), ("outcome", "SUCCESS"), ("risk_level", "Informational"),
-                        ("denial_reason", ""), ("correlation_id", ""), ("client_info", ""),
-                        ("source_ip", "untrusted/omitted"), ("details", ""), ("entry_hash", "")
-                    ]:
-                        if req_c not in df_aud.columns:
-                            df_aud[req_c] = def_v
-                        df_aud[req_c] = df_aud[req_c].fillna(def_v).astype(str)
-
-                    fc1, fc2, fc3, fc4, fc5, fc6 = st.columns(6)
-                    with fc1:
-                        flt_user = st.text_input("👤 Username:", key="siem_flt_user", placeholder="e.g. lipay").strip().lower()
-                    with fc2:
-                        role_opts = ["LAHAT"] + sorted(list({r for r in df_aud["user_role"].unique() if r}))
-                        flt_role = st.selectbox("🛡️ Role:", role_opts, key="siem_flt_role")
-                    with fc3:
-                        par_opts = ["LAHAT"] + sorted(list({p for p in df_aud["assigned_parish"].unique() if p}))
-                        flt_par = st.selectbox("⛪ Parish:", par_opts, key="siem_flt_parish")
-                    with fc4:
-                        ev_opts = ["LAHAT"] + sorted(list({et for et in df_aud["event_type"].unique() if et}))
-                        flt_ev = st.selectbox("📌 Event Type:", ev_opts, key="siem_flt_event")
-                    with fc5:
-                        rk_opts = ["LAHAT"] + CANONICAL_RISK_LEVELS
-                        flt_rk = st.selectbox("⚠️ Risk Level:", rk_opts, key="siem_flt_risk")
-                    with fc6:
-                        dt_q = st.text_input("📅 Date (YYYY-MM-DD):", key="siem_flt_date", placeholder="2026-11-25").strip()
-
-                    df_flt = df_aud.copy()
-                    if flt_user:
-                        df_flt = df_flt[
-                            df_flt["attempted_username"].str.lower().str.contains(flt_user, na=False)
-                            | df_flt["user_id"].str.lower().str.contains(flt_user, na=False)
-                            | df_flt["details"].str.lower().str.contains(flt_user, na=False)
-                        ]
-                    if flt_role != "LAHAT":
-                        df_flt = df_flt[df_flt["user_role"] == flt_role]
-                    if flt_par != "LAHAT":
-                        df_flt = df_flt[df_flt["assigned_parish"] == flt_par]
-                    if flt_ev != "LAHAT":
-                        df_flt = df_flt[df_flt["event_type"] == flt_ev]
-                    if flt_rk != "LAHAT":
-                        df_flt = df_flt[df_flt["risk_level"].str.lower() == flt_rk.lower()]
-                    if dt_q:
-                        df_flt = df_flt[
-                            df_flt["utc_timestamp"].str.contains(dt_q, na=False)
-                            | df_flt["timestamp"].str.contains(dt_q, na=False)
-                        ]
-
-                    disp_cols = [
-                        "timestamp", "utc_timestamp", "event_id", "risk_level", "event_type",
-                        "outcome", "attempted_username", "user_role", "assigned_parish",
-                        "denial_reason", "correlation_id", "client_info", "source_ip", "details"
-                    ]
-                    st.caption(f"Ipinapakita ang **{len(df_flt)}** mula sa **{len(df_aud)}** kabuuang security events.")
-                    st.dataframe(df_flt[disp_cols], use_container_width=True, hide_index=True)
-
-                    exp_c1, exp_c2, exp_c3 = st.columns(3)
-                    with exp_c1:
-                        st.download_button(
-                            "📥 Export Filtered Audit Log (.csv)",
-                            data=df_flt[disp_cols].to_csv(index=False).encode("utf-8"),
-                            file_name=f"CTG_Security_Audit_Log_{get_philippine_now().strftime('%Y%m%d_%H%M%S')}.csv",
-                            mime="text/csv",
-                            use_container_width=True,
-                            key="btn_siem_export_csv"
-                        )
-                    with exp_c2:
-                        st.download_button(
-                            "📥 Export Full Tamper-Evident Audit Log (.json)",
-                            data=json.dumps(aud_events_all, ensure_ascii=False, indent=2).encode("utf-8"),
-                            file_name=f"CTG_Security_Audit_Log_{get_philippine_now().strftime('%Y%m%d_%H%M%S')}.json",
-                            mime="application/json",
-                            use_container_width=True,
-                            key="btn_siem_export_json"
-                        )
-                    with exp_c3:
-                        if st.button("🔓 I-clear ang Lahat ng Temporary Session Lockouts", use_container_width=True, key="btn_siem_clear_lockouts"):
-                            _LOGIN_RATE_LIMIT_TRACKER.clear()
-                            record_security_audit_event("MASTER_ADMIN_ACTIVITY", "Master Admin cleared all active session login lockouts", severity="LOW", outcome="SUCCESS")
-                            st.success("✅ Na-clear na ang lahat ng temporary session lockouts!")
-                            st.rerun()
-
-            sec_col_a, sec_col_b = st.columns(2)
-            with sec_col_a:
-                with st.expander("⚙️ Configurable Intrusion Detection Rules & Alert Thresholds (IDS-01..IDS-07)", expanded=False):
-                    cur_ids = load_ids_rules_config()
-                    with st.form("ids_rules_config_form"):
-                        ic1, ic2 = st.columns(2)
-                        with ic1:
-                            n_fail_lck = st.number_input("IDS-01: Failed Logins Before Session Lockout:", min_value=3, max_value=20, value=int(cur_ids.get("failed_login_lockout_threshold", 5)))
-                            n_spray = st.number_input("IDS-03: Distinct Accounts Targeted (Credential Spray):", min_value=2, max_value=15, value=int(cur_ids.get("multi_account_spray_threshold", 3)))
-                            n_xpar = st.number_input("IDS-04: Cross-Parish Violations Before Critical Alert:", min_value=1, max_value=10, value=int(cur_ids.get("cross_parish_violation_threshold", 2)))
-                        with ic2:
-                            n_fdl = st.number_input("IDS-05: File Downloads in 10m Before Alert:", min_value=3, max_value=50, value=int(cur_ids.get("unusual_file_download_threshold", 5)))
-                            n_ret = st.number_input("Audit Log Retention Window (Days):", min_value=30, max_value=365, value=int(cur_ids.get("log_retention_days", 90)))
-                            n_max_ev = st.number_input("Max Stored Events in Ring Buffer:", min_value=250, max_value=5000, value=int(cur_ids.get("max_audit_events", 2000)), step=250)
-                        al_1 = st.checkbox("🔔 Alert on Repeated Login Failures & Suspended Account Targets", value=bool(cur_ids.get("alert_on_repeated_login_failures", True)))
-                        al_2 = st.checkbox("🔔 Alert on Critical Cross-Parish & Privilege Escalation Violations", value=bool(cur_ids.get("alert_on_critical_access_violations", True)))
-                        al_3 = st.checkbox("🔔 Alert on Master Admin Credential Changes & Google Drive 403 Errors", value=bool(cur_ids.get("alert_on_master_admin_cred_changes", True)))
-                        if st.form_submit_button("💾 I-save ang Intrusion Detection Rules & Alert Settings", type="primary", use_container_width=True):
-                            updated_ids = {
-                                "failed_login_lockout_threshold": int(n_fail_lck),
-                                "multi_account_spray_threshold": int(n_spray),
-                                "cross_parish_violation_threshold": int(n_xpar),
-                                "unusual_file_download_threshold": int(n_fdl),
-                                "log_retention_days": int(n_ret),
-                                "max_audit_events": int(n_max_ev),
-                                "alert_on_repeated_login_failures": bool(al_1),
-                                "alert_on_critical_access_violations": bool(al_2),
-                                "alert_on_master_admin_cred_changes": bool(al_3),
-                            }
-                            save_ids_rules_config(updated_ids)
-                            record_security_audit_event("MASTER_ADMIN_ACTIVITY", "Updated Intrusion Detection (IDS) thresholds and alert rules", severity="LOW", outcome="SUCCESS")
-                            st.success("✅ Na-save na ang bagong Intrusion Detection at Alert rules!")
-                            st.rerun()
-                    st.markdown("**PostgreSQL Immutable Audit Table & RLS Policy SQL:**")
-                    st.code(get_postgresql_audit_log_ddl_sql(), language="sql")
-            with sec_col_b:
-                with st.expander("💽 External Hard Drive Backup (`CTG Editing / Backup all dta in App Ctg-ministry-hub`) & PostgreSQL RLS", expanded=True):
-                    cur_hdd_dir, hdd_mounted = get_active_external_hard_drive_backup_dir()
-                    st.markdown(
-                        f"**💽 Target Hard Drive Folder:** `{cur_hdd_dir}` "
-                        f"({'🟢 Nakakabit / Mounted sa Mac' if hdd_mounted else '🟡 Local Mirror / Cloud Mode'})"
-                    )
-                    hb1, hb2 = st.columns(2)
-                    with hb1:
-                        if st.button("💽 I-backup Ngayon sa Hard Drive (`CTG Editing`)", type="primary", use_container_width=True, key="btn_sec_sync_hdd_now"):
-                            ok_h, msg_h = sync_all_app_data_to_external_hard_drive()
-                            if ok_h:
-                                st.success(msg_h)
-                            else:
-                                st.warning(msg_h)
-                    with hb2:
-                        st.download_button(
-                            "📦 I-download ang Full Backup (.zip) para sa Hard Drive",
-                            data=build_full_hard_drive_backup_zip_bytes(),
-                            file_name="Backup_all_dta_in_App_Ctg-ministry-hub.zip",
-                            mime="application/zip",
-                            use_container_width=True,
-                            key="btn_sec_dl_hdd_zip"
-                        )
-                    if os.path.exists(SECURE_BACKUP_DIR):
-                        b_files = sorted([f for f in os.listdir(SECURE_BACKUP_DIR) if f.endswith(".ctgenc")], reverse=True)
-                        if b_files:
-                            sel_bk = st.selectbox("Pumili ng Encrypted Backup (.ctgenc) para I-restore:", b_files, key="sel_enc_backup_restore")
-                            if st.button("♻️ I-restore ang Napiling Encrypted Backup sa App & Google Drive", key="btn_restore_enc_backup"):
-                                raw_restored = restore_encrypted_excel_backup_bytes(os.path.join(SECURE_BACKUP_DIR, sel_bk))
-                                if raw_restored:
-                                    ok_r, msg_r = sync_excel_bytes_to_drive(raw_restored, ACTIVE_SPREADSHEET_URL)
-                                    record_security_audit_event("DB_BACKUP_RESTORED", f"Restored encrypted backup '{sel_bk}'", "WARNING")
-                                    st.success(f"✅ Na-restore ang '{sel_bk}'! {msg_r}")
-                                else:
-                                    st.error("Hindi mabasa ang backup file.")
-                        else:
-                            st.caption("Awtomatikong gagawa ng encrypted backup bago ang bawat pag-save sa Excel.")
-                    st.code(get_postgresql_rls_migration_sql(), language="sql")
-
-    if tab_excel is not None:
-        with tab_excel:
-            if st.session_state.user_role != "Master Admin":
-                st.info("🔒 Ang Google Drive Excel Link & Weekly Report Folder Configuration ay para lamang sa **Master Admin**.")
-            else:
-                st.subheader("🗂️ Organized Google Drive Links & Separate Upload Center (Master Admin)")
-                st.caption("Naka-organize at magkahiwalay na dito ang **(1) Lahat ng Weekly Report Links** (pinagsama-sama para madaling magdagdag ng maraming linggo at buwan), **(2) Parish Census & Member Directory Links**, **(3) Outreach & Other Ministry Links**, at **(4) Hiwalay na Upload & Sync Center**.")
-
-                saved_links_list = load_saved_drive_links_registry()
-
-                def _classify_saved_link_group(item: dict) -> str:
-                    cat = str(item.get("category", "")).upper()
-                    lbl = str(item.get("label", "")).upper()
-                    url = str(item.get("url", "")).strip()
-                    if (
-                        "OUTREACH" in cat
-                        or "VISITATION" in cat
-                        or "INDOCTRINATION" in cat
-                        or "FINANCIAL" in cat
-                        or "OFFERINGS" in cat
-                        or "CHURCH EVENTS" in cat
-                        or "DOCUMENTS / TEMPLATES" in cat
-                        or "CUSTOM / IBA PANG" in cat
-                        or "VISITATION" in lbl
-                        or "MISSIONARY" in lbl
-                        or "INDOCTRINATION" in lbl
-                        or "PRAYER" in lbl
-                        or "CHURCH OPERATIONS REPORT" in lbl
-                        or "1KbGaGTS" in url
-                        or "1FZLr3gF" in url
-                        or "1bSk3PWO" in url
-                        or "1NOwHdmJ" in url
-                        or "1ZZM54KM" in url
-                    ):
-                        return "OUTREACH_OTHER"
-                    if (
-                        "WEEKLY REPORT" in cat
-                        or "PWR" in cat
-                        or "MASTER FOLDER" in cat
-                        or "PARISH UPLOAD FOLDER" in cat
-                        or "PWR" in lbl
-                        or "WEEKLY" in lbl
-                        or "UPLOAD THE IMAGE/EXCEL FILE HERE" in lbl
-                        or "12snjykc" in url
-                        or "1WHvH81k" in url
-                        or "1tOdW8FR" in url
-                        or "14lv732e" in url
-                        or "CONSOLIDATION" in lbl
-                    ):
-                        return "WEEKLY"
-                    if (
-                        "CENSUS" in cat
-                        or "MEMBERS DATABASE" in cat
-                        or "MEDIA ARCHIVE" in cat
-                        or "CTG_HEADS_FINAL_MASTER_DATABASE" in lbl
-                        or "APP_STORAGE" in lbl
-                        or "MEMBERS DATABASE" in lbl
-                        or bool(MASTER_CENSUS_EXCEL_FILE_ID and MASTER_CENSUS_EXCEL_FILE_ID in url)
-                        or bool(APP_STORAGE_FOLDER_ID and APP_STORAGE_FOLDER_ID in url)
-                        or bool(ALL_PARISH_DB_FOLDER_ID and ALL_PARISH_DB_FOLDER_ID in url)
-                    ):
-                        return "CENSUS"
-                    return "OUTREACH_OTHER"
-
-                weekly_links = [(i, it) for i, it in enumerate(saved_links_list) if _classify_saved_link_group(it) == "WEEKLY"]
-                census_links = [(i, it) for i, it in enumerate(saved_links_list) if _classify_saved_link_group(it) == "CENSUS"]
-                other_links = [(i, it) for i, it in enumerate(saved_links_list) if _classify_saved_link_group(it) == "OUTREACH_OTHER"]
-
-                subtab_weekly, subtab_census, subtab_outreach, subtab_upload, subtab_sacramental = st.tabs([
-                    f"📑 1. Weekly Report Links ({len(weekly_links)})",
-                    f"📊 2. Parish Census & Directory Links ({len(census_links)})",
-                    f"🏠 3. Outreach & Other Links ({len(other_links)})",
-                    "📤 4. Separate Upload & Sync Center (Excel / Links)",
-                    "⛪💍 5. Baptismal & Marriage Certificate Drive Links & Cloud Upload"
-                ])
-
-                # =================================================================
-                # SUB-TAB 1: WEEKLY REPORT LINKS (PINAGSAMA-SAMA PARA SA MARAMING IDARAGDAG)
-                # =================================================================
-                with subtab_weekly:
-                    st.markdown("### 📑 Pinagsama-samang Weekly Report Links (January–December 2027 • 1st–5th Week)")
-                    st.caption("Dito mo maaaring idagdag at makita nang sama-sama ang lahat ng Google Drive links para sa **Weekly Report & Parish Monitoring** (isa-isa man o maramihang links nang sabay-sabay).")
-
-                    with st.expander("➕ Magdagdag ng Bagong Weekly Report Link (Single o Bulk Multi-Link Upload)", expanded=True):
-                        wk_mode = st.radio(
-                            "Paraan ng Pagdadagdag ng Weekly Report Link:",
-                            ["📌 Single Weekly Report Link (Isa-isang Link)", "📚 Bulk Add Multiple Weekly Report Links (Maramihang Links Sabay-sabay)"],
-                            horizontal=True,
-                            key="wk_link_add_mode"
-                        )
-                        if wk_mode.startswith("📌"):
-                            with st.form("add_weekly_drive_link_form"):
-                                wc1, wc2, wc3 = st.columns([1.5, 1.3, 1.2])
-                                with wc1:
-                                    w_lbl = st.text_input("🏷️ Pangalan / Label (Hal. PWR. January 2nd Week.xlsx):")
-                                with wc2:
-                                    w_cat = st.selectbox(
-                                        "📂 Uri ng Weekly Report Link:",
-                                        [
-                                            "Master Weekly Report Excel (PWR)",
-                                            "Parish Weekly Report Excel (JAN–DEC 2027)",
-                                            "Google Drive Master Folder",
-                                            "Parish Upload Folder"
-                                        ]
-                                    )
-                                with wc3:
-                                    w_parish = st.selectbox("🏛️ Parokya / Scope:", ["Lahat ng Parokya (Master)"] + PARISH_ORDER)
-
-                                wc4, wc5, wc6 = st.columns([1.0, 1.0, 2.0])
-                                with wc4:
-                                    w_month = st.selectbox("📅 Buwan (2027):", ["All Months"] + MONTHS_2027, index=1)
-                                with wc5:
-                                    w_week = st.selectbox("🗓️ Linggo (Week):", ["All Weeks"] + WEEKS_2027, index=1)
-                                with wc6:
-                                    w_url = st.text_input("🔗 Google Drive Link (I-paste ang URL ng Weekly Report Excel o Folder):")
-
-                                if st.form_submit_button("➕ Idagdag sa Weekly Report Links & I-sync", type="primary", use_container_width=True):
-                                    if not w_url.strip():
-                                        st.warning("Mag-paste muna ng Google Drive Link URL.")
-                                    else:
-                                        auto_lbl = w_lbl.strip() or f"PWR. {w_month} {w_week} ({w_parish})"
-                                        add_link_to_drive_registry(auto_lbl, w_cat, w_month, w_week, w_parish, w_url.strip())
-                                        eff_m = "January" if w_month == "All Months" else w_month
-                                        eff_w = "1st Week" if w_week == "All Weeks" else w_week
-                                        _, s_msg = auto_sync_from_any_drive_link(w_url.strip(), eff_m, eff_w, w_parish)
-                                        st.cache_data.clear()
-                                        st.success(f"✅ Naidagdag sa Weekly Report Links ang '{auto_lbl}'! ({s_msg})")
-                                        st.rerun()
-                        else:
-                            st.caption("I-paste ang maraming Google Drive links (isang link bawat linya, o `Label | Link`). Awtomatikong isasama ang lahat sa Weekly Report Links group!")
-                            bk_c1, bk_c2, bk_c3 = st.columns(3)
-                            with bk_c1:
-                                bk_month = st.selectbox("📅 Default na Buwan:", ["All Months"] + MONTHS_2027, index=1, key="bk_wk_month")
-                            with bk_c2:
-                                bk_week = st.selectbox("🗓️ Default na Linggo:", ["All Weeks"] + WEEKS_2027, index=0, key="bk_wk_week")
-                            with bk_c3:
-                                bk_parish = st.selectbox("🏛️ Default na Parokya:", ["Lahat ng Parokya (Master)"] + PARISH_ORDER, key="bk_wk_parish")
-                            bulk_text = st.text_area(
-                                "📋 I-paste ang mga Weekly Report Google Drive Links (1 link per line, o `Label | https://drive.google.com/...`):",
-                                height=130,
-                                placeholder="PWR. January 2nd Week.xlsx | https://docs.google.com/spreadsheets/d/...\nPWR. January 3rd Week.xlsx | https://docs.google.com/spreadsheets/d/..."
-                            )
-                            if st.button("🚀 Idagdag ang Lahat ng Weekly Report Links sa Listahan", type="primary", use_container_width=True):
-                                lines_in = [ln.strip() for ln in bulk_text.splitlines() if ln.strip()]
-                                added_bulk = 0
-                                for idx_ln, ln in enumerate(lines_in, 1):
-                                    if "|" in ln:
-                                        parts_ln = [p.strip() for p in ln.split("|", 1)]
-                                        lbl_b, url_b = parts_ln[0], parts_ln[1]
-                                    else:
-                                        url_b = ln
-                                        lbl_b = f"Weekly Report Link #{len(weekly_links) + idx_ln} ({bk_month} {bk_week})"
-                                    if "http" in url_b:
-                                        detected_w = bk_week
-                                        for wk_cand in WEEKS_2027:
-                                            if wk_cand.lower() in lbl_b.lower():
-                                                detected_w = wk_cand
-                                                break
-                                        detected_m = bk_month
-                                        for mo_cand in MONTHS_2027:
-                                            if mo_cand.lower() in lbl_b.lower():
-                                                detected_m = mo_cand
-                                                break
-                                        cat_b = "Google Drive Master Folder" if "/folders/" in url_b else "Master Weekly Report Excel (PWR)"
-                                        add_link_to_drive_registry(lbl_b, cat_b, detected_m, detected_w, bk_parish, url_b)
-                                        added_bulk += 1
-                                if added_bulk > 0:
-                                    st.success(f"✅ Matagumpay na naidagdag ang **{added_bulk}** Weekly Report Links!")
-                                    st.rerun()
-                                else:
-                                    st.warning("Walang nakitang valid na `https://...` Google Drive link.")
-
-                    # Filter bar for the grouped Weekly Report links directory
-                    wf_c1, wf_c2, wf_c3 = st.columns(3)
-                    with wf_c1:
-                        flt_wk_month = st.selectbox("🔍 Salain ayon sa Buwan:", ["Lahat ng Buwan", "All Months"] + MONTHS_2027, key="flt_wk_links_m")
-                    with wf_c2:
-                        flt_wk_week = st.selectbox("🔍 Salain ayon sa Linggo:", ["Lahat ng Linggo", "All Weeks"] + WEEKS_2027, key="flt_wk_links_w")
-                    with wf_c3:
-                        flt_wk_parish = st.selectbox("🔍 Salain ayon sa Parokya:", ["Lahat", "Lahat ng Parokya (Master)"] + PARISH_ORDER, key="flt_wk_links_p")
-
-                    filtered_weekly_links: Any = []
-                    for orig_idx, it in weekly_links:
-                        if flt_wk_month != "Lahat ng Buwan" and it.get("month", "") != flt_wk_month:
-                            continue
-                        if flt_wk_week != "Lahat ng Linggo" and it.get("week", "") != flt_wk_week:
-                            continue
-                        if flt_wk_parish != "Lahat" and it.get("parish", "") != flt_wk_parish:
-                            continue
-                        filtered_weekly_links.append((orig_idx, it))
-
-                    if filtered_weekly_links:
-                        df_wk_links = pd.DataFrame([
-                            {
-                                "ID": orig_i + 1,
-                                "Pangalan / Label": it.get("label", ""),
-                                "Kategorya": it.get("category", ""),
-                                "Buwan": it.get("month", ""),
-                                "Linggo": it.get("week", ""),
-                                "Parokya / Scope": it.get("parish", ""),
-                                "Google Drive Link": it.get("url", ""),
-                            }
-                            for orig_i, it in filtered_weekly_links
-                        ])
-                        st.dataframe(df_wk_links, use_container_width=True, hide_index=True)
-
-                        wk_sel_opts = [
-                            f"[#{orig_i + 1}] {it.get('label')} — {it.get('month')} {it.get('week')} ({it.get('parish')})"
-                            for orig_i, it in filtered_weekly_links
-                        ]
-                        sel_wk_pos = st.selectbox("🎯 Pumili ng Weekly Report Link para I-sync o Alisin:", range(len(wk_sel_opts)), format_func=lambda i: wk_sel_opts[i], key="sel_wk_link_action")
-                        wk_orig_idx, wk_chosen = filtered_weekly_links[sel_wk_pos]
-                        wk_btn_c1, wk_btn_c2 = st.columns(2)
-                        with wk_btn_c1:
-                            if st.button("🔄 I-sync ang Napiling Weekly Report Link sa Monitoring Tables", type="primary", use_container_width=True, key="btn_sync_sel_wk"):
-                                eff_m = "January" if wk_chosen.get("month") == "All Months" else wk_chosen.get("month", "January")
-                                eff_w = "1st Week" if wk_chosen.get("week") == "All Weeks" else wk_chosen.get("week", "1st Week")
-                                _, msg_w = auto_sync_from_any_drive_link(wk_chosen.get("url", ""), eff_m, eff_w, wk_chosen.get("parish", "Lahat ng Parokya (Master)"))
-                                st.cache_data.clear()
-                                st.success(f"✅ {msg_w}")
-                                st.rerun()
-                        with wk_btn_c2:
-                            if st.button("🗑️ Alisin ang Napiling Weekly Report Link", use_container_width=True, key="btn_del_sel_wk"):
-                                record_deleted_drive_link(str(wk_chosen.get("url", "")))
-                                saved_links_list.pop(wk_orig_idx)
-                                save_drive_links_registry(saved_links_list)
-                                st.success("Inalis na ang napiling Weekly Report link.")
-                                st.rerun()
-                    else:
-                        st.info("Walang Weekly Report link na tumugma sa kasalukuyang filter.")
-
-                # =================================================================
-                # SUB-TAB 2: PARISH CENSUS & DIRECTORY LINKS (HIWALAY PARA SA CENSUS & MEMBER MANAGER)
-                # =================================================================
-                with subtab_census:
-                    st.markdown("### 📊 Parish Census & Member Directory Google Drive Links")
-                    st.caption("Narito ang mga links na ginagamit ng **📊 Parish Census & Member Manager**, **📊 Parish Directory & Family Search**, at **➕ Magdagdag ng Miyembro & Litrato** (`CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx` sa `CTG Ministry Hub app_Storage` at `CTG MEMBERS DATABASE ALL PARISH`).")
-
-                    with st.form("add_census_drive_link_form"):
-                        cc1, cc2, cc3 = st.columns([1.4, 1.3, 1.3])
-                        with cc1:
-                            c_lbl = st.text_input("🏷️ Pangalan / Label ng Census o Folder Link:", placeholder="Hal. CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx")
-                        with cc2:
-                            c_cat = st.selectbox(
-                                "📂 Uri ng Census / Directory Link:",
-                                [
-                                    "Master Census / Members Database Excel",
-                                    "Photos / Videos / Media Archive Folder"
-                                ]
-                            )
-                        with cc3:
-                            c_parish = st.selectbox("🏛️ Parokya / Scope:", ["Lahat ng Parokya (Master)"] + PARISH_ORDER, key="cen_add_parish")
-                        c_url = st.text_input("🔗 Google Drive Link (Master Census Excel File o CTG MEMBERS DATABASE Folder):", value=ACTIVE_SPREADSHEET_URL)
-
-                        if st.form_submit_button("💾 I-save sa Parish Census Links & I-sync Agad sa Census at Directory", type="primary", use_container_width=True):
-                            if not c_url.strip():
-                                st.warning("Mag-paste muna ng Google Drive Link.")
-                            else:
-                                final_c_lbl = c_lbl.strip() or f"Master Census Excel ({c_parish})"
-                                add_link_to_drive_registry(final_c_lbl, c_cat, "All Months", "All Weeks", c_parish, c_url.strip())
-                                if "/folders/" not in c_url.strip():
-                                    st.session_state.custom_secrets["CLOUD_SPREADSHEET_URL"] = c_url.strip()
-                                    save_cloud_url_config(new_url=c_url.strip())
-                                _, c_sync_msg = auto_sync_from_any_drive_link(c_url.strip(), "January", "1st Week", c_parish)
-                                st.cache_data.clear()
-                                st.success(f"✅ Na-save at na-sync na ang '{final_c_lbl}' para sa Parish Census & Member Manager at Parish Directory! ({c_sync_msg})")
-                                st.rerun()
-
-                    if census_links:
-                        df_cen_links = pd.DataFrame([
-                            {
-                                "ID": orig_i + 1,
-                                "Pangalan / Label": it.get("label", ""),
-                                "Kategorya": it.get("category", ""),
-                                "Parokya / Scope": it.get("parish", ""),
-                                "Google Drive Link": it.get("url", ""),
-                            }
-                            for orig_i, it in census_links
-                        ])
-                        st.dataframe(df_cen_links, use_container_width=True, hide_index=True)
-
-                        cen_sel_opts = [
-                            f"[#{orig_i + 1}] {it.get('label')} — ({it.get('parish')})"
-                            for orig_i, it in census_links
-                        ]
-                        sel_cen_pos = st.selectbox(
-                            "🎯 Pumili ng Parish Census & Member Directory Link para I-sync o Alisin:",
-                            range(len(cen_sel_opts)),
-                            format_func=lambda i: cen_sel_opts[i],
-                            key="sel_cen_link_action",
-                        )
-                        cen_orig_idx, cen_chosen = census_links[sel_cen_pos]
-                        cen_btn_c1, cen_btn_c2 = st.columns(2)
-                        with cen_btn_c1:
-                            if st.button(
-                                "🔄 I-sync ang Napiling Parish Census / Directory Link",
-                                type="primary",
-                                use_container_width=True,
-                                key="btn_sync_sel_cen",
-                            ):
-                                chosen_c_url = str(cen_chosen.get("url", "")).strip()
-                                if "/folders/" not in chosen_c_url and chosen_c_url:
-                                    st.session_state.custom_secrets["CLOUD_SPREADSHEET_URL"] = chosen_c_url
-                                    save_cloud_url_config(new_url=chosen_c_url)
-                                _, msg_c_sync = auto_sync_from_any_drive_link(
-                                    chosen_c_url,
-                                    "January",
-                                    "1st Week",
-                                    cen_chosen.get("parish", "Lahat ng Parokya (Master)"),
-                                )
-                                st.cache_data.clear()
-                                st.success(f"✅ {msg_c_sync}")
-                                st.rerun()
-                        with cen_btn_c2:
-                            if st.button(
-                                "🗑️ Alisin ang Napiling Parish Census / Directory Link",
-                                use_container_width=True,
-                                key="btn_del_sel_cen",
-                            ):
-                                record_deleted_drive_link(str(cen_chosen.get("url", "")))
-                                saved_links_list.pop(cen_orig_idx)
-                                save_drive_links_registry(saved_links_list)
-                                st.success("Inalis na ang napiling Parish Census / Directory link.")
-                                st.rerun()
-                    else:
-                        st.info("Walang nakalistang Parish Census & Member Directory link.")
-
-                    st.markdown("#### 📁 Mga Direktang Subfolder ng 10 Parokya sa `CTG MEMBERS DATABASE ALL PARISH` (Para sa Uploaded Member Images)")
-                    subfolders_df = pd.DataFrame([
-                        {
-                            "Parokya": p_n,
-                            "Subfolder ID": f_id,
-                            "Google Drive Subfolder URL": f"https://drive.google.com/drive/folders/{f_id}"
-                        }
-                        for p_n, f_id in CTG_MEMBERS_DB_PARISH_SUBFOLDER_IDS.items()
-                    ])
-                    st.dataframe(subfolders_df, use_container_width=True, hide_index=True)
-
-                # =================================================================
-                # SUB-TAB 3: OUTREACH (VISITATION, MISSION, INDOCTRINATION) & OTHER LINKS
-                # =================================================================
-                with subtab_outreach:
-                    st.markdown("### 🏠 House Visitation, Missionary Work, Indoctrination & Iba Pang Ministry Links")
-                    with st.form("add_other_drive_link_form"):
-                        oc1, oc2, oc3 = st.columns([1.4, 1.4, 1.2])
-                        with oc1:
-                            o_lbl = st.text_input("🏷️ Pangalan / Label ng Link:")
-                        with oc2:
-                            o_cat = st.selectbox(
-                                "📂 Kategorya:",
-                                [
-                                    "Outreach / House Visitation / Missionary / Indoctrination",
-                                    "Financial / Offerings / Tithes Report",
-                                    "Church Events / Youth & Kids Ministry",
-                                    "Documents / Templates / Certificates / Forms",
-                                    "Custom / Iba Pang Google Drive Link o Folder"
-                                ]
-                            )
-                        with oc3:
-                            o_parish = st.selectbox("🏛️ Parokya / Scope:", ["Lahat ng Parokya (Master)"] + PARISH_ORDER, key="oth_add_parish")
-                        o_url = st.text_input("🔗 Google Drive Link URL:")
-                        if st.form_submit_button("➕ Idagdag sa Outreach / Ministry Links & I-sync", type="primary", use_container_width=True):
-                            if not o_url.strip():
-                                st.warning("Mag-paste muna ng Google Drive Link.")
-                            else:
-                                final_o_lbl = o_lbl.strip() or f"{o_cat} ({o_parish})"
-                                add_link_to_drive_registry(final_o_lbl, o_cat, "All Months", "All Weeks", o_parish, o_url.strip())
-                                _, o_msg = auto_sync_from_any_drive_link(o_url.strip(), "January", "1st Week", o_parish)
-                                st.cache_data.clear()
-                                st.success(f"✅ Naidagdag ang '{final_o_lbl}'! ({o_msg})")
-                                st.rerun()
-
-                    if other_links:
-                        df_oth_links = pd.DataFrame([
-                            {
-                                "ID": orig_i + 1,
-                                "Pangalan / Label": it.get("label", ""),
-                                "Kategorya": it.get("category", ""),
-                                "Parokya / Scope": it.get("parish", ""),
-                                "Google Drive Link": it.get("url", ""),
-                            }
-                            for orig_i, it in other_links
-                        ])
-                        st.dataframe(df_oth_links, use_container_width=True, hide_index=True)
-
-                        oth_sel_opts = [
-                            f"[#{orig_i + 1}] {it.get('label')} — ({it.get('parish')})"
-                            for orig_i, it in other_links
-                        ]
-                        sel_oth_pos = st.selectbox(
-                            "🎯 Pumili ng Outreach / Ministry Link para I-sync o Alisin:",
-                            range(len(oth_sel_opts)),
-                            format_func=lambda i: oth_sel_opts[i],
-                            key="sel_oth_link_action",
-                        )
-                        oth_orig_idx, oth_chosen = other_links[sel_oth_pos]
-                        oth_btn_c1, oth_btn_c2 = st.columns(2)
-                        with oth_btn_c1:
-                            if st.button(
-                                "🔄 I-sync ang Napiling Outreach / Ministry Link",
-                                type="primary",
-                                use_container_width=True,
-                                key="btn_sync_sel_oth",
-                            ):
-                                _, msg_o_sync = auto_sync_from_any_drive_link(
-                                    str(oth_chosen.get("url", "")).strip(),
-                                    "January",
-                                    "1st Week",
-                                    oth_chosen.get("parish", "Lahat ng Parokya (Master)"),
-                                )
-                                st.cache_data.clear()
-                                st.success(f"✅ {msg_o_sync}")
-                                st.rerun()
-                        with oth_btn_c2:
-                            if st.button(
-                                "🗑️ Alisin ang Napiling Outreach / Ministry Link",
-                                use_container_width=True,
-                                key="btn_del_sel_oth",
-                            ):
-                                record_deleted_drive_link(str(oth_chosen.get("url", "")))
-                                saved_links_list.pop(oth_orig_idx)
-                                save_drive_links_registry(saved_links_list)
-                                st.success("Inalis na ang napiling Outreach / Ministry link.")
-                                st.rerun()
-                    else:
-                        st.info("Walang nakalistang Outreach o iba pang custom link (ang mga lumang link na hindi na ginagamit ay inalis na).")
-
-                # =================================================================
-                # SUB-TAB 4: SEPARATE UPLOAD & SYNC CENTER (HIWALAY NA PAG-UPLOAD NG CENSUS VS WEEKLY REPORT)
-                # =================================================================
-                with subtab_upload:
-                    st.markdown("### 📤 Separate File Upload & Google Drive Link Sync Center")
-                    st.caption("Magkahiwalay ang pag-upload ng **Master Census Excel (`CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx`)** at **Weekly Report Excel (`PWR.xlsx`)** upang hindi magkahalo ang datos.")
-
-                    up_col_census, up_col_weekly = st.columns(2)
-
-                    with up_col_census:
-                        st.markdown("#### 📊 A. Upload / Sync para sa Parish Census & Directory")
-                        st.info("📍 **Target:** `CTG Ministry Hub app_Storage` → `CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx` (`Parish Census & Member Manager` at `Parish Directory & Family Search`)")
-                        cen_up_file = st.file_uploader(
-                            "📤 Pumili ng Master Census Excel (.xlsx, hal. CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx):",
-                            type=["xlsx"],
-                            key="settings_sep_census_xlsx_uploader"
-                        )
-                        if cen_up_file is not None:
-                            if st.button("🚀 I-upload sa Parish Census & Directory + I-sync sa Google Drive app_Storage", type="primary", use_container_width=True, key="btn_sep_upload_census"):
-                                with st.spinner("Ina-update ang Parish Census & Member Manager, Parish Directory, at Google Drive app_Storage..."):
-                                    c_bytes = cen_up_file.read()
-                                    if _is_valid_census_excel_bytes(c_bytes):
-                                        ok_u, msg_u = sync_excel_bytes_to_drive(c_bytes, ACTIVE_SPREADSHEET_URL)
-                                        st.cache_data.clear()
-                                        st.cache_resource.clear()
-                                        st.success(f"✅ Matagumpay na naipasok ang `{cen_up_file.name}` sa Parish Census & Member Manager at Parish Directory & Family Search! ({msg_u})")
-                                        st.rerun()
-                                    else:
-                                        st.error("⚠️ Ang in-upload na file ay walang 'HEAD OF FAMILY MASTER' o Parish sheets. Gamitin ang Panel B sa kanan kung Weekly Report ito.")
-
-                    with up_col_weekly:
-                        st.markdown("#### 📑 B. Upload / Sync para sa Weekly Report & Monitoring")
-                        if weekly_links:
-                            wk_up_opts = [
-                                f"[#{orig_i + 1}] {it.get('label')} — {it.get('month')} {it.get('week')} ({it.get('parish')})"
-                                for orig_i, it in weekly_links
-                            ]
-                            sel_wk_up_i = st.selectbox("🎯 Pumili ng Target na Weekly Report Link / Folder:", range(len(wk_up_opts)), format_func=lambda i: wk_up_opts[i], key="sep_wk_target_sel")
-                            _, chosen_wk_item = weekly_links[sel_wk_up_i]
-                            chosen_wk_url = str(chosen_wk_item.get("url", "")).strip()
-                            chosen_wk_m = "January" if chosen_wk_item.get("month") == "All Months" else chosen_wk_item.get("month", "January")
-                            chosen_wk_w = "1st Week" if chosen_wk_item.get("week") == "All Weeks" else chosen_wk_item.get("week", "1st Week")
-                            chosen_wk_p = chosen_wk_item.get("parish", "Lahat ng Parokya (Master)")
-
-                            wk_up_file = st.file_uploader(
-                                f"📤 Pumili ng Weekly Report Excel (.xlsx) para sa '{chosen_wk_item.get('label')}':",
-                                type=["xlsx"],
-                                key="settings_sep_weekly_xlsx_uploader"
-                            )
-                            if wk_up_file is not None:
-                                if st.button(f"🚀 I-upload sa '{chosen_wk_item.get('label')}' & I-update ang Weekly Monitoring", type="primary", use_container_width=True, key="btn_sep_upload_weekly"):
-                                    with st.spinner(f"Ina-upload sa '{chosen_wk_item.get('label')}' at ina-update ang Weekly Report tables..."):
-                                        w_bytes = wk_up_file.read()
-                                        if _is_valid_census_excel_bytes(w_bytes):
-                                            ok_c, msg_c = sync_excel_bytes_to_drive(w_bytes, ACTIVE_SPREADSHEET_URL)
-                                            st.cache_data.clear()
-                                            st.success(f"✅ Natukoy na Master Census Excel ito (`{wk_up_file.name}`) kaya direktang ipinasok sa Parish Census & Directory! ({msg_c})")
-                                        else:
-                                            with open(LOCAL_PWR_MASTER_FILE, "wb") as f_w:
-                                                f_w.write(w_bytes)
-                                            if "/folders/" in chosen_wk_url:
-                                                _, msg_w = upload_file_to_google_drive(
-                                                    w_bytes,
-                                                    wk_up_file.name,
-                                                    mime_type=wk_up_file.type,
-                                                    parent_folder_url=chosen_wk_url,
-                                                    parish_name="" if "Master" in chosen_wk_p else chosen_wk_p,
-                                                    month_name=chosen_wk_m
-                                                )
-                                            else:
-                                                service = get_google_drive_service()
-                                                f_id_w = extract_id_from_url(chosen_wk_url)
-                                                if service and f_id_w:
-                                                    try:
-                                                        media_w = MediaIoBaseUpload(io.BytesIO(w_bytes), mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", resumable=True)
-                                                        service.files().update(fileId=f_id_w, media_body=media_w, supportsAllDrives=True).execute()
-                                                        msg_w = "Na-update ang Weekly Report Excel sa Google Drive!"
-                                                    except Exception as e_w:
-                                                        msg_w = f"Na-save sa App Weekly Report ({str(e_w)})"
-                                                else:
-                                                    msg_w = "Na-save sa App Weekly Report!"
-                                            cnt_p = parse_master_pwr_excel_into_db(w_bytes, chosen_wk_m, chosen_wk_w)
-                                            if cnt_p == 0 and "Master" not in chosen_wk_p:
-                                                ext_d = extract_weekly_report_from_excel_bytes(w_bytes, target_parish=chosen_wk_p)
-                                                save_weekly_monitoring_record(chosen_wk_p, chosen_wk_m, chosen_wk_w, ext_d.get("report_date", "01/02/27"), ext_d, drive_link=chosen_wk_url)
-                                            st.cache_data.clear()
-                                            st.success(f"✅ {msg_w} (Na-update ang Weekly Monitoring para sa {chosen_wk_m} - {chosen_wk_w}!)")
-                                        st.rerun()
-                        else:
-                            st.info("Magdagdag muna ng Weekly Report link sa Tab 1.")
-
-                # =================================================================
-                # SUB-TAB 5: BAPTISMAL & MARRIAGE CERTIFICATE GOOGLE DRIVE UPLOAD LINKS (ZERO APP STORAGE BLOAT)
-                # =================================================================
-                with subtab_sacramental:
-                    st.markdown("### ⛪💍 Baptismal & Marriage Certificate Google Drive Upload Links & Cloud Storage")
-                    st.caption(
-                        "Para **hindi mapuno ang local storage ng app**, lahat ng ina-upload na **Baptismal Certificate scans/images**, "
-                        "**Marriage Certificate scans/JPEGs**, at **Generated Certificate PDFs** ay direktang ise-save sa Google Drive folders na naka-set dito."
-                    )
-                    from baptismal.config import (
-                        DEFAULT_BAPTISMAL_ROOT_FOLDER_ID,
-                        DEFAULT_BAPTISMAL_WORKBOOK_FILE_ID,
-                                        get_google_drive_config,
-                        save_sacramental_drive_links_config,
-                    )
-                    from marriage.config import get_marriage_drive_config
-
-                    cur_bap_cfg = get_google_drive_config()
-                    cur_mar_cfg = get_marriage_drive_config()
-                    bap_root_id_s = cur_bap_cfg.get("root_folder_id") or DEFAULT_BAPTISMAL_ROOT_FOLDER_ID
-                    bap_wb_id_s = cur_bap_cfg.get("workbook_file_id") or DEFAULT_BAPTISMAL_WORKBOOK_FILE_ID
-                    bap_up_id_s = cur_bap_cfg.get("upload_folder_id") or bap_root_id_s
-                    bap_cert_id_s = cur_bap_cfg.get("certificates_folder_id") or bap_root_id_s
-
-                    with st.form("settings_sacramental_drive_links_form"):
-                        st.markdown("#### 🔗 1. Google Drive Folder & Workbook Links para sa Baptismal at Marriage Certificates")
-                        sc_col1, sc_col2 = st.columns(2)
-                        with sc_col1:
-                            st.markdown("##### ⛪ Certificate of Baptism Google Drive Links")
-                            set_bap_root = st.text_input(
-                                "📁 Baptismal Root Folder Google Drive Link:",
-                                value=f"https://drive.google.com/drive/folders/{bap_root_id_s}",
-                                key="set_in_bap_root_link",
-                            )
-                            set_bap_wb = st.text_input(
-                                "📗 Baptismal Master Excel (`OVERALL BAPTISMAL CERTIFICATE LIST.xlsx`) Link:",
-                                value=f"https://drive.google.com/file/d/{bap_wb_id_s}/view",
-                                key="set_in_bap_wb_link",
-                            )
-                            set_bap_up = st.text_input(
-                                "📤 Baptismal Uploaded Images / Scans Folder Link (Pinag-a-uploadan ng Baptismal Files):",
-                                value=f"https://drive.google.com/drive/folders/{bap_up_id_s}",
-                                key="set_in_bap_up_link",
-                            )
-                            set_bap_cert = st.text_input(
-                                "📜 Generated Baptismal Certificates PDF Folder Link:",
-                                value=f"https://drive.google.com/drive/folders/{bap_cert_id_s}",
-                                key="set_in_bap_cert_link",
-                            )
-                        with sc_col2:
-                            st.markdown("##### 💍 Certificate of Marriage Google Drive Links")
-                            set_mar_root = st.text_input(
-                                "📁 Marriage Root Folder Google Drive Link:",
-                                value=cur_mar_cfg["root_folder_url"],
-                                key="set_in_mar_root_link",
-                            )
-                            set_mar_wb = st.text_input(
-                                "📙 Marriage Master Excel (`MARRIAGE CERT.xlsx`) Link:",
-                                value=cur_mar_cfg["workbook_url"],
-                                key="set_in_mar_wb_link",
-                            )
-                            set_mar_imgs = st.text_input(
-                                "📸 Marriage Certificate JPEG / Scans Upload Folder Link (Pinag-a-uploadan ng Marriage Files):",
-                                value=cur_mar_cfg["images_folder_url"],
-                                key="set_in_mar_imgs_link",
-                            )
-                            set_mar_cert = st.text_input(
-                                "📜 Generated Marriage Certificates PDF Folder Link:",
-                                value=cur_mar_cfg["certificates_folder_url"],
-                                key="set_in_mar_cert_link",
-                            )
-
-                        if st.form_submit_button("💾 I-save ang Baptismal & Marriage Google Drive Upload Links", type="primary", use_container_width=True):
-                            save_sacramental_drive_links_config({
-                                "BAPTISMAL_ROOT_FOLDER_ID": set_bap_root,
-                                "BAPTISMAL_WORKBOOK_FILE_ID": set_bap_wb,
-                                "BAPTISMAL_UPLOAD_FOLDER_ID": set_bap_up,
-                                "BAPTISMAL_CERTIFICATES_FOLDER_ID": set_bap_cert,
-                                "MARRIAGE_ROOT_FOLDER_ID": set_mar_root,
-                                "MARRIAGE_WORKBOOK_FILE_ID": set_mar_wb,
-                                "MARRIAGE_IMAGES_FOLDER_ID": set_mar_imgs,
-                                "MARRIAGE_CERTIFICATES_FOLDER_ID": set_mar_cert,
-                            })
-                            add_link_to_drive_registry("CTG BAPTISMAL RECORDS Upload Folder", "Documents / Templates / Certificates / Forms", "All Months", "All Weeks", "Lahat ng Parokya (Master)", set_bap_up)
-                            add_link_to_drive_registry("CTG MARRIAGE CERTIFICATE Upload Folder", "Documents / Templates / Certificates / Forms", "All Months", "All Weeks", "Lahat ng Parokya (Master)", set_mar_imgs)
-                            st.cache_data.clear()
-                            st.cache_resource.clear()
-                            st.success("✅ Matagumpay na na-save ang Google Drive Upload Links para sa Baptismal at Marriage Certificates!")
-                            st.rerun()
-
-                    st.divider()
-                    st.markdown("#### 📤 2. Direct Upload ng Baptismal o Marriage Certificate Files Papunta sa Google Drive (0 Bytes sa App Storage)")
-                    st.caption("Ang mga files na ia-upload dito ay direktang ipapadala sa Google Drive folder (`io.BytesIO` stream) nang hindi nakakabigat o nakakapuno sa storage ng app.")
-                    sac_up_c1, sac_up_c2 = st.columns(2)
-                    with sac_up_c1:
-                        sac_target_type = st.selectbox(
-                            "🎯 Piliin kung saang Google Drive Folder ia-upload:",
-                            [
-                                f"⛪ Baptismal Uploaded Scans / Images Folder ({bap_up_id_s})",
-                                f"📜 Baptismal Generated Certificates PDF Folder ({bap_cert_id_s})",
-                                f"💍 Marriage Certificate JPEG / Scans Folder ({cur_mar_cfg['images_folder_id']})",
-                                f"📜 Marriage Generated Certificates PDF Folder ({cur_mar_cfg['certificates_folder_id']})",
-                            ],
-                            key="settings_sacramental_direct_target_sel",
-                        )
-                        sac_custom_link_override = st.text_input(
-                            "🔗 O Mag-paste ng Partikular na Google Drive Folder Link (Optional Override):",
-                            placeholder="https://drive.google.com/drive/folders/...",
-                            key="settings_sacramental_override_folder_url",
-                        ).strip()
-                    with sac_up_c2:
-                        sac_uploaded_files = st.file_uploader(
-                            "📎 Pumili ng Baptismal o Marriage Certificate Files (.jpg, .jpeg, .png, .pdf, .xlsx):",
-                            type=["jpg", "jpeg", "png", "webp", "pdf", "xlsx"],
-                            accept_multiple_files=True,
-                            key="settings_sacramental_direct_files_uploader",
-                        )
-                        if sac_uploaded_files:
-                            st.caption("✨ *Auto-Image Fixer Aktibo: Awtomatikong inaayos ang rotation, linaw, at sukat ng mga larawan bago i-save sa Google Drive.*")
-                            if st.button(
-                                f"☁️ I-upload Ngayon ang {len(sac_uploaded_files)} File(s) Direkta sa Google Drive (Zero Local Disk Storage)",
-                                type="primary",
-                                use_container_width=True,
-                                key="btn_settings_sacramental_direct_upload",
-                            ):
-                                if sac_custom_link_override:
-                                    target_f_url = sac_custom_link_override
-                                elif "Baptismal Uploaded Scans" in sac_target_type:
-                                    target_f_url = f"https://drive.google.com/drive/folders/{bap_up_id_s}"
-                                elif "Baptismal Generated Certificates" in sac_target_type:
-                                    target_f_url = f"https://drive.google.com/drive/folders/{bap_cert_id_s}"
-                                elif "Marriage Certificate JPEG" in sac_target_type:
-                                    target_f_url = cur_mar_cfg["images_folder_url"]
-                                else:
-                                    target_f_url = cur_mar_cfg["certificates_folder_url"]
-
-                                ok_cnt_s = 0
-                                uploaded_links_s: Any = []
-                                last_err_s: Any = ""
-                                _is_bap_scan_up = ("Baptismal Uploaded Scans" in sac_target_type) and not sac_custom_link_override
-                                _next_b9_seq_direct = 0
-                                if _is_bap_scan_up:
-                                    try:
-                                        from baptismal.database import DatabaseManager as _BapDBDirect
-                                        from baptismal.google_drive import GoogleDriveManager as _BapDrvDirect
-                                        from baptismal.registration import (
-                                            format_book9_scan_filename as _fmt_b9_fn,
-                                            get_next_book9_scan_sequence_start as _get_b9_seq,
-                                            _is_image_filename_or_mime as _is_b9_img,
+                                        record_security_audit_event(
+                                            "RECORD_SAVED_TO_DRIVE",
+                                            f"Saved family '{saved_fid_now}' ({len(valid_edited_rows)} members, Head: '{_resolved_hof_29}', ZIP: '{pv_zip.strip()}') to Google Drive & Master Excel in '{pv_parish}'",
+                                            "INFO",
+                                            target_parish=pv_parish
                                         )
-                                        _next_b9_seq_direct = _get_b9_seq(db=_BapDBDirect(), drive=_BapDrvDirect(), target_folder_id=bap_up_id_s)
-                                    except Exception:
-                                        _next_b9_seq_direct = 20
-                                with st.spinner("Direktang ina-upload sa Google Drive nang hindi nagse-save sa local disk ng app..."):
-                                    for uf_s in sac_uploaded_files:
-                                        raw_b_s = uf_s.read()
-                                        out_fn_s = uf_s.name
-                                        out_mt_s = uf_s.type or "application/octet-stream"
-                                        if _is_bap_scan_up and _next_b9_seq_direct > 0:
+                                        if st.session_state.get("user_role") == "Master Admin":
                                             try:
-                                                if _is_b9_img(out_fn_s, out_mt_s):
-                                                    out_fn_s = _fmt_b9_fn(_next_b9_seq_direct, ".JPG")
-                                                    out_mt_s = "image/jpeg"
-                                                    _next_b9_seq_direct += 1
+                                                sync_all_app_data_to_external_hard_drive()
                                             except Exception:
                                                 pass
-                                        d_lnk_s, d_msg_s = upload_file_to_google_drive(
-                                            raw_b_s,
-                                            out_fn_s,
-                                            mime_type=out_mt_s,
-                                            parent_folder_url=target_f_url,
-                                        )
-                                        if d_lnk_s:
-                                            ok_cnt_s += 1
-                                            uploaded_links_s.append((out_fn_s, d_lnk_s))
-                                        else:
-                                            last_err_s = d_msg_s
-                                if ok_cnt_s > 0:
-                                    st.success(f"✅ Matagumpay na na-upload sa Google Drive ang **{ok_cnt_s}/{len(sac_uploaded_files)}** file(s) nang walang idinagdag sa local app storage!")
-                                    for fn_u, lnk_u in uploaded_links_s:
-                                        st.markdown(f"- 📄 **{html_esc(fn_u)}:** [Buksan sa Google Drive]({lnk_u})")
-                                else:
-                                    st.warning(f"⚠️ Hindi na-upload sa Google Drive: {last_err_s}")
-
-                    st.divider()
-                    if st.button("🧹 Linisin ang Local App Storage ng Baptismal & Marriage Temporary Files", use_container_width=True, key="btn_settings_purge_sacramental_local_storage"):
-                        from baptismal.backup_manager import BackupManager
-                        from baptismal.database import DatabaseManager
-                        _tmp_db = DatabaseManager()
-                        _cl_res = BackupManager(_tmp_db).cleanup_local_sacramental_storage()
-                        st.success(
-                            f"✅ Nalinis na ang local app storage! "
-                            f"({_cl_res['pruned_backups']} lumang local backups at {_cl_res['removed_local_files']} local temp certificate files ang inalis; "
-                            f"lahat ng records ay ligtas sa Google Drive)."
-                        )
+                                        st.session_state["_last_auto_save_banner"] = (True, f"✅ {final_pv_msg}")
+                                        st.session_state["add_form_refresh_counter"] = st.session_state.get("add_form_refresh_counter", 0) + 1
+                                        st.cache_data.clear()
+                                        master_members_df, excel_filename = load_complete_parish_members(ACTIVE_SPREADSHEET_URL)
+                                        st.success(f"✅ {final_pv_msg}")
+                                        st.rerun()
+                                    else:
+                                        st.error(final_pv_msg)
 
 
-
-    if tab_api is not None:
-        with tab_api:
-            if st.session_state.user_role != "Master Admin":
-                st.info("🔒 Ang API & Google Drive Cloud Storage credentials ay maaari lamang baguhin ng Master Admin.")
+        # =================================================================
+        # LIVE DATABASE VERIFICATION TABLE FOR THE SELECTED PARISH
+        # =================================================================
+        st.markdown("---")
+        with st.expander(f"📊 Live Verification: Mga Naka-save nang Pamilya at Miyembro sa {def_p_auto} ({cur_p_fams} Pamilya • {cur_p_mems} Miyembro)", expanded=True):
+            st.caption(f"Ito ang live na listahan ng lahat ng naka-save sa **`{def_p_auto}`** sheet at **`HEAD OF FAMILY MASTER`** sa `CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx`.")
+            if parish_cur_df.empty:
+                st.info(f"Wala pang naka-save na miyembro sa {def_p_auto}.")
             else:
-                st.subheader("🔑 API Keys & Google Drive / Gmail Cloud Storage Integration")
-                g_cid = st.session_state.custom_secrets.get("GMAIL_CLIENT_ID", GMAIL_CLIENT_ID)
-                g_csec = st.session_state.custom_secrets.get("GMAIL_CLIENT_SECRET", GMAIL_CLIENT_SECRET)
-                if g_cid and g_csec:
-                    with st.expander("🔓 One-Click Google Drive + Gmail Token Generator (Fix 403 Error)", expanded=True):
-                        st.caption("Kung nagkakaroon ng '403 Insufficient Authentication Scopes' sa Google Drive upload, gamitin ito upang makagawa ng Refresh Token na may buong Google Drive + Google Sheets + Gmail permission:")
-                        try:
-                            oauth_scopes = (
-                                "https://www.googleapis.com/auth/drive "
-                                "https://www.googleapis.com/auth/spreadsheets "
-                                "https://www.googleapis.com/auth/gmail.send"
-                            )
-                            _redir_presets = [
-                                "http://localhost",
-                                "http://localhost:8501",
-                                "https://developers.google.com/oauthplayground",
-                                "Custom Redirect URI...",
-                            ]
-                            _rc1, _rc2 = st.columns([1.2, 1.3])
-                            with _rc1:
-                                _sel_redir = st.selectbox(
-                                    "🔗 Redirect URI (Dapat tugma sa Authorized Redirect URI ng Google Cloud OAuth Client mo):",
-                                    _redir_presets,
-                                    index=0,
-                                    key="oauth_tok_redir_preset",
-                                )
-                            with _rc2:
-                                if _sel_redir == "Custom Redirect URI...":
-                                    _active_redir_uri = st.text_input(
-                                        "Custom Redirect URI:",
-                                        value="http://localhost:8080",
-                                        key="oauth_tok_custom_redir",
-                                    ).strip()
-                                else:
-                                    _active_redir_uri = _sel_redir
-                                    st.text_input("Active Redirect URI:", value=_active_redir_uri, disabled=True, key="oauth_tok_active_redir_ro")
-
-                            auth_params = {
-                                "client_id": g_cid.strip(),
-                                "redirect_uri": _active_redir_uri,
-                                "response_type": "code",
-                                "scope": oauth_scopes,
-                                "access_type": "offline",
-                                "include_granted_scopes": "true",
-                                "prompt": "consent",
-                            }
-                            auth_url = "https://accounts.google.com/o/oauth2/v2/auth?" + urllib.parse.urlencode(auth_params)
-                            st.markdown(
-                                f"**Step 1:** [👉 Pindutin Ito upang Pahintulutan ang Google Drive, Sheets at Gmail]({auth_url})  \n"
-                                f"<span style='font-size:0.78rem;color:#AAB7CA;'>Tip: Pagkatapos mag-click ng <b>Allow</b>, kahit lumabas ang <i>This site can't be reached (localhost)</i>, normal iyon — kopyahin lang ang buong URL sa address bar (<code>http://localhost/?code=...</code>) at i-paste sa Step 2.</span>",
-                                unsafe_allow_html=True,
-                            )
-                            auth_code_in = st.text_input(
-                                "Step 2: I-paste ang buong callback URL (`http://localhost/?code=...`) o ang mismong authorization code dito:",
-                                placeholder="Hal. http://localhost/?code=4/0A...&scope=https://www.googleapis.com/auth/drive...",
-                                key="oauth_tok_code_input",
-                            ).strip()
-                            if st.button("🔑 Kunin at I-save ang Bagong Google Drive + Gmail Refresh Token", type="primary", key="btn_exchange_oauth_rt"):
-                                if not auth_code_in:
-                                    st.warning("⚠️ Mangyaring pindutin muna ang Step 1 link, mag-Allow, at i-paste ang callback URL o code sa Step 2 bago pindutin ito.")
-                                else:
-                                    with st.spinner("Kinukuha at bine-verify ang bagong Google Drive + Gmail Refresh Token..."):
-                                        clean_code = auth_code_in.strip()
-                                        detected_redir = _active_redir_uri
-                                        if clean_code.startswith(("http://", "https://")):
-                                            parsed_cb = urllib.parse.urlparse(clean_code)
-                                            qs_map = urllib.parse.parse_qs(parsed_cb.query)
-                                            if qs_map.get("error"):
-                                                st.error(f"❌ Google OAuth Error: `{qs_map['error'][0]}` — subukan ulit ang Step 1.")
-                                                clean_code = ""
-                                            elif qs_map.get("code"):
-                                                clean_code = qs_map["code"][0].strip()
-                                                cb_path = parsed_cb.path.rstrip("/")
-                                                detected_redir = f"{parsed_cb.scheme}://{parsed_cb.netloc}{cb_path}" if cb_path else f"{parsed_cb.scheme}://{parsed_cb.netloc}"
-                                        elif "code=" in clean_code:
-                                            m_cd = re.search(r"code=([^&#\s]+)", clean_code)
-                                            if m_cd:
-                                                clean_code = urllib.parse.unquote(m_cd.group(1)).strip()
-
-                                        if clean_code:
-                                            token_json: dict[str, Any] = {}
-                                            tried_redirs = [detected_redir]
-                                            for r_fb in (_active_redir_uri, "http://localhost", "http://localhost:8501", "https://developers.google.com/oauthplayground"):
-                                                if r_fb and r_fb not in tried_redirs:
-                                                    tried_redirs.append(r_fb)
-                                            for r_try in tried_redirs:
-                                                token_res = requests.post(
-                                                    "https://oauth2.googleapis.com/token",
-                                                    data={
-                                                        "code": clean_code,
-                                                        "client_id": g_cid.strip(),
-                                                        "client_secret": g_csec.strip(),
-                                                        "redirect_uri": r_try,
-                                                        "grant_type": "authorization_code",
-                                                    },
-                                                    timeout=20,
-                                                )
-                                                token_json = token_res.json()
-                                                if token_json.get("refresh_token") or token_json.get("error") != "redirect_uri_mismatch":
-                                                    break
-
-                                            new_rt = str(token_json.get("refresh_token") or "").strip()
-                                            granted_scopes = str(token_json.get("scope") or "")
-                                            if new_rt:
-                                                persist_drive_refresh_token_everywhere(new_rt, g_cid.strip(), g_csec.strip())
-                                                # Verify live Drive API access immediately with the new token
-                                                drive_verified_email = ""
-                                                try:
-                                                    _test_creds = Credentials(
-                                                        token=token_json.get("access_token"),
-                                                        refresh_token=new_rt,
-                                                        token_uri="https://oauth2.googleapis.com/token",
-                                                        client_id=g_cid.strip(),
-                                                        client_secret=g_csec.strip(),
-                                                    )
-                                                    _test_drv = _ctg_build_google_service("drive", "v3", _test_creds, timeout_sec=8.0)
-                                                    _about = _test_drv.about().get(fields="user(emailAddress)").execute()
-                                                    drive_verified_email = str((_about.get("user") or {}).get("emailAddress") or "")
-                                                    _mark_token_as_verified_drive_working(new_rt)
-                                                except Exception:
-                                                    pass
-                                                ok_fl_s, msg_fl_s = flush_all_pending_drive_uploads_and_excel(ACTIVE_SPREADSHEET_URL)
-                                                has_drv_scope = ("auth/drive" in granted_scopes) or bool(drive_verified_email)
-                                                st.success(
-                                                    f"✅ Matagumpay na nakuha at na-save ang bagong Refresh Token!"
-                                                    + (f" (Verified Google Drive Account: `{drive_verified_email}`)" if drive_verified_email else "")
-                                                    + f" • {msg_fl_s}"
-                                                )
-                                                if not has_drv_scope:
-                                                    st.warning("⚠️ Babala: Hindi nakita ang `auth/drive` scope sa binigay ng Google. Siguraduhing naka-check lahat ng permission boxes sa Google consent screen.")
-                                                st.info(
-                                                    "📌 **MAHALAGA PARA SA STREAMLIT CLOUD:** Kopyahin ang dalawang linya sa ibaba at i-paste sa iyong "
-                                                    "**Streamlit Cloud Dashboard → App Settings → Secrets** upang permanenteng naka-save ang Google Drive + Gmail access kahit mag-reboot ang app:"
-                                                )
-                                                st.code(
-                                                    f'GMAIL_REFRESH_TOKEN = "{new_rt}"\nGOOGLE_DRIVE_REFRESH_TOKEN = "{new_rt}"',
-                                                    language="toml",
-                                                )
-                                            else:
-                                                err_code = str(token_json.get("error") or "unknown_error")
-                                                err_desc = str(token_json.get("error_description") or token_json)
-                                                if err_code == "invalid_grant":
-                                                    st.error("❌ Nag-expire na o nagamit na ang authorization code (`invalid_grant`). Pindutin ulit ang **Step 1** link para kumuha ng bagong code at i-paste agad.")
-                                                elif err_code == "redirect_uri_mismatch":
-                                                    st.error("❌ Hindi tugma ang Redirect URI (`redirect_uri_mismatch`). Piliin ang eksaktong Redirect URI na naka-register sa Google Cloud Console → Credentials → OAuth Client ID mo.")
-                                                else:
-                                                    st.error(f"❌ Hindi nakuha ang Refresh Token ({_ctg_sanitize_user_error(err_code, 60)}): {_ctg_sanitize_user_error(err_desc, 160)}")
-                        except Exception as ex:
-                            st.error(f"⚠️ OAuth Helper Error: {_ctg_sanitize_user_error(ex)}")
-
-                with st.form("set_form"):
-                    ng = st.text_input("GEMINI_API_KEY", value=st.session_state.custom_secrets.get("GEMINI_API_KEY", ""), type="password")
-                    ng2 = st.text_input("GEMINI_API_KEY_2", value=st.session_state.custom_secrets.get("GEMINI_API_KEY_2", ""), type="password")
-                    g_crm_main = st.text_input(
-                        "GDRIVE_CRM_FORM_SHEET_URL (Form 1 — Church CRM: Visitors & Members Linked Sheet)",
-                        value=_get_saved_gdrive_form_url("GDRIVE_CRM_FORM_SHEET_URL", GDRIVE_CRM_FORM_SHEET_URL),
-                    )
-                    g_inbox_main = st.text_input(
-                        "GDRIVE_INBOX_FORM_SHEET_URL (Form 2 — Parish Inbox: Prayer / Questions / Counselling Linked Sheet)",
-                        value=_get_saved_gdrive_form_url("GDRIVE_INBOX_FORM_SHEET_URL", GDRIVE_INBOX_FORM_SHEET_URL),
-                    )
-                    gci = st.text_input("GMAIL_CLIENT_ID", value=st.session_state.custom_secrets.get("GMAIL_CLIENT_ID", ""))
-                    gcs = st.text_input("GMAIL_CLIENT_SECRET", value=st.session_state.custom_secrets.get("GMAIL_CLIENT_SECRET", ""), type="password")
-                    cur_best_rt = (
-                        st.session_state.get("_verified_working_drive_rt")
-                        or load_saved_config().get("GOOGLE_DRIVE_REFRESH_TOKEN")
-                        or st.session_state.custom_secrets.get("GOOGLE_DRIVE_REFRESH_TOKEN")
-                        or st.session_state.custom_secrets.get("GMAIL_REFRESH_TOKEN", "")
-                    )
-                    grt = st.text_input("GMAIL_REFRESH_TOKEN / GOOGLE_DRIVE_REFRESH_TOKEN", value=cur_best_rt, type="password")
-                    if st.form_submit_button("💾 I-save ang API & Google Drive Form Links", type="primary"):
-                        new_creds = {
-                            "GEMINI_API_KEY": ng, "GEMINI_API_KEY_2": ng2,
-                            "GDRIVE_CRM_FORM_SHEET_URL": g_crm_main,
-                            "GDRIVE_INBOX_FORM_SHEET_URL": g_inbox_main,
-                            "GMAIL_CLIENT_ID": gci, "GMAIL_CLIENT_SECRET": gcs,
-                            "GMAIL_REFRESH_TOKEN": grt, "GOOGLE_DRIVE_REFRESH_TOKEN": grt
-                        }
-                        st.session_state.custom_secrets.update(new_creds)
-                        if str(grt or "").strip():
-                            persist_drive_refresh_token_everywhere(grt.strip(), gci.strip(), gcs.strip())
-                        try:
-                            existing_cfg = load_saved_config()
-                            for k_c, v_c in new_creds.items():
-                                if str(v_c or "").strip():
-                                    existing_cfg[k_c] = str(v_c).strip()
-                            _ctg_atomic_write_json(LOCAL_CONFIG_FILE, existing_cfg, indent=2)
-                        except Exception:
-                            pass
-                        st.session_state["_last_live_sync_sig"] = _compute_shared_state_signature()
-                        ok_fl_f, msg_fl_f = flush_all_pending_drive_uploads_and_excel(ACTIVE_SPREADSHEET_URL)
-                        st.cache_data.clear()
-                        st.success(f"✅ Na-save na ang mga credentials at na-sync sa Cloud Vault! ({msg_fl_f})")
-                        st.rerun()
-
-    if tab_health is not None:
-        with tab_health:
-            from core.system_health import render_system_health_panel
-            render_system_health_panel(st, base_dir=".", build_version=CTG_BUILD_RELEASE_VERSION)
-    st.stop()
-
-# =====================================================================
-# 8. MADALING SUNDAN NA AI CHAT ASSISTANT (STEP-BY-STEP GUIDE + ONE-CLICK BUTTONS)
-# =====================================================================
-elif app_mode in ("⛪ Baptismal Records & Certificates", "💍 Marriage Records & Certificates"):
-    import sys
-    import hashlib
-    import importlib
-    # Use live repository files on disk directly (never overwrite with legacy _BAPTISMAL_BUNDLE_B64)
-    if not getattr(sys, "_ctg_bap_disk_checked", False):
-        _bootstrap_modular_baptismal_package_files(force_overwrite=False)
-        sys._ctg_bap_disk_checked = True
-    def _load_fresh_sacramental_module(_mod_name: str):
-        _mod = importlib.import_module(_mod_name)
-        try:
-            _m_file = getattr(_mod, "__file__", "") or ""
-            if _m_file and os.path.exists(_m_file):
-                _cur_mt = os.path.getmtime(_m_file)
-                _prev_mt = getattr(_mod, "_ctg_loaded_mtime", None)
-                if _prev_mt is not None and _prev_mt != _cur_mt:
-                    _mod = importlib.reload(_mod)
-                _mod._ctg_loaded_mtime = _cur_mt
-        except Exception:
-            pass
-        return _mod
-
-    def _run_portal_safely(_portal_label: str, _fn):
-        try:
-            _fn()
-        except Exception as _portal_ex:
-            _safe_msg = _redact_secrets_from_audit_text(str(_portal_ex))
-            st.error(f"⚠️ Nagkaroon ng pansamantalang error sa **{_portal_label}**: `{type(_portal_ex).__name__}: {_safe_msg}`")
-            if st.button(f"🔄 I-reload ang {_portal_label}", type="primary", key=f"retry_portal_{re.sub(r'[^a-zA-Z0-9]', '_', _portal_label)}"):
-                st.cache_resource.clear()
-                st.rerun()
-
-    if app_mode == "💍 Marriage Records & Certificates":
-        render_breadcrumbs(["CTG Ministries Database", "3. Sacramental Certificates", "Marriage Records & Certificates"])
-        _mar_p_chk = str(st.session_state.get("assigned_parish") or st.session_state.get("login_parish") or "").upper()
-        if st.session_state.get("user_role") != "Master Admin" and "HONG" in _mar_p_chk:
-            st.error("⛔ Access Restricted: Ang CTG Marriage Records & Certification System ay para lamang sa Master Admin at 9 Official Philippine Parishes (Maliban sa Hong Kong).")
-            st.stop()
-        _mar_app_mod = _load_fresh_sacramental_module("marriage_app")
-        _run_portal_safely("Marriage Records & Certificates", lambda: _mar_app_mod.render_marriage_portal(embedded_in_hub=True))
-    else:
-        render_breadcrumbs(["CTG Ministries Database", "3. Sacramental Certificates", "Baptismal Records & Certificates"])
-        _bap_app_mod = _load_fresh_sacramental_module("baptismal_app")
-        _run_portal_safely("Baptismal Records & Certificates", lambda: _bap_app_mod.render_baptismal_portal(embedded_in_hub=True))
-    st.stop()
-
-elif app_mode == "🧑‍🤝‍🧑 Visitor Attendance":
-    import importlib
-    render_breadcrumbs(["CTG Ministries Database", "1. Parish Operations & Reports", "VISITOR ATTENDANCE"])
-    _vis_mod = importlib.import_module("visitor_attendance")
-    _vis_mod.render_visitor_attendance_portal()
-    st.stop()
-
-
-elif app_mode == "🟡 Inactive Attendance":
-    import importlib
-    render_breadcrumbs(["CTG Ministries Database", "1. Parish Operations & Reports", "INACTIVE ATTENDANCE"])
-    _vis_mod = importlib.import_module("visitor_attendance")
-    _vis_mod.render_inactive_attendance_portal()
-    st.stop()
-
-elif app_mode == "📖 Devotional Dashboard":
-    render_breadcrumbs(["CTG Ministries Database", "1. Parish Operations & Reports", "Devotional Dashboard"])
-    render_devotional_dashboard_portal()
-    st.stop()
-
-elif app_mode == "🔐 Security Access":
-    import importlib
-    render_breadcrumbs(["CTG Ministries Database", "4. Admin Control & Queue", "SECURITY ACCESS"])
-    if st.session_state.get("user_role") != "Master Admin" or st.session_state.get("login_role", "Master Admin") != "Master Admin":
-        record_security_audit_event(
-            "SECURITY_ACCESS_DENIED",
-            f"Unauthorized attempt to access SECURITY ACCESS by role='{st.session_state.get('user_role')}'",
-            severity="HIGH",
-            outcome="FAILURE",
-        )
-        st.error("🚫 Access Denied: Ang SECURITY ACCESS Center ay eksklusibo lamang para sa Master Admin.")
-        st.stop()
-    _sec_mod = importlib.import_module("security_access")
-    _sec_mod.render_security_access_portal()
-    st.stop()
-
-elif app_mode == "🗄️ Data Management":
-    import importlib
-    render_breadcrumbs(["CTG Ministries Database", "4. Admin Control & Queue", "DATA MANAGEMENT"])
-    if st.session_state.get("user_role") != "Master Admin" or st.session_state.get("login_role", "Master Admin") != "Master Admin":
-        record_security_audit_event(
-            "DATA_MANAGEMENT_ACCESS_DENIED",
-            f"Unauthorized attempt to access DATA MANAGEMENT by role='{st.session_state.get('user_role')}'",
-            severity="HIGH",
-            outcome="FAILURE",
-        )
-        st.error("🚫 Access Denied: Ang DATA MANAGEMENT Center ay eksklusibo lamang para sa Master Admin.")
+                disp_cols_ver = [
+                    c for c in [
+                        "Family ID", "No.", "Full Name", "Relationship", "Sex", "Birthdate", "Age",
+                        "Category", "Civil Status", "Student/Working", "Contact No.",
+                        "Church Member", "Status", "Baptized", "Area/Zone",
+                        "Emergency Contact Name", "Emergency Relationship", "Emergency Contact Number",
+                        "Current Address (If living separately)", "Remarks"
+                    ]
+                    if c in parish_cur_df.columns
+                ]
+                st.dataframe(parish_cur_df[disp_cols_ver], use_container_width=True, hide_index=True)
         st.stop()
 
-    def _dm_open_page(target_app_mode: str) -> None:
-        st.session_state["current_nav_page"] = target_app_mode
-        st.session_state.app_mode_override = target_app_mode
+    elif app_mode == "🙏 Prayer Wall & Categorizer":
+        st.session_state["active_page_id"] = "home_overview"
+        st.session_state["nav_radio"] = "🏠 Home Overview"
         st.rerun()
 
-    def _dm_refresh_census() -> None:
-        _clear_global_parish_members_memo()
-        st.session_state.pop("_fast_census_df_memo", None)
-        st.cache_data.clear()
+    # =====================================================================
+    # 6. ANNOUNCEMENT BROADCASTER
+    # =====================================================================
+    elif app_mode == "📢 Announcement Broadcaster":
+        render_breadcrumbs(["CTG Ministries Database", "4. Admin Control & Queue", "Announcement Broadcaster"])
+        render_title_with_logo("AI Announcement Broadcaster")
+        blang = st.selectbox("Wika:", ["Tagalog", "Ilokano", "English"])
+        et = st.text_input("Pamagat:")
+        ed = st.text_area("Detalye:")
+        em = st.text_input("Email ng Tatanggap:")
+        if st.button("Magpadala", type="primary"):
+            if et and ed and em:
+                client = genai.Client(api_key=get_valid_gemini_keys()[0])
+                body = safe_generate_content(
+                    client,
+                    selected_model,
+                    f"Gumawa ng pormal na announcement mula sa Church of the Temple of God (CTG) "
+                    f"(kung saan ang araw ng pagsamba ay tuwing Sabado / Saturday) tungkol sa {et}. Detalye: {ed}. Isulat sa {blang}."
+                ).text
+                res = send_email_via_gmail(em, f"CTG Announcement: {et}", body)
+                st.success(res)
+            else:
+                st.warning("Punan ang lahat.")
+        st.stop()
 
-    _dm_mod = importlib.import_module("data_management")
-    _dm_mod.render_data_management_portal(
-        census_df=master_members_df,
-        census_drive_configured=is_census_drive_configured(ACTIVE_SPREADSHEET_URL),
-        on_open_page_fn=_dm_open_page,
-        on_sync_census_fn=_dm_refresh_census,
-        on_hdd_backup_fn=sync_all_app_data_to_external_hard_drive,
-        build_zip_backup_fn=build_full_hard_drive_backup_zip_bytes,
-        build_printable_census_fn=build_printable_members_html_report,
-    )
-    st.stop()
+    # =====================================================================
+    # 7. APP SETTINGS (THEME, EXCEL DRIVE MANAGER, AT API CREDENTIALS + 403 FIX)
+    # =====================================================================
+    elif app_mode == "🛠️ App Settings":
+        render_breadcrumbs(["CTG Ministries Database", "5. Community & System", "App Settings & Security"])
+        render_title_with_logo("🛠️ App Controller, Theme, Excel Sync & Configuration Settings", "I-customize ang hitsura ng app, i-manage ang Google Drive Excel File, at i-update ang API settings.")
 
-elif app_mode == "📅 Event Calendar & Birthdays":
-    import importlib
-    render_breadcrumbs(["CTG Ministries Database", "5. Community & System", "Event Calendar & Birthdays"])
-    try:
-        _cal_mod = importlib.import_module("event_calendar")
-        _cal_mod.render_event_calendar_portal(
+        is_master_admin_settings = (st.session_state.user_role == "Master Admin")
+        if not is_master_admin_settings:
+            st.info("🔒 **Protected Access Mode:** Ang iyong account ay may pahintulot lamang sa sarili mong **Theme Preferences** at **Account Security**. Ang Master Admin Settings, Secrets, Hard Drive Backup, at System Controls ay protektado.")
+            tab_ui, tab_security = st.tabs([
+                "🎨 Theme & Display Preferences",
+                "🔐 Aking Account Security & Password"
+            ])
+            tab_heads: Any = None
+            tab_excel: Any = None
+            tab_api: Any = None
+            tab_health: Any = None
+        else:
+            tab_ui, tab_heads, tab_security, tab_excel, tab_api, tab_health = st.tabs([
+                "🎨 Theme, Display & App Controller",
+                "👑 Supreme Head, Asawa & 2 Diocese Heads Editor",
+                "🔐 Account Security, Username/Password & Access Control",
+                "📊 Google Drive Links & Separate Upload Center",
+                "🔑 API & Google Drive / Gmail Credentials (Fix 403 Scope)",
+                "🩺 System Health & Diagnostics"
+            ])
+
+        with tab_ui:
+            st.subheader("🎛️ App Appearance & Controller Settings")
+            c_u1, c_u2 = st.columns(2)
+            with c_u1:
+                theme_list = ["🌙 Dark Mode", "☀️ Light Mode", "⛪ Royal Blue Ministry"]
+                new_ui_theme = st.radio(
+                    "1. Pumili ng Kulay / Theme ng App:",
+                    theme_list,
+                    index=theme_list.index(st.session_state.ui_theme) if st.session_state.ui_theme in theme_list else 0
+                )
+                font_list = ["Normal (100%)", "Large (115%)", "Extra Large (130%)"]
+                new_ui_font = st.radio(
+                    "2. Laki ng Teksto (Font Size Controller):",
+                    font_list,
+                    index=font_list.index(st.session_state.ui_font_size) if st.session_state.ui_font_size in font_list else 0
+                )
+            with c_u2:
+                dens_list = ["Standard (Comfortable)", "Compact (Mas Maraming Data)"]
+                new_ui_dens = st.radio(
+                    "3. Card & Table Layout Spacing:",
+                    dens_list,
+                    index=dens_list.index(st.session_state.ui_density) if st.session_state.ui_density in dens_list else 0
+                )
+                lang_list = ["Tagalog", "Ilokano", "English"]
+                new_ui_lang = st.selectbox(
+                    "4. Wika ng App at AI Assistant (Ilokano, Tagalog, English):",
+                    lang_list,
+                    index=lang_list.index(st.session_state.ui_default_lang) if st.session_state.ui_default_lang in lang_list else 0
+                )
+                new_side_rec = st.checkbox(
+                    "5. Laging ipakita ang Records Panel sa gilid ng Workspace",
+                    value=st.session_state.ui_show_side_records
+                )
+
+            st.divider()
+            col_btn_ui1, col_btn_ui2 = st.columns([1.5, 1.5])
+            with col_btn_ui1:
+                if st.button("✅ I-apply ang Theme at Controller Settings", type="primary", use_container_width=True):
+                    st.session_state.ui_theme = new_ui_theme
+                    st.session_state.ui_font_size = new_ui_font
+                    st.session_state.ui_density = new_ui_dens
+                    st.session_state.ui_default_lang = new_ui_lang
+                    st.session_state.ui_show_side_records = new_side_rec
+                    st.success("Na-update na ang Theme at App Controller!")
+                    st.rerun()
+            with col_btn_ui2:
+                if st.button("🧹 I-clear ang App Cache & Refresh Data", use_container_width=True):
+                    st.cache_data.clear()
+                    st.cache_resource.clear()
+                    st.success("Na-clear na ang cache at na-refresh ang data!")
+                    st.rerun()
+
+        if tab_heads is not None:
+            with tab_heads:
+                if st.session_state.user_role == "Master Admin" or st.session_state.get("login_role") == "Master Admin":
+                    render_master_admin_heads_editor_panel(context_key="app_settings_heads")
+                else:
+                    _my_p_set = st.session_state.get("assigned_parish", PARISH_ORDER[0])
+                    _my_r_set = get_default_parish_leader_role_title(_my_p_set)
+                    st.info(f"🔒 Ang **👑 Master Admin Editor (Supreme Head, Asawa, at 2 Diocese Heads)** ay para lamang sa **Master Admin**. Maaari mong i-update ang iyong **{_my_r_set} Profile & Picture ({_my_p_set})** sa kaliwang Sidebar Control Panel (`👤 I-edit ang Aking {_my_r_set} Profile & Picture`).")
+
+        with tab_security:
+            st.subheader("🔐 Account Security, Encrypted Passwords (PBKDF2-SHA256) & User Access Control")
+            st.caption("Ang lahat ng passwords ay naka-encrypt gamit ang **PBKDF2-HMAC-SHA256 (120,000 iterations + cryptographic salt)** upang maging ligtas ang buong database.")
+
+            acc_reg = load_encrypted_accounts_registry()
+            is_master_sec = (st.session_state.user_role == "Master Admin" or st.session_state.get("login_role") == "Master Admin")
+            my_slot_key = "MASTER ADMIN" if is_master_sec else (get_current_diocese_scope_key() if is_current_user_diocese_admin() else st.session_state.get("assigned_parish", PARISH_ORDER[0]))
+            my_acc_obj = acc_reg.get(my_slot_key, {})
+
+            if not is_master_sec:
+                st.markdown(f"#### 👤 Aking Account Security — `{my_slot_key}`")
+                st.info(
+                    f"📌 **Kasalukuyang Username:** `{my_acc_obj.get('username', my_slot_key.lower())}` | "
+                    f"**Encryption:** `PBKDF2-HMAC-SHA256` | "
+                    f"**1-Time Self-Setup Status:** `{'✅ Nakapagpalit Na (Locked)' if my_acc_obj.get('one_time_changed') else '🟢 Maaari Pang Magpalit (1 Beses)'}`"
+                )
+                if my_acc_obj.get("one_time_changed"):
+                    st.warning(
+                        "🔒 **Tapos na ang iyong 1-Time Username & Password Setup.** "
+                        "Para sa seguridad ng parokya, isang beses lamang maaaring magpalit ang Parish User nang mag-isa. "
+                        "Kung kailangan mong magpa-reset ng Username o Password, makipag-ugnayan sa **Master Admin**."
+                    )
+                else:
+                    with st.form("parish_user_one_time_cred_form"):
+                        st.markdown("##### ✍️ Gumawa ng Iyong Sariling Username at Encrypted Password (1-Time Only)")
+                        st.caption("Babala: Isang beses mo lamang itong mababago nang mag-isa. Tandaang mabuti ang iyong ilalagay na Username at Password.")
+                        new_u_self = st.text_input("👤 Bagong Username:", value=str(my_acc_obj.get("username", ""))).strip().lower()
+                        new_p_self = st.text_input("🔑 Bagong Password (Case-Sensitive):", type="password").strip()
+                        conf_p_self = st.text_input("🔑 Kumpirmahin ang Bagong Password:", type="password").strip()
+                        if st.form_submit_button("💾 I-encrypt at I-save ang Aking Bagong Username & Password (1-Time Setup)", type="primary", use_container_width=True):
+                            if not new_u_self or len(new_u_self) < 3:
+                                st.error("⚠️ Ang Username ay dapat may kahit 3 characters.")
+                            elif not new_p_self or len(new_p_self) < 4:
+                                st.error("⚠️ Ang Password ay dapat may kahit 4 characters.")
+                            elif new_p_self != conf_p_self:
+                                st.error("❌ Hindi magkatugma ang Bagong Password at Kumpirmasyon ng Password.")
+                            else:
+                                # Ensure username doesn't collide with another parish
+                                collision: Any = False
+                                for k_o, v_o in acc_reg.items():
+                                    if k_o != my_slot_key and str(v_o.get("username", "")).strip().lower() == new_u_self:
+                                        collision = True
+                                        break
+                                if collision:
+                                    st.error("⚠️ Ginagamit na ng ibang Parokya ang Username na iyan. Pumili ng ibang Username.")
+                                else:
+                                    acc_reg[my_slot_key]["username"] = new_u_self
+                                    acc_reg[my_slot_key]["pw_hash"] = encrypt_password_pbkdf2(new_p_self)
+                                    acc_reg[my_slot_key]["one_time_changed"] = True
+                                    acc_reg[my_slot_key]["updated_at"] = get_philippine_datetime_str()
+                                    save_encrypted_accounts_registry(acc_reg)
+                                    record_security_audit_event("AUTH_PASSWORD_RESET", f"1-Time self credential setup completed for '{my_slot_key}' (new username='{new_u_self}')", severity="LOW", outcome="SUCCESS")
+                                    st.session_state.logged_in_username = new_u_self
+                                    st.success(f"✅ Matagumpay na na-save at na-encrypt ang iyong bagong Username (`{new_u_self}`) at Password!")
+                                    st.rerun()
+            else:
+                st.markdown("#### 🛡️ Master Admin Control: Lahat ng User Accounts, Access Lock & Encrypted Password Manager")
+                st.caption("Bilang Master Admin, kontrolado mo ang access ng lahat ng 10 Parokya. Maaari mong i-lock/i-unlock ang access ng kahit sinong user, buksan muli ang kanilang 1-Time Password Setup, o direktang palitan ang kanilang Username at Encrypted Password.")
+
+                acc_rows_disp: Any = []
+                for slot_k in ["MASTER ADMIN"] + DIOCESE_ACCOUNT_KEYS + PARISH_ORDER + [f"{p} (ENCODER)" for p in PARISH_ORDER] + [f"{p} (VIEWER)" for p in PARISH_ORDER]:
+                    ao = acc_reg.get(slot_k, {})
+                    h_str = str(ao.get("pw_hash", ""))
+                    enc_badge = "PBKDF2-HMAC-SHA256 (Salted)" if h_str.startswith("pbkdf2_sha256$") else "SHA-256 Digest"
+                    acc_rows_disp.append({
+                        "Account / Parokya": slot_k,
+                        "Role": ao.get("role", "Parish Leader"),
+                        "Active Username": ao.get("username", ""),
+                        "Access Status": "🟢 Active (Allowed)" if ao.get("is_active", True) else "🔴 Locked (Disabled)",
+                        "1-Time Self-Change": "✅ Used (Locked)" if ao.get("one_time_changed") else "🟢 Available (1x)",
+                        "Password Encryption": enc_badge,
+                        "Last Updated": ao.get("updated_at", ""),
+                    })
+                st.dataframe(pd.DataFrame(acc_rows_disp), use_container_width=True, hide_index=True)
+
+                st.markdown("##### ⚙️ I-manage ang Account, 5-Tier RBAC Role, Access Lock, o Encrypted Password")
+                target_slots_all = list(acc_reg.keys())
+                sel_acc_slot = st.selectbox("🎯 Piliin ang Account / Parokya na I-ma-manage:", target_slots_all, key="admin_sec_slot_sel")
+                sel_ao = acc_reg.get(sel_acc_slot, {})
+                role_choices = ["Master Admin", "Diocese Admin", "Parish Leader", "Encoder", "Viewer"]
+                cur_r_val = str(sel_ao.get("role", "Parish Leader"))
+                cur_r_idx = role_choices.index(cur_r_val) if cur_r_val in role_choices else 2
+
+                with st.form("master_admin_manage_account_form"):
+                    mc1, mc2, mc3, mc4 = st.columns([1.2, 1.2, 1.1, 1.3])
+                    with mc1:
+                        adm_new_u = st.text_input("👤 Username:", value=str(sel_ao.get("username", ""))).strip().lower()
+                    with mc2:
+                        adm_new_p = st.text_input("🔑 Bagong Password (Mag-type lang kung papalitan):", type="password", placeholder="Leave blank to keep current password").strip()
+                    with mc3:
+                        adm_new_role = st.selectbox(
+                            "🛡️ RBAC Role:",
+                            role_choices,
+                            index=cur_r_idx,
+                            format_func=normalize_rbac_role_display,
+                            disabled=(sel_acc_slot == "MASTER ADMIN")
+                        )
+                    with mc4:
+                        adm_is_act = st.checkbox(
+                            "🟢 Active Access (Pinapayagang Mag-login)",
+                            value=bool(sel_ao.get("is_active", True)),
+                            disabled=(sel_acc_slot == "MASTER ADMIN")
+                        )
+                        adm_reset_1x = st.checkbox(
+                            "🔓 I-reset ang 1-Time Change Limit & Brute-Force Lockout",
+                            value=not bool(sel_ao.get("one_time_changed", False))
+                        )
+
+                    if st.form_submit_button(f"💾 I-save ang Security Settings para sa '{sel_acc_slot}'", type="primary", use_container_width=True):
+                        if not adm_new_u:
+                            st.warning("Pakilagay ang Username.")
+                        else:
+                            acc_reg[sel_acc_slot]["username"] = adm_new_u
+                            if adm_new_p:
+                                acc_reg[sel_acc_slot]["pw_hash"] = encrypt_password_pbkdf2(adm_new_p)
+                            if sel_acc_slot != "MASTER ADMIN":
+                                acc_reg[sel_acc_slot]["is_active"] = bool(adm_is_act)
+                                acc_reg[sel_acc_slot]["role"] = adm_new_role
+                            acc_reg[sel_acc_slot]["one_time_changed"] = (not bool(adm_reset_1x))
+                            acc_reg[sel_acc_slot]["updated_at"] = f"{get_philippine_datetime_str()} (by Super Admin)"
+                            _LOGIN_RATE_LIMIT_TRACKER.pop(adm_new_u, None)
+                            save_encrypted_accounts_registry(acc_reg)
+                            record_security_audit_event("ADMIN_ACCOUNT_UPDATED", f"Updated account '{sel_acc_slot}' (user='{adm_new_u}', role='{adm_new_role}', active={adm_is_act})", "INFO")
+                            st.success(f"✅ Matagumpay na na-update ang Account at 5-Tier RBAC Settings para sa **{sel_acc_slot}**!")
+                            st.rerun()
+
+                st.divider()
+                # =====================================================================
+                # 🛡️ CTG SECURITY MONITORING & INTRUSION DETECTION DASHBOARD (MASTER ADMIN)
+                # =====================================================================
+                aud_events_all = load_live_security_audit_events()
+
+                now_ts_dash = time.time()
+                active_lockouts = [
+                    v for v in _LOGIN_RATE_LIMIT_TRACKER.values()
+                    if isinstance(v, dict) and float(v.get("locked_until", 0.0) or 0.0) > now_ts_dash
+                ]
+                disabled_reg_accs = [
+                    k for k, v in acc_reg.items()
+                    if isinstance(v, dict) and not v.get("is_active", True)
+                ]
+                locked_total_cnt = len(active_lockouts) + len(disabled_reg_accs)
+
+                succ_logins_cnt = sum(1 for e in aud_events_all if str(e.get("event_type", "")) in ("AUTH_LOGIN_SUCCESS", "LOGIN_SUCCESS"))
+                fail_logins_cnt = sum(1 for e in aud_events_all if str(e.get("event_type", "")) in ("AUTH_LOGIN_FAILED", "AUTH_ACCOUNT_LOCKOUT", "AUTH_LOCKOUT_BLOCKED"))
+                suspicious_cnt = sum(
+                    1 for e in aud_events_all
+                    if str(e.get("risk_level", e.get("severity", ""))).upper() in ("CRITICAL", "HIGH", "MEDIUM", "WARNING")
+                    or str(e.get("outcome", "")) == "FAILURE"
+                    or bool(e.get("ids_rule"))
+                )
+                access_viol_cnt = sum(
+                    1 for e in aud_events_all
+                    if any(k in str(e.get("event_type", "")) for k in ("RBAC_", "VIOLATION", "UNAUTHORIZED", "SPOOF", "BOMB", "MALICIOUS"))
+                )
+                admin_changes_cnt = sum(
+                    1 for e in aud_events_all
+                    if any(k in str(e.get("event_type", "")) for k in ("ADMIN_", "ROLE_", "PASSWORD_RESET", "BACKUP_RESTORED", "USER_ACCOUNT"))
+                )
+                file_activity_cnt = sum(
+                    1 for e in aud_events_all
+                    if any(k in str(e.get("event_type", "")) for k in ("FILE_UPLOAD", "FILE_DOWNLOAD", "FILE_EXTRACTED", "RECORD_SAVED_TO_DRIVE", "UPLOAD_"))
+                )
+
+                chain_ok, chain_cnt, chain_msg = verify_audit_log_hash_chain(aud_events_all)
+                chain_badge_col = "#10B981" if chain_ok else "#EF4444"
+
+                # Build recent 6 events rows for the dark CTG Security Monitoring card
+                recent_trs_html: Any = []
+                for ev_r in aud_events_all[-6:][::-1]:
+                    dt_disp = html_esc(ev_r.get("timestamp") or ev_r.get("utc_timestamp") or "—")
+                    ev_type_disp = html_esc(ev_r.get("event_type", "EVENT"))
+                    ev_act_disp = html_esc(ev_r.get("attempted_username") or ev_r.get("actor") or "system")
+                    ev_det_disp = html_esc(str(ev_r.get("details", ""))[:85])
+                    r_lvl = str(ev_r.get("risk_level") or ev_r.get("severity") or "Informational").capitalize()
+                    out_v = str(ev_r.get("outcome") or ("FAILURE" if r_lvl in ("Critical", "High") else "SUCCESS"))
+                    st_col = "#EF4444" if (out_v == "FAILURE" or r_lvl in ("Critical", "High")) else ("#F59E0B" if r_lvl == "Medium" else "#10B981")
+                    recent_trs_html.append(
+                        f"<tr style='border-bottom:1px solid rgba(255,255,255,0.07);'>"
+                        f"<td style='padding:10px 8px;color:#94A3B8;font-size:0.82rem;white-space:nowrap;'>{dt_disp}</td>"
+                        f"<td style='padding:10px 8px;color:#F8FAFC;font-size:0.84rem;'><b>{ev_type_disp}</b> • <code>{ev_act_disp}</code> — <span style='color:#CBD5E1;'>{ev_det_disp}</span></td>"
+                        f"<td style='padding:10px 8px;text-align:right;white-space:nowrap;'><span style='background:{st_col}22;color:{st_col};border:1px solid {st_col}66;padding:2px 9px;border-radius:12px;font-size:0.75rem;font-weight:700;'>{html_esc(r_lvl)} • {html_esc(out_v)}</span></td>"
+                        f"</tr>"
+                    )
+                if not recent_trs_html:
+                    recent_trs_html.append(
+                        "<tr><td style='padding:12px 8px;color:#64748B;'>—</td>"
+                        "<td style='padding:12px 8px;color:#94A3B8;'>No security events recorded yet</td>"
+                        "<td style='padding:12px 8px;text-align:right;color:#64748B;'>—</td></tr>"
+                    )
+
+                st.markdown(
+                    f"<div style='background:#08090C;border:1px solid rgba(255,255,255,0.12);border-radius:16px;padding:26px 28px;margin:14px 0 18px 0;box-shadow:0 10px 30px rgba(0,0,0,0.45);'>"
+                    f"<div style='display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px;margin-bottom:20px;'>"
+                    f"<div>"
+                    f"<div style='font-size:1.38rem;font-weight:800;color:#FFFFFF;letter-spacing:-0.3px;'>CTG Security Monitoring</div>"
+                    f"<div style='font-size:0.86rem;color:#94A3B8;margin-top:3px;'>Live Intrusion Detection &amp; Tamper-Evident Audit Telemetry — Master Admin View</div>"
+                    f"</div>"
+                    f"<span style='background:{chain_badge_col}1F;color:{chain_badge_col};border:1px solid {chain_badge_col}66;padding:4px 12px;border-radius:999px;font-size:0.76rem;font-weight:700;'>"
+                    f"🔗 Hash Chain: {html_esc(chain_msg)}</span>"
+                    f"</div>"
+                    f"<div style='display:grid;grid-template-columns:repeat(auto-fit, minmax(210px, 1fr));gap:22px;margin-bottom:22px;'>"
+                    f"<div>"
+                    f"<div style='color:#EF4444;font-size:1.1rem;margin-bottom:6px;'>🛡️</div>"
+                    f"<div style='font-size:2.1rem;font-weight:800;color:#EF4444;line-height:1.1;'>{suspicious_cnt}</div>"
+                    f"<div style='font-size:0.98rem;font-weight:700;color:#FFFFFF;margin-top:6px;'>Suspicious Attempts</div>"
+                    f"<div style='font-size:0.80rem;color:#94A3B8;margin-top:2px;'>Unusual login activity ({fail_logins_cnt} failed logins)</div>"
+                    f"</div>"
+                    f"<div>"
+                    f"<div style='color:#F97316;font-size:1.1rem;margin-bottom:6px;'>🔒</div>"
+                    f"<div style='font-size:2.1rem;font-weight:800;color:#FFFFFF;line-height:1.1;'>{locked_total_cnt}</div>"
+                    f"<div style='font-size:0.98rem;font-weight:700;color:#FFFFFF;margin-top:6px;'>Locked Accounts</div>"
+                    f"<div style='font-size:0.80rem;color:#94A3B8;margin-top:2px;'>Temporary session lockouts &amp; disabled accounts</div>"
+                    f"</div>"
+                    f"<div>"
+                    f"<div style='color:#94A3B8;font-size:1.1rem;margin-bottom:6px;'>👥</div>"
+                    f"<div style='font-size:2.1rem;font-weight:800;color:#FFFFFF;line-height:1.1;'>{succ_logins_cnt}</div>"
+                    f"<div style='font-size:0.98rem;font-weight:700;color:#FFFFFF;margin-top:6px;'>Successful Logins</div>"
+                    f"<div style='font-size:0.80rem;color:#94A3B8;margin-top:2px;'>Recorded sessions ({admin_changes_cnt} admin changes)</div>"
+                    f"</div>"
+                    f"<div>"
+                    f"<div style='color:#EF4444;font-size:1.1rem;margin-bottom:6px;'>❎</div>"
+                    f"<div style='font-size:2.1rem;font-weight:800;color:#FFFFFF;line-height:1.1;'>{access_viol_cnt}</div>"
+                    f"<div style='font-size:0.98rem;font-weight:700;color:#FFFFFF;margin-top:6px;'>Access Violations</div>"
+                    f"<div style='font-size:0.80rem;color:#94A3B8;margin-top:2px;'>Unauthorized resource requests ({file_activity_cnt} file events)</div>"
+                    f"</div>"
+                    f"</div>"
+                    f"<div style='font-size:1.02rem;font-weight:700;color:#FFFFFF;margin-bottom:10px;'>Recent Security Events</div>"
+                    f"<div style='overflow-x:auto;'>"
+                    f"<table style='width:100%;border-collapse:collapse;'>"
+                    f"<thead><tr style='border-bottom:1px solid rgba(255,255,255,0.14);'>"
+                    f"<th style='text-align:left;padding:8px;color:#CBD5E1;font-size:0.80rem;'>Date / Time</th>"
+                    f"<th style='text-align:left;padding:8px;color:#CBD5E1;font-size:0.80rem;'>Event</th>"
+                    f"<th style='text-align:right;padding:8px;color:#CBD5E1;font-size:0.80rem;'>Status</th>"
+                    f"</tr></thead>"
+                    f"<tbody>{''.join(recent_trs_html)}</tbody>"
+                    f"</table></div></div>",
+                    unsafe_allow_html=True
+                )
+
+                # 6-Way Searchable & Filterable Audit Log Explorer + Configurable Intrusion Detection Rules
+                with st.expander("🔍 Searchable & Filterable Audit Logs (Date Range • Username • Role • Parish • Event Type • Risk Level)", expanded=True):
+                    if not aud_events_all:
+                        st.info("Wala pang naitalang security event.")
+                    else:
+                        df_aud = pd.DataFrame(aud_events_all[::-1])
+                        for req_c, def_v in [
+                            ("event_id", ""), ("utc_timestamp", ""), ("timestamp", ""), ("user_id", ""),
+                            ("attempted_username", ""), ("user_role", ""), ("assigned_parish", ""),
+                            ("event_type", ""), ("outcome", "SUCCESS"), ("risk_level", "Informational"),
+                            ("denial_reason", ""), ("correlation_id", ""), ("client_info", ""),
+                            ("source_ip", "untrusted/omitted"), ("details", ""), ("entry_hash", "")
+                        ]:
+                            if req_c not in df_aud.columns:
+                                df_aud[req_c] = def_v
+                            df_aud[req_c] = df_aud[req_c].fillna(def_v).astype(str)
+
+                        fc1, fc2, fc3, fc4, fc5, fc6 = st.columns(6)
+                        with fc1:
+                            flt_user = st.text_input("👤 Username:", key="siem_flt_user", placeholder="e.g. lipay").strip().lower()
+                        with fc2:
+                            role_opts = ["LAHAT"] + sorted(list({r for r in df_aud["user_role"].unique() if r}))
+                            flt_role = st.selectbox("🛡️ Role:", role_opts, key="siem_flt_role")
+                        with fc3:
+                            par_opts = ["LAHAT"] + sorted(list({p for p in df_aud["assigned_parish"].unique() if p}))
+                            flt_par = st.selectbox("⛪ Parish:", par_opts, key="siem_flt_parish")
+                        with fc4:
+                            ev_opts = ["LAHAT"] + sorted(list({et for et in df_aud["event_type"].unique() if et}))
+                            flt_ev = st.selectbox("📌 Event Type:", ev_opts, key="siem_flt_event")
+                        with fc5:
+                            rk_opts = ["LAHAT"] + CANONICAL_RISK_LEVELS
+                            flt_rk = st.selectbox("⚠️ Risk Level:", rk_opts, key="siem_flt_risk")
+                        with fc6:
+                            dt_q = st.text_input("📅 Date (YYYY-MM-DD):", key="siem_flt_date", placeholder="2026-11-25").strip()
+
+                        df_flt = df_aud.copy()
+                        if flt_user:
+                            df_flt = df_flt[
+                                df_flt["attempted_username"].str.lower().str.contains(flt_user, na=False)
+                                | df_flt["user_id"].str.lower().str.contains(flt_user, na=False)
+                                | df_flt["details"].str.lower().str.contains(flt_user, na=False)
+                            ]
+                        if flt_role != "LAHAT":
+                            df_flt = df_flt[df_flt["user_role"] == flt_role]
+                        if flt_par != "LAHAT":
+                            df_flt = df_flt[df_flt["assigned_parish"] == flt_par]
+                        if flt_ev != "LAHAT":
+                            df_flt = df_flt[df_flt["event_type"] == flt_ev]
+                        if flt_rk != "LAHAT":
+                            df_flt = df_flt[df_flt["risk_level"].str.lower() == flt_rk.lower()]
+                        if dt_q:
+                            df_flt = df_flt[
+                                df_flt["utc_timestamp"].str.contains(dt_q, na=False)
+                                | df_flt["timestamp"].str.contains(dt_q, na=False)
+                            ]
+
+                        disp_cols = [
+                            "timestamp", "utc_timestamp", "event_id", "risk_level", "event_type",
+                            "outcome", "attempted_username", "user_role", "assigned_parish",
+                            "denial_reason", "correlation_id", "client_info", "source_ip", "details"
+                        ]
+                        st.caption(f"Ipinapakita ang **{len(df_flt)}** mula sa **{len(df_aud)}** kabuuang security events.")
+                        st.dataframe(df_flt[disp_cols], use_container_width=True, hide_index=True)
+
+                        exp_c1, exp_c2, exp_c3 = st.columns(3)
+                        with exp_c1:
+                            st.download_button(
+                                "📥 Export Filtered Audit Log (.csv)",
+                                data=df_flt[disp_cols].to_csv(index=False).encode("utf-8"),
+                                file_name=f"CTG_Security_Audit_Log_{get_philippine_now().strftime('%Y%m%d_%H%M%S')}.csv",
+                                mime="text/csv",
+                                use_container_width=True,
+                                key="btn_siem_export_csv"
+                            )
+                        with exp_c2:
+                            st.download_button(
+                                "📥 Export Full Tamper-Evident Audit Log (.json)",
+                                data=json.dumps(aud_events_all, ensure_ascii=False, indent=2).encode("utf-8"),
+                                file_name=f"CTG_Security_Audit_Log_{get_philippine_now().strftime('%Y%m%d_%H%M%S')}.json",
+                                mime="application/json",
+                                use_container_width=True,
+                                key="btn_siem_export_json"
+                            )
+                        with exp_c3:
+                            if st.button("🔓 I-clear ang Lahat ng Temporary Session Lockouts", use_container_width=True, key="btn_siem_clear_lockouts"):
+                                _LOGIN_RATE_LIMIT_TRACKER.clear()
+                                record_security_audit_event("MASTER_ADMIN_ACTIVITY", "Master Admin cleared all active session login lockouts", severity="LOW", outcome="SUCCESS")
+                                st.success("✅ Na-clear na ang lahat ng temporary session lockouts!")
+                                st.rerun()
+
+                sec_col_a, sec_col_b = st.columns(2)
+                with sec_col_a:
+                    with st.expander("⚙️ Configurable Intrusion Detection Rules & Alert Thresholds (IDS-01..IDS-07)", expanded=False):
+                        cur_ids = load_ids_rules_config()
+                        with st.form("ids_rules_config_form"):
+                            ic1, ic2 = st.columns(2)
+                            with ic1:
+                                n_fail_lck = st.number_input("IDS-01: Failed Logins Before Session Lockout:", min_value=3, max_value=20, value=int(cur_ids.get("failed_login_lockout_threshold", 5)))
+                                n_spray = st.number_input("IDS-03: Distinct Accounts Targeted (Credential Spray):", min_value=2, max_value=15, value=int(cur_ids.get("multi_account_spray_threshold", 3)))
+                                n_xpar = st.number_input("IDS-04: Cross-Parish Violations Before Critical Alert:", min_value=1, max_value=10, value=int(cur_ids.get("cross_parish_violation_threshold", 2)))
+                            with ic2:
+                                n_fdl = st.number_input("IDS-05: File Downloads in 10m Before Alert:", min_value=3, max_value=50, value=int(cur_ids.get("unusual_file_download_threshold", 5)))
+                                n_ret = st.number_input("Audit Log Retention Window (Days):", min_value=30, max_value=365, value=int(cur_ids.get("log_retention_days", 90)))
+                                n_max_ev = st.number_input("Max Stored Events in Ring Buffer:", min_value=250, max_value=5000, value=int(cur_ids.get("max_audit_events", 2000)), step=250)
+                            al_1 = st.checkbox("🔔 Alert on Repeated Login Failures & Suspended Account Targets", value=bool(cur_ids.get("alert_on_repeated_login_failures", True)))
+                            al_2 = st.checkbox("🔔 Alert on Critical Cross-Parish & Privilege Escalation Violations", value=bool(cur_ids.get("alert_on_critical_access_violations", True)))
+                            al_3 = st.checkbox("🔔 Alert on Master Admin Credential Changes & Google Drive 403 Errors", value=bool(cur_ids.get("alert_on_master_admin_cred_changes", True)))
+                            if st.form_submit_button("💾 I-save ang Intrusion Detection Rules & Alert Settings", type="primary", use_container_width=True):
+                                updated_ids = {
+                                    "failed_login_lockout_threshold": int(n_fail_lck),
+                                    "multi_account_spray_threshold": int(n_spray),
+                                    "cross_parish_violation_threshold": int(n_xpar),
+                                    "unusual_file_download_threshold": int(n_fdl),
+                                    "log_retention_days": int(n_ret),
+                                    "max_audit_events": int(n_max_ev),
+                                    "alert_on_repeated_login_failures": bool(al_1),
+                                    "alert_on_critical_access_violations": bool(al_2),
+                                    "alert_on_master_admin_cred_changes": bool(al_3),
+                                }
+                                save_ids_rules_config(updated_ids)
+                                record_security_audit_event("MASTER_ADMIN_ACTIVITY", "Updated Intrusion Detection (IDS) thresholds and alert rules", severity="LOW", outcome="SUCCESS")
+                                st.success("✅ Na-save na ang bagong Intrusion Detection at Alert rules!")
+                                st.rerun()
+                        st.markdown("**PostgreSQL Immutable Audit Table & RLS Policy SQL:**")
+                        st.code(get_postgresql_audit_log_ddl_sql(), language="sql")
+                with sec_col_b:
+                    with st.expander("💽 External Hard Drive Backup (`CTG Editing / Backup all dta in App Ctg-ministry-hub`) & PostgreSQL RLS", expanded=True):
+                        cur_hdd_dir, hdd_mounted = get_active_external_hard_drive_backup_dir()
+                        st.markdown(
+                            f"**💽 Target Hard Drive Folder:** `{cur_hdd_dir}` "
+                            f"({'🟢 Nakakabit / Mounted sa Mac' if hdd_mounted else '🟡 Local Mirror / Cloud Mode'})"
+                        )
+                        hb1, hb2 = st.columns(2)
+                        with hb1:
+                            if st.button("💽 I-backup Ngayon sa Hard Drive (`CTG Editing`)", type="primary", use_container_width=True, key="btn_sec_sync_hdd_now"):
+                                ok_h, msg_h = sync_all_app_data_to_external_hard_drive()
+                                if ok_h:
+                                    st.success(msg_h)
+                                else:
+                                    st.warning(msg_h)
+                        with hb2:
+                            st.download_button(
+                                "📦 I-download ang Full Backup (.zip) para sa Hard Drive",
+                                data=build_full_hard_drive_backup_zip_bytes(),
+                                file_name="Backup_all_dta_in_App_Ctg-ministry-hub.zip",
+                                mime="application/zip",
+                                use_container_width=True,
+                                key="btn_sec_dl_hdd_zip"
+                            )
+                        if os.path.exists(SECURE_BACKUP_DIR):
+                            b_files = sorted([f for f in os.listdir(SECURE_BACKUP_DIR) if f.endswith(".ctgenc")], reverse=True)
+                            if b_files:
+                                sel_bk = st.selectbox("Pumili ng Encrypted Backup (.ctgenc) para I-restore:", b_files, key="sel_enc_backup_restore")
+                                if st.button("♻️ I-restore ang Napiling Encrypted Backup sa App & Google Drive", key="btn_restore_enc_backup"):
+                                    raw_restored = restore_encrypted_excel_backup_bytes(os.path.join(SECURE_BACKUP_DIR, sel_bk))
+                                    if raw_restored:
+                                        ok_r, msg_r = sync_excel_bytes_to_drive(raw_restored, ACTIVE_SPREADSHEET_URL)
+                                        record_security_audit_event("DB_BACKUP_RESTORED", f"Restored encrypted backup '{sel_bk}'", "WARNING")
+                                        st.success(f"✅ Na-restore ang '{sel_bk}'! {msg_r}")
+                                    else:
+                                        st.error("Hindi mabasa ang backup file.")
+                            else:
+                                st.caption("Awtomatikong gagawa ng encrypted backup bago ang bawat pag-save sa Excel.")
+                        st.code(get_postgresql_rls_migration_sql(), language="sql")
+
+        if tab_excel is not None:
+            with tab_excel:
+                if st.session_state.user_role != "Master Admin":
+                    st.info("🔒 Ang Google Drive Excel Link & Weekly Report Folder Configuration ay para lamang sa **Master Admin**.")
+                else:
+                    st.subheader("🗂️ Organized Google Drive Links & Separate Upload Center (Master Admin)")
+                    st.caption("Naka-organize at magkahiwalay na dito ang **(1) Lahat ng Weekly Report Links** (pinagsama-sama para madaling magdagdag ng maraming linggo at buwan), **(2) Parish Census & Member Directory Links**, **(3) Outreach & Other Ministry Links**, at **(4) Hiwalay na Upload & Sync Center**.")
+
+                    saved_links_list = load_saved_drive_links_registry()
+
+                    def _classify_saved_link_group(item: dict) -> str:
+                        cat = str(item.get("category", "")).upper()
+                        lbl = str(item.get("label", "")).upper()
+                        url = str(item.get("url", "")).strip()
+                        if (
+                            "OUTREACH" in cat
+                            or "VISITATION" in cat
+                            or "INDOCTRINATION" in cat
+                            or "FINANCIAL" in cat
+                            or "OFFERINGS" in cat
+                            or "CHURCH EVENTS" in cat
+                            or "DOCUMENTS / TEMPLATES" in cat
+                            or "CUSTOM / IBA PANG" in cat
+                            or "VISITATION" in lbl
+                            or "MISSIONARY" in lbl
+                            or "INDOCTRINATION" in lbl
+                            or "PRAYER" in lbl
+                            or "CHURCH OPERATIONS REPORT" in lbl
+                            or "1KbGaGTS" in url
+                            or "1FZLr3gF" in url
+                            or "1bSk3PWO" in url
+                            or "1NOwHdmJ" in url
+                            or "1ZZM54KM" in url
+                        ):
+                            return "OUTREACH_OTHER"
+                        if (
+                            "WEEKLY REPORT" in cat
+                            or "PWR" in cat
+                            or "MASTER FOLDER" in cat
+                            or "PARISH UPLOAD FOLDER" in cat
+                            or "PWR" in lbl
+                            or "WEEKLY" in lbl
+                            or "UPLOAD THE IMAGE/EXCEL FILE HERE" in lbl
+                            or "12snjykc" in url
+                            or "1WHvH81k" in url
+                            or "1tOdW8FR" in url
+                            or "14lv732e" in url
+                            or "CONSOLIDATION" in lbl
+                        ):
+                            return "WEEKLY"
+                        if (
+                            "CENSUS" in cat
+                            or "MEMBERS DATABASE" in cat
+                            or "MEDIA ARCHIVE" in cat
+                            or "CTG_HEADS_FINAL_MASTER_DATABASE" in lbl
+                            or "APP_STORAGE" in lbl
+                            or "MEMBERS DATABASE" in lbl
+                            or bool(MASTER_CENSUS_EXCEL_FILE_ID and MASTER_CENSUS_EXCEL_FILE_ID in url)
+                            or bool(APP_STORAGE_FOLDER_ID and APP_STORAGE_FOLDER_ID in url)
+                            or bool(ALL_PARISH_DB_FOLDER_ID and ALL_PARISH_DB_FOLDER_ID in url)
+                        ):
+                            return "CENSUS"
+                        return "OUTREACH_OTHER"
+
+                    weekly_links = [(i, it) for i, it in enumerate(saved_links_list) if _classify_saved_link_group(it) == "WEEKLY"]
+                    census_links = [(i, it) for i, it in enumerate(saved_links_list) if _classify_saved_link_group(it) == "CENSUS"]
+                    other_links = [(i, it) for i, it in enumerate(saved_links_list) if _classify_saved_link_group(it) == "OUTREACH_OTHER"]
+
+                    subtab_weekly, subtab_census, subtab_outreach, subtab_upload, subtab_sacramental = st.tabs([
+                        f"📑 1. Weekly Report Links ({len(weekly_links)})",
+                        f"📊 2. Parish Census & Directory Links ({len(census_links)})",
+                        f"🏠 3. Outreach & Other Links ({len(other_links)})",
+                        "📤 4. Separate Upload & Sync Center (Excel / Links)",
+                        "⛪💍 5. Baptismal & Marriage Certificate Drive Links & Cloud Upload"
+                    ])
+
+                    # =================================================================
+                    # SUB-TAB 1: WEEKLY REPORT LINKS (PINAGSAMA-SAMA PARA SA MARAMING IDARAGDAG)
+                    # =================================================================
+                    with subtab_weekly:
+                        st.markdown("### 📑 Pinagsama-samang Weekly Report Links (January–December 2027 • 1st–5th Week)")
+                        st.caption("Dito mo maaaring idagdag at makita nang sama-sama ang lahat ng Google Drive links para sa **Weekly Report & Parish Monitoring** (isa-isa man o maramihang links nang sabay-sabay).")
+
+                        with st.expander("➕ Magdagdag ng Bagong Weekly Report Link (Single o Bulk Multi-Link Upload)", expanded=True):
+                            wk_mode = st.radio(
+                                "Paraan ng Pagdadagdag ng Weekly Report Link:",
+                                ["📌 Single Weekly Report Link (Isa-isang Link)", "📚 Bulk Add Multiple Weekly Report Links (Maramihang Links Sabay-sabay)"],
+                                horizontal=True,
+                                key="wk_link_add_mode"
+                            )
+                            if wk_mode.startswith("📌"):
+                                with st.form("add_weekly_drive_link_form"):
+                                    wc1, wc2, wc3 = st.columns([1.5, 1.3, 1.2])
+                                    with wc1:
+                                        w_lbl = st.text_input("🏷️ Pangalan / Label (Hal. PWR. January 2nd Week.xlsx):")
+                                    with wc2:
+                                        w_cat = st.selectbox(
+                                            "📂 Uri ng Weekly Report Link:",
+                                            [
+                                                "Master Weekly Report Excel (PWR)",
+                                                "Parish Weekly Report Excel (JAN–DEC 2027)",
+                                                "Google Drive Master Folder",
+                                                "Parish Upload Folder"
+                                            ]
+                                        )
+                                    with wc3:
+                                        w_parish = st.selectbox("🏛️ Parokya / Scope:", ["Lahat ng Parokya (Master)"] + PARISH_ORDER)
+
+                                    wc4, wc5, wc6 = st.columns([1.0, 1.0, 2.0])
+                                    with wc4:
+                                        w_month = st.selectbox("📅 Buwan (2027):", ["All Months"] + MONTHS_2027, index=1)
+                                    with wc5:
+                                        w_week = st.selectbox("🗓️ Linggo (Week):", ["All Weeks"] + WEEKS_2027, index=1)
+                                    with wc6:
+                                        w_url = st.text_input("🔗 Google Drive Link (I-paste ang URL ng Weekly Report Excel o Folder):")
+
+                                    if st.form_submit_button("➕ Idagdag sa Weekly Report Links & I-sync", type="primary", use_container_width=True):
+                                        if not w_url.strip():
+                                            st.warning("Mag-paste muna ng Google Drive Link URL.")
+                                        else:
+                                            auto_lbl = w_lbl.strip() or f"PWR. {w_month} {w_week} ({w_parish})"
+                                            add_link_to_drive_registry(auto_lbl, w_cat, w_month, w_week, w_parish, w_url.strip())
+                                            eff_m = "January" if w_month == "All Months" else w_month
+                                            eff_w = "1st Week" if w_week == "All Weeks" else w_week
+                                            _, s_msg = auto_sync_from_any_drive_link(w_url.strip(), eff_m, eff_w, w_parish)
+                                            st.cache_data.clear()
+                                            st.success(f"✅ Naidagdag sa Weekly Report Links ang '{auto_lbl}'! ({s_msg})")
+                                            st.rerun()
+                            else:
+                                st.caption("I-paste ang maraming Google Drive links (isang link bawat linya, o `Label | Link`). Awtomatikong isasama ang lahat sa Weekly Report Links group!")
+                                bk_c1, bk_c2, bk_c3 = st.columns(3)
+                                with bk_c1:
+                                    bk_month = st.selectbox("📅 Default na Buwan:", ["All Months"] + MONTHS_2027, index=1, key="bk_wk_month")
+                                with bk_c2:
+                                    bk_week = st.selectbox("🗓️ Default na Linggo:", ["All Weeks"] + WEEKS_2027, index=0, key="bk_wk_week")
+                                with bk_c3:
+                                    bk_parish = st.selectbox("🏛️ Default na Parokya:", ["Lahat ng Parokya (Master)"] + PARISH_ORDER, key="bk_wk_parish")
+                                bulk_text = st.text_area(
+                                    "📋 I-paste ang mga Weekly Report Google Drive Links (1 link per line, o `Label | https://drive.google.com/...`):",
+                                    height=130,
+                                    placeholder="PWR. January 2nd Week.xlsx | https://docs.google.com/spreadsheets/d/...\nPWR. January 3rd Week.xlsx | https://docs.google.com/spreadsheets/d/..."
+                                )
+                                if st.button("🚀 Idagdag ang Lahat ng Weekly Report Links sa Listahan", type="primary", use_container_width=True):
+                                    lines_in = [ln.strip() for ln in bulk_text.splitlines() if ln.strip()]
+                                    added_bulk = 0
+                                    for idx_ln, ln in enumerate(lines_in, 1):
+                                        if "|" in ln:
+                                            parts_ln = [p.strip() for p in ln.split("|", 1)]
+                                            lbl_b, url_b = parts_ln[0], parts_ln[1]
+                                        else:
+                                            url_b = ln
+                                            lbl_b = f"Weekly Report Link #{len(weekly_links) + idx_ln} ({bk_month} {bk_week})"
+                                        if "http" in url_b:
+                                            detected_w = bk_week
+                                            for wk_cand in WEEKS_2027:
+                                                if wk_cand.lower() in lbl_b.lower():
+                                                    detected_w = wk_cand
+                                                    break
+                                            detected_m = bk_month
+                                            for mo_cand in MONTHS_2027:
+                                                if mo_cand.lower() in lbl_b.lower():
+                                                    detected_m = mo_cand
+                                                    break
+                                            cat_b = "Google Drive Master Folder" if "/folders/" in url_b else "Master Weekly Report Excel (PWR)"
+                                            add_link_to_drive_registry(lbl_b, cat_b, detected_m, detected_w, bk_parish, url_b)
+                                            added_bulk += 1
+                                    if added_bulk > 0:
+                                        st.success(f"✅ Matagumpay na naidagdag ang **{added_bulk}** Weekly Report Links!")
+                                        st.rerun()
+                                    else:
+                                        st.warning("Walang nakitang valid na `https://...` Google Drive link.")
+
+                        # Filter bar for the grouped Weekly Report links directory
+                        wf_c1, wf_c2, wf_c3 = st.columns(3)
+                        with wf_c1:
+                            flt_wk_month = st.selectbox("🔍 Salain ayon sa Buwan:", ["Lahat ng Buwan", "All Months"] + MONTHS_2027, key="flt_wk_links_m")
+                        with wf_c2:
+                            flt_wk_week = st.selectbox("🔍 Salain ayon sa Linggo:", ["Lahat ng Linggo", "All Weeks"] + WEEKS_2027, key="flt_wk_links_w")
+                        with wf_c3:
+                            flt_wk_parish = st.selectbox("🔍 Salain ayon sa Parokya:", ["Lahat", "Lahat ng Parokya (Master)"] + PARISH_ORDER, key="flt_wk_links_p")
+
+                        filtered_weekly_links: Any = []
+                        for orig_idx, it in weekly_links:
+                            if flt_wk_month != "Lahat ng Buwan" and it.get("month", "") != flt_wk_month:
+                                continue
+                            if flt_wk_week != "Lahat ng Linggo" and it.get("week", "") != flt_wk_week:
+                                continue
+                            if flt_wk_parish != "Lahat" and it.get("parish", "") != flt_wk_parish:
+                                continue
+                            filtered_weekly_links.append((orig_idx, it))
+
+                        if filtered_weekly_links:
+                            df_wk_links = pd.DataFrame([
+                                {
+                                    "ID": orig_i + 1,
+                                    "Pangalan / Label": it.get("label", ""),
+                                    "Kategorya": it.get("category", ""),
+                                    "Buwan": it.get("month", ""),
+                                    "Linggo": it.get("week", ""),
+                                    "Parokya / Scope": it.get("parish", ""),
+                                    "Google Drive Link": it.get("url", ""),
+                                }
+                                for orig_i, it in filtered_weekly_links
+                            ])
+                            st.dataframe(df_wk_links, use_container_width=True, hide_index=True)
+
+                            wk_sel_opts = [
+                                f"[#{orig_i + 1}] {it.get('label')} — {it.get('month')} {it.get('week')} ({it.get('parish')})"
+                                for orig_i, it in filtered_weekly_links
+                            ]
+                            sel_wk_pos = st.selectbox("🎯 Pumili ng Weekly Report Link para I-sync o Alisin:", range(len(wk_sel_opts)), format_func=lambda i: wk_sel_opts[i], key="sel_wk_link_action")
+                            wk_orig_idx, wk_chosen = filtered_weekly_links[sel_wk_pos]
+                            wk_btn_c1, wk_btn_c2 = st.columns(2)
+                            with wk_btn_c1:
+                                if st.button("🔄 I-sync ang Napiling Weekly Report Link sa Monitoring Tables", type="primary", use_container_width=True, key="btn_sync_sel_wk"):
+                                    eff_m = "January" if wk_chosen.get("month") == "All Months" else wk_chosen.get("month", "January")
+                                    eff_w = "1st Week" if wk_chosen.get("week") == "All Weeks" else wk_chosen.get("week", "1st Week")
+                                    _, msg_w = auto_sync_from_any_drive_link(wk_chosen.get("url", ""), eff_m, eff_w, wk_chosen.get("parish", "Lahat ng Parokya (Master)"))
+                                    st.cache_data.clear()
+                                    st.success(f"✅ {msg_w}")
+                                    st.rerun()
+                            with wk_btn_c2:
+                                if st.button("🗑️ Alisin ang Napiling Weekly Report Link", use_container_width=True, key="btn_del_sel_wk"):
+                                    record_deleted_drive_link(str(wk_chosen.get("url", "")))
+                                    saved_links_list.pop(wk_orig_idx)
+                                    save_drive_links_registry(saved_links_list)
+                                    st.success("Inalis na ang napiling Weekly Report link.")
+                                    st.rerun()
+                        else:
+                            st.info("Walang Weekly Report link na tumugma sa kasalukuyang filter.")
+
+                    # =================================================================
+                    # SUB-TAB 2: PARISH CENSUS & DIRECTORY LINKS (HIWALAY PARA SA CENSUS & MEMBER MANAGER)
+                    # =================================================================
+                    with subtab_census:
+                        st.markdown("### 📊 Parish Census & Member Directory Google Drive Links")
+                        st.caption("Narito ang mga links na ginagamit ng **📊 Parish Census & Member Manager**, **📊 Parish Directory & Family Search**, at **➕ Magdagdag ng Miyembro & Litrato** (`CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx` sa `CTG Ministry Hub app_Storage` at `CTG MEMBERS DATABASE ALL PARISH`).")
+
+                        with st.form("add_census_drive_link_form"):
+                            cc1, cc2, cc3 = st.columns([1.4, 1.3, 1.3])
+                            with cc1:
+                                c_lbl = st.text_input("🏷️ Pangalan / Label ng Census o Folder Link:", placeholder="Hal. CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx")
+                            with cc2:
+                                c_cat = st.selectbox(
+                                    "📂 Uri ng Census / Directory Link:",
+                                    [
+                                        "Master Census / Members Database Excel",
+                                        "Photos / Videos / Media Archive Folder"
+                                    ]
+                                )
+                            with cc3:
+                                c_parish = st.selectbox("🏛️ Parokya / Scope:", ["Lahat ng Parokya (Master)"] + PARISH_ORDER, key="cen_add_parish")
+                            c_url = st.text_input("🔗 Google Drive Link (Master Census Excel File o CTG MEMBERS DATABASE Folder):", value=ACTIVE_SPREADSHEET_URL)
+
+                            if st.form_submit_button("💾 I-save sa Parish Census Links & I-sync Agad sa Census at Directory", type="primary", use_container_width=True):
+                                if not c_url.strip():
+                                    st.warning("Mag-paste muna ng Google Drive Link.")
+                                else:
+                                    final_c_lbl = c_lbl.strip() or f"Master Census Excel ({c_parish})"
+                                    add_link_to_drive_registry(final_c_lbl, c_cat, "All Months", "All Weeks", c_parish, c_url.strip())
+                                    if "/folders/" not in c_url.strip():
+                                        st.session_state.custom_secrets["CLOUD_SPREADSHEET_URL"] = c_url.strip()
+                                        save_cloud_url_config(new_url=c_url.strip())
+                                    _, c_sync_msg = auto_sync_from_any_drive_link(c_url.strip(), "January", "1st Week", c_parish)
+                                    st.cache_data.clear()
+                                    st.success(f"✅ Na-save at na-sync na ang '{final_c_lbl}' para sa Parish Census & Member Manager at Parish Directory! ({c_sync_msg})")
+                                    st.rerun()
+
+                        if census_links:
+                            df_cen_links = pd.DataFrame([
+                                {
+                                    "ID": orig_i + 1,
+                                    "Pangalan / Label": it.get("label", ""),
+                                    "Kategorya": it.get("category", ""),
+                                    "Parokya / Scope": it.get("parish", ""),
+                                    "Google Drive Link": it.get("url", ""),
+                                }
+                                for orig_i, it in census_links
+                            ])
+                            st.dataframe(df_cen_links, use_container_width=True, hide_index=True)
+
+                            cen_sel_opts = [
+                                f"[#{orig_i + 1}] {it.get('label')} — ({it.get('parish')})"
+                                for orig_i, it in census_links
+                            ]
+                            sel_cen_pos = st.selectbox(
+                                "🎯 Pumili ng Parish Census & Member Directory Link para I-sync o Alisin:",
+                                range(len(cen_sel_opts)),
+                                format_func=lambda i: cen_sel_opts[i],
+                                key="sel_cen_link_action",
+                            )
+                            cen_orig_idx, cen_chosen = census_links[sel_cen_pos]
+                            cen_btn_c1, cen_btn_c2 = st.columns(2)
+                            with cen_btn_c1:
+                                if st.button(
+                                    "🔄 I-sync ang Napiling Parish Census / Directory Link",
+                                    type="primary",
+                                    use_container_width=True,
+                                    key="btn_sync_sel_cen",
+                                ):
+                                    chosen_c_url = str(cen_chosen.get("url", "")).strip()
+                                    if "/folders/" not in chosen_c_url and chosen_c_url:
+                                        st.session_state.custom_secrets["CLOUD_SPREADSHEET_URL"] = chosen_c_url
+                                        save_cloud_url_config(new_url=chosen_c_url)
+                                    _, msg_c_sync = auto_sync_from_any_drive_link(
+                                        chosen_c_url,
+                                        "January",
+                                        "1st Week",
+                                        cen_chosen.get("parish", "Lahat ng Parokya (Master)"),
+                                    )
+                                    st.cache_data.clear()
+                                    st.success(f"✅ {msg_c_sync}")
+                                    st.rerun()
+                            with cen_btn_c2:
+                                if st.button(
+                                    "🗑️ Alisin ang Napiling Parish Census / Directory Link",
+                                    use_container_width=True,
+                                    key="btn_del_sel_cen",
+                                ):
+                                    record_deleted_drive_link(str(cen_chosen.get("url", "")))
+                                    saved_links_list.pop(cen_orig_idx)
+                                    save_drive_links_registry(saved_links_list)
+                                    st.success("Inalis na ang napiling Parish Census / Directory link.")
+                                    st.rerun()
+                        else:
+                            st.info("Walang nakalistang Parish Census & Member Directory link.")
+
+                        st.markdown("#### 📁 Mga Direktang Subfolder ng 10 Parokya sa `CTG MEMBERS DATABASE ALL PARISH` (Para sa Uploaded Member Images)")
+                        subfolders_df = pd.DataFrame([
+                            {
+                                "Parokya": p_n,
+                                "Subfolder ID": f_id,
+                                "Google Drive Subfolder URL": f"https://drive.google.com/drive/folders/{f_id}"
+                            }
+                            for p_n, f_id in CTG_MEMBERS_DB_PARISH_SUBFOLDER_IDS.items()
+                        ])
+                        st.dataframe(subfolders_df, use_container_width=True, hide_index=True)
+
+                    # =================================================================
+                    # SUB-TAB 3: OUTREACH (VISITATION, MISSION, INDOCTRINATION) & OTHER LINKS
+                    # =================================================================
+                    with subtab_outreach:
+                        st.markdown("### 🏠 House Visitation, Missionary Work, Indoctrination & Iba Pang Ministry Links")
+                        with st.form("add_other_drive_link_form"):
+                            oc1, oc2, oc3 = st.columns([1.4, 1.4, 1.2])
+                            with oc1:
+                                o_lbl = st.text_input("🏷️ Pangalan / Label ng Link:")
+                            with oc2:
+                                o_cat = st.selectbox(
+                                    "📂 Kategorya:",
+                                    [
+                                        "Outreach / House Visitation / Missionary / Indoctrination",
+                                        "Financial / Offerings / Tithes Report",
+                                        "Church Events / Youth & Kids Ministry",
+                                        "Documents / Templates / Certificates / Forms",
+                                        "Custom / Iba Pang Google Drive Link o Folder"
+                                    ]
+                                )
+                            with oc3:
+                                o_parish = st.selectbox("🏛️ Parokya / Scope:", ["Lahat ng Parokya (Master)"] + PARISH_ORDER, key="oth_add_parish")
+                            o_url = st.text_input("🔗 Google Drive Link URL:")
+                            if st.form_submit_button("➕ Idagdag sa Outreach / Ministry Links & I-sync", type="primary", use_container_width=True):
+                                if not o_url.strip():
+                                    st.warning("Mag-paste muna ng Google Drive Link.")
+                                else:
+                                    final_o_lbl = o_lbl.strip() or f"{o_cat} ({o_parish})"
+                                    add_link_to_drive_registry(final_o_lbl, o_cat, "All Months", "All Weeks", o_parish, o_url.strip())
+                                    _, o_msg = auto_sync_from_any_drive_link(o_url.strip(), "January", "1st Week", o_parish)
+                                    st.cache_data.clear()
+                                    st.success(f"✅ Naidagdag ang '{final_o_lbl}'! ({o_msg})")
+                                    st.rerun()
+
+                        if other_links:
+                            df_oth_links = pd.DataFrame([
+                                {
+                                    "ID": orig_i + 1,
+                                    "Pangalan / Label": it.get("label", ""),
+                                    "Kategorya": it.get("category", ""),
+                                    "Parokya / Scope": it.get("parish", ""),
+                                    "Google Drive Link": it.get("url", ""),
+                                }
+                                for orig_i, it in other_links
+                            ])
+                            st.dataframe(df_oth_links, use_container_width=True, hide_index=True)
+
+                            oth_sel_opts = [
+                                f"[#{orig_i + 1}] {it.get('label')} — ({it.get('parish')})"
+                                for orig_i, it in other_links
+                            ]
+                            sel_oth_pos = st.selectbox(
+                                "🎯 Pumili ng Outreach / Ministry Link para I-sync o Alisin:",
+                                range(len(oth_sel_opts)),
+                                format_func=lambda i: oth_sel_opts[i],
+                                key="sel_oth_link_action",
+                            )
+                            oth_orig_idx, oth_chosen = other_links[sel_oth_pos]
+                            oth_btn_c1, oth_btn_c2 = st.columns(2)
+                            with oth_btn_c1:
+                                if st.button(
+                                    "🔄 I-sync ang Napiling Outreach / Ministry Link",
+                                    type="primary",
+                                    use_container_width=True,
+                                    key="btn_sync_sel_oth",
+                                ):
+                                    _, msg_o_sync = auto_sync_from_any_drive_link(
+                                        str(oth_chosen.get("url", "")).strip(),
+                                        "January",
+                                        "1st Week",
+                                        oth_chosen.get("parish", "Lahat ng Parokya (Master)"),
+                                    )
+                                    st.cache_data.clear()
+                                    st.success(f"✅ {msg_o_sync}")
+                                    st.rerun()
+                            with oth_btn_c2:
+                                if st.button(
+                                    "🗑️ Alisin ang Napiling Outreach / Ministry Link",
+                                    use_container_width=True,
+                                    key="btn_del_sel_oth",
+                                ):
+                                    record_deleted_drive_link(str(oth_chosen.get("url", "")))
+                                    saved_links_list.pop(oth_orig_idx)
+                                    save_drive_links_registry(saved_links_list)
+                                    st.success("Inalis na ang napiling Outreach / Ministry link.")
+                                    st.rerun()
+                        else:
+                            st.info("Walang nakalistang Outreach o iba pang custom link (ang mga lumang link na hindi na ginagamit ay inalis na).")
+
+                    # =================================================================
+                    # SUB-TAB 4: SEPARATE UPLOAD & SYNC CENTER (HIWALAY NA PAG-UPLOAD NG CENSUS VS WEEKLY REPORT)
+                    # =================================================================
+                    with subtab_upload:
+                        st.markdown("### 📤 Separate File Upload & Google Drive Link Sync Center")
+                        st.caption("Magkahiwalay ang pag-upload ng **Master Census Excel (`CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx`)** at **Weekly Report Excel (`PWR.xlsx`)** upang hindi magkahalo ang datos.")
+
+                        up_col_census, up_col_weekly = st.columns(2)
+
+                        with up_col_census:
+                            st.markdown("#### 📊 A. Upload / Sync para sa Parish Census & Directory")
+                            st.info("📍 **Target:** `CTG Ministry Hub app_Storage` → `CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx` (`Parish Census & Member Manager` at `Parish Directory & Family Search`)")
+                            cen_up_file = st.file_uploader(
+                                "📤 Pumili ng Master Census Excel (.xlsx, hal. CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx):",
+                                type=["xlsx"],
+                                key="settings_sep_census_xlsx_uploader"
+                            )
+                            if cen_up_file is not None:
+                                if st.button("🚀 I-upload sa Parish Census & Directory + I-sync sa Google Drive app_Storage", type="primary", use_container_width=True, key="btn_sep_upload_census"):
+                                    with st.spinner("Ina-update ang Parish Census & Member Manager, Parish Directory, at Google Drive app_Storage..."):
+                                        c_bytes = cen_up_file.read()
+                                        if _is_valid_census_excel_bytes(c_bytes):
+                                            ok_u, msg_u = sync_excel_bytes_to_drive(c_bytes, ACTIVE_SPREADSHEET_URL)
+                                            st.cache_data.clear()
+                                            st.cache_resource.clear()
+                                            st.success(f"✅ Matagumpay na naipasok ang `{cen_up_file.name}` sa Parish Census & Member Manager at Parish Directory & Family Search! ({msg_u})")
+                                            st.rerun()
+                                        else:
+                                            st.error("⚠️ Ang in-upload na file ay walang 'HEAD OF FAMILY MASTER' o Parish sheets. Gamitin ang Panel B sa kanan kung Weekly Report ito.")
+
+                        with up_col_weekly:
+                            st.markdown("#### 📑 B. Upload / Sync para sa Weekly Report & Monitoring")
+                            if weekly_links:
+                                wk_up_opts = [
+                                    f"[#{orig_i + 1}] {it.get('label')} — {it.get('month')} {it.get('week')} ({it.get('parish')})"
+                                    for orig_i, it in weekly_links
+                                ]
+                                sel_wk_up_i = st.selectbox("🎯 Pumili ng Target na Weekly Report Link / Folder:", range(len(wk_up_opts)), format_func=lambda i: wk_up_opts[i], key="sep_wk_target_sel")
+                                _, chosen_wk_item = weekly_links[sel_wk_up_i]
+                                chosen_wk_url = str(chosen_wk_item.get("url", "")).strip()
+                                chosen_wk_m = "January" if chosen_wk_item.get("month") == "All Months" else chosen_wk_item.get("month", "January")
+                                chosen_wk_w = "1st Week" if chosen_wk_item.get("week") == "All Weeks" else chosen_wk_item.get("week", "1st Week")
+                                chosen_wk_p = chosen_wk_item.get("parish", "Lahat ng Parokya (Master)")
+
+                                wk_up_file = st.file_uploader(
+                                    f"📤 Pumili ng Weekly Report Excel (.xlsx) para sa '{chosen_wk_item.get('label')}':",
+                                    type=["xlsx"],
+                                    key="settings_sep_weekly_xlsx_uploader"
+                                )
+                                if wk_up_file is not None:
+                                    if st.button(f"🚀 I-upload sa '{chosen_wk_item.get('label')}' & I-update ang Weekly Monitoring", type="primary", use_container_width=True, key="btn_sep_upload_weekly"):
+                                        with st.spinner(f"Ina-upload sa '{chosen_wk_item.get('label')}' at ina-update ang Weekly Report tables..."):
+                                            w_bytes = wk_up_file.read()
+                                            if _is_valid_census_excel_bytes(w_bytes):
+                                                ok_c, msg_c = sync_excel_bytes_to_drive(w_bytes, ACTIVE_SPREADSHEET_URL)
+                                                st.cache_data.clear()
+                                                st.success(f"✅ Natukoy na Master Census Excel ito (`{wk_up_file.name}`) kaya direktang ipinasok sa Parish Census & Directory! ({msg_c})")
+                                            else:
+                                                with open(LOCAL_PWR_MASTER_FILE, "wb") as f_w:
+                                                    f_w.write(w_bytes)
+                                                if "/folders/" in chosen_wk_url:
+                                                    _, msg_w = upload_file_to_google_drive(
+                                                        w_bytes,
+                                                        wk_up_file.name,
+                                                        mime_type=wk_up_file.type,
+                                                        parent_folder_url=chosen_wk_url,
+                                                        parish_name="" if "Master" in chosen_wk_p else chosen_wk_p,
+                                                        month_name=chosen_wk_m
+                                                    )
+                                                else:
+                                                    service = get_google_drive_service()
+                                                    f_id_w = extract_id_from_url(chosen_wk_url)
+                                                    if service and f_id_w:
+                                                        try:
+                                                            media_w = MediaIoBaseUpload(io.BytesIO(w_bytes), mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", resumable=True)
+                                                            service.files().update(fileId=f_id_w, media_body=media_w, supportsAllDrives=True).execute()
+                                                            msg_w = "Na-update ang Weekly Report Excel sa Google Drive!"
+                                                        except Exception as e_w:
+                                                            msg_w = f"Na-save sa App Weekly Report ({str(e_w)})"
+                                                    else:
+                                                        msg_w = "Na-save sa App Weekly Report!"
+                                                cnt_p = parse_master_pwr_excel_into_db(w_bytes, chosen_wk_m, chosen_wk_w)
+                                                if cnt_p == 0 and "Master" not in chosen_wk_p:
+                                                    ext_d = extract_weekly_report_from_excel_bytes(w_bytes, target_parish=chosen_wk_p)
+                                                    save_weekly_monitoring_record(chosen_wk_p, chosen_wk_m, chosen_wk_w, ext_d.get("report_date", "01/02/27"), ext_d, drive_link=chosen_wk_url)
+                                                st.cache_data.clear()
+                                                st.success(f"✅ {msg_w} (Na-update ang Weekly Monitoring para sa {chosen_wk_m} - {chosen_wk_w}!)")
+                                            st.rerun()
+                            else:
+                                st.info("Magdagdag muna ng Weekly Report link sa Tab 1.")
+
+                    # =================================================================
+                    # SUB-TAB 5: BAPTISMAL & MARRIAGE CERTIFICATE GOOGLE DRIVE UPLOAD LINKS (ZERO APP STORAGE BLOAT)
+                    # =================================================================
+                    with subtab_sacramental:
+                        st.markdown("### ⛪💍 Baptismal & Marriage Certificate Google Drive Upload Links & Cloud Storage")
+                        st.caption(
+                            "Para **hindi mapuno ang local storage ng app**, lahat ng ina-upload na **Baptismal Certificate scans/images**, "
+                            "**Marriage Certificate scans/JPEGs**, at **Generated Certificate PDFs** ay direktang ise-save sa Google Drive folders na naka-set dito."
+                        )
+                        from baptismal.config import (
+                            DEFAULT_BAPTISMAL_ROOT_FOLDER_ID,
+                            DEFAULT_BAPTISMAL_WORKBOOK_FILE_ID,
+                                            get_google_drive_config,
+                            save_sacramental_drive_links_config,
+                        )
+                        from marriage.config import get_marriage_drive_config
+
+                        cur_bap_cfg = get_google_drive_config()
+                        cur_mar_cfg = get_marriage_drive_config()
+                        bap_root_id_s = cur_bap_cfg.get("root_folder_id") or DEFAULT_BAPTISMAL_ROOT_FOLDER_ID
+                        bap_wb_id_s = cur_bap_cfg.get("workbook_file_id") or DEFAULT_BAPTISMAL_WORKBOOK_FILE_ID
+                        bap_up_id_s = cur_bap_cfg.get("upload_folder_id") or bap_root_id_s
+                        bap_cert_id_s = cur_bap_cfg.get("certificates_folder_id") or bap_root_id_s
+
+                        with st.form("settings_sacramental_drive_links_form"):
+                            st.markdown("#### 🔗 1. Google Drive Folder & Workbook Links para sa Baptismal at Marriage Certificates")
+                            sc_col1, sc_col2 = st.columns(2)
+                            with sc_col1:
+                                st.markdown("##### ⛪ Certificate of Baptism Google Drive Links")
+                                set_bap_root = st.text_input(
+                                    "📁 Baptismal Root Folder Google Drive Link:",
+                                    value=f"https://drive.google.com/drive/folders/{bap_root_id_s}",
+                                    key="set_in_bap_root_link",
+                                )
+                                set_bap_wb = st.text_input(
+                                    "📗 Baptismal Master Excel (`OVERALL BAPTISMAL CERTIFICATE LIST.xlsx`) Link:",
+                                    value=f"https://drive.google.com/file/d/{bap_wb_id_s}/view",
+                                    key="set_in_bap_wb_link",
+                                )
+                                set_bap_up = st.text_input(
+                                    "📤 Baptismal Uploaded Images / Scans Folder Link (Pinag-a-uploadan ng Baptismal Files):",
+                                    value=f"https://drive.google.com/drive/folders/{bap_up_id_s}",
+                                    key="set_in_bap_up_link",
+                                )
+                                set_bap_cert = st.text_input(
+                                    "📜 Generated Baptismal Certificates PDF Folder Link:",
+                                    value=f"https://drive.google.com/drive/folders/{bap_cert_id_s}",
+                                    key="set_in_bap_cert_link",
+                                )
+                            with sc_col2:
+                                st.markdown("##### 💍 Certificate of Marriage Google Drive Links")
+                                set_mar_root = st.text_input(
+                                    "📁 Marriage Root Folder Google Drive Link:",
+                                    value=cur_mar_cfg["root_folder_url"],
+                                    key="set_in_mar_root_link",
+                                )
+                                set_mar_wb = st.text_input(
+                                    "📙 Marriage Master Excel (`MARRIAGE CERT.xlsx`) Link:",
+                                    value=cur_mar_cfg["workbook_url"],
+                                    key="set_in_mar_wb_link",
+                                )
+                                set_mar_imgs = st.text_input(
+                                    "📸 Marriage Certificate JPEG / Scans Upload Folder Link (Pinag-a-uploadan ng Marriage Files):",
+                                    value=cur_mar_cfg["images_folder_url"],
+                                    key="set_in_mar_imgs_link",
+                                )
+                                set_mar_cert = st.text_input(
+                                    "📜 Generated Marriage Certificates PDF Folder Link:",
+                                    value=cur_mar_cfg["certificates_folder_url"],
+                                    key="set_in_mar_cert_link",
+                                )
+
+                            if st.form_submit_button("💾 I-save ang Baptismal & Marriage Google Drive Upload Links", type="primary", use_container_width=True):
+                                save_sacramental_drive_links_config({
+                                    "BAPTISMAL_ROOT_FOLDER_ID": set_bap_root,
+                                    "BAPTISMAL_WORKBOOK_FILE_ID": set_bap_wb,
+                                    "BAPTISMAL_UPLOAD_FOLDER_ID": set_bap_up,
+                                    "BAPTISMAL_CERTIFICATES_FOLDER_ID": set_bap_cert,
+                                    "MARRIAGE_ROOT_FOLDER_ID": set_mar_root,
+                                    "MARRIAGE_WORKBOOK_FILE_ID": set_mar_wb,
+                                    "MARRIAGE_IMAGES_FOLDER_ID": set_mar_imgs,
+                                    "MARRIAGE_CERTIFICATES_FOLDER_ID": set_mar_cert,
+                                })
+                                add_link_to_drive_registry("CTG BAPTISMAL RECORDS Upload Folder", "Documents / Templates / Certificates / Forms", "All Months", "All Weeks", "Lahat ng Parokya (Master)", set_bap_up)
+                                add_link_to_drive_registry("CTG MARRIAGE CERTIFICATE Upload Folder", "Documents / Templates / Certificates / Forms", "All Months", "All Weeks", "Lahat ng Parokya (Master)", set_mar_imgs)
+                                st.cache_data.clear()
+                                st.cache_resource.clear()
+                                st.success("✅ Matagumpay na na-save ang Google Drive Upload Links para sa Baptismal at Marriage Certificates!")
+                                st.rerun()
+
+                        st.divider()
+                        st.markdown("#### 📤 2. Direct Upload ng Baptismal o Marriage Certificate Files Papunta sa Google Drive (0 Bytes sa App Storage)")
+                        st.caption("Ang mga files na ia-upload dito ay direktang ipapadala sa Google Drive folder (`io.BytesIO` stream) nang hindi nakakabigat o nakakapuno sa storage ng app.")
+                        sac_up_c1, sac_up_c2 = st.columns(2)
+                        with sac_up_c1:
+                            sac_target_type = st.selectbox(
+                                "🎯 Piliin kung saang Google Drive Folder ia-upload:",
+                                [
+                                    f"⛪ Baptismal Uploaded Scans / Images Folder ({bap_up_id_s})",
+                                    f"📜 Baptismal Generated Certificates PDF Folder ({bap_cert_id_s})",
+                                    f"💍 Marriage Certificate JPEG / Scans Folder ({cur_mar_cfg['images_folder_id']})",
+                                    f"📜 Marriage Generated Certificates PDF Folder ({cur_mar_cfg['certificates_folder_id']})",
+                                ],
+                                key="settings_sacramental_direct_target_sel",
+                            )
+                            sac_custom_link_override = st.text_input(
+                                "🔗 O Mag-paste ng Partikular na Google Drive Folder Link (Optional Override):",
+                                placeholder="https://drive.google.com/drive/folders/...",
+                                key="settings_sacramental_override_folder_url",
+                            ).strip()
+                        with sac_up_c2:
+                            sac_uploaded_files = st.file_uploader(
+                                "📎 Pumili ng Baptismal o Marriage Certificate Files (.jpg, .jpeg, .png, .pdf, .xlsx):",
+                                type=["jpg", "jpeg", "png", "webp", "pdf", "xlsx"],
+                                accept_multiple_files=True,
+                                key="settings_sacramental_direct_files_uploader",
+                            )
+                            if sac_uploaded_files:
+                                st.caption("✨ *Auto-Image Fixer Aktibo: Awtomatikong inaayos ang rotation, linaw, at sukat ng mga larawan bago i-save sa Google Drive.*")
+                                if st.button(
+                                    f"☁️ I-upload Ngayon ang {len(sac_uploaded_files)} File(s) Direkta sa Google Drive (Zero Local Disk Storage)",
+                                    type="primary",
+                                    use_container_width=True,
+                                    key="btn_settings_sacramental_direct_upload",
+                                ):
+                                    if sac_custom_link_override:
+                                        target_f_url = sac_custom_link_override
+                                    elif "Baptismal Uploaded Scans" in sac_target_type:
+                                        target_f_url = f"https://drive.google.com/drive/folders/{bap_up_id_s}"
+                                    elif "Baptismal Generated Certificates" in sac_target_type:
+                                        target_f_url = f"https://drive.google.com/drive/folders/{bap_cert_id_s}"
+                                    elif "Marriage Certificate JPEG" in sac_target_type:
+                                        target_f_url = cur_mar_cfg["images_folder_url"]
+                                    else:
+                                        target_f_url = cur_mar_cfg["certificates_folder_url"]
+
+                                    ok_cnt_s = 0
+                                    uploaded_links_s: Any = []
+                                    last_err_s: Any = ""
+                                    _is_bap_scan_up = ("Baptismal Uploaded Scans" in sac_target_type) and not sac_custom_link_override
+                                    _next_b9_seq_direct = 0
+                                    if _is_bap_scan_up:
+                                        try:
+                                            from baptismal.database import DatabaseManager as _BapDBDirect
+                                            from baptismal.google_drive import GoogleDriveManager as _BapDrvDirect
+                                            from baptismal.registration import (
+                                                format_book9_scan_filename as _fmt_b9_fn,
+                                                get_next_book9_scan_sequence_start as _get_b9_seq,
+                                                _is_image_filename_or_mime as _is_b9_img,
+                                            )
+                                            _next_b9_seq_direct = _get_b9_seq(db=_BapDBDirect(), drive=_BapDrvDirect(), target_folder_id=bap_up_id_s)
+                                        except Exception:
+                                            _next_b9_seq_direct = 20
+                                    with st.spinner("Direktang ina-upload sa Google Drive nang hindi nagse-save sa local disk ng app..."):
+                                        for uf_s in sac_uploaded_files:
+                                            raw_b_s = uf_s.read()
+                                            out_fn_s = uf_s.name
+                                            out_mt_s = uf_s.type or "application/octet-stream"
+                                            if _is_bap_scan_up and _next_b9_seq_direct > 0:
+                                                try:
+                                                    if _is_b9_img(out_fn_s, out_mt_s):
+                                                        out_fn_s = _fmt_b9_fn(_next_b9_seq_direct, ".JPG")
+                                                        out_mt_s = "image/jpeg"
+                                                        _next_b9_seq_direct += 1
+                                                except Exception:
+                                                    pass
+                                            d_lnk_s, d_msg_s = upload_file_to_google_drive(
+                                                raw_b_s,
+                                                out_fn_s,
+                                                mime_type=out_mt_s,
+                                                parent_folder_url=target_f_url,
+                                            )
+                                            if d_lnk_s:
+                                                ok_cnt_s += 1
+                                                uploaded_links_s.append((out_fn_s, d_lnk_s))
+                                            else:
+                                                last_err_s = d_msg_s
+                                    if ok_cnt_s > 0:
+                                        st.success(f"✅ Matagumpay na na-upload sa Google Drive ang **{ok_cnt_s}/{len(sac_uploaded_files)}** file(s) nang walang idinagdag sa local app storage!")
+                                        for fn_u, lnk_u in uploaded_links_s:
+                                            st.markdown(f"- 📄 **{html_esc(fn_u)}:** [Buksan sa Google Drive]({lnk_u})")
+                                    else:
+                                        st.warning(f"⚠️ Hindi na-upload sa Google Drive: {last_err_s}")
+
+                        st.divider()
+                        if st.button("🧹 Linisin ang Local App Storage ng Baptismal & Marriage Temporary Files", use_container_width=True, key="btn_settings_purge_sacramental_local_storage"):
+                            from baptismal.backup_manager import BackupManager
+                            from baptismal.database import DatabaseManager
+                            _tmp_db = DatabaseManager()
+                            _cl_res = BackupManager(_tmp_db).cleanup_local_sacramental_storage()
+                            st.success(
+                                f"✅ Nalinis na ang local app storage! "
+                                f"({_cl_res['pruned_backups']} lumang local backups at {_cl_res['removed_local_files']} local temp certificate files ang inalis; "
+                                f"lahat ng records ay ligtas sa Google Drive)."
+                            )
+
+
+
+        if tab_api is not None:
+            with tab_api:
+                if st.session_state.user_role != "Master Admin":
+                    st.info("🔒 Ang API & Google Drive Cloud Storage credentials ay maaari lamang baguhin ng Master Admin.")
+                else:
+                    st.subheader("🔑 API Keys & Google Drive / Gmail Cloud Storage Integration")
+                    g_cid = st.session_state.custom_secrets.get("GMAIL_CLIENT_ID", GMAIL_CLIENT_ID)
+                    g_csec = st.session_state.custom_secrets.get("GMAIL_CLIENT_SECRET", GMAIL_CLIENT_SECRET)
+                    if g_cid and g_csec:
+                        with st.expander("🔓 One-Click Google Drive + Gmail Token Generator (Fix 403 Error)", expanded=True):
+                            st.caption("Kung nagkakaroon ng '403 Insufficient Authentication Scopes' sa Google Drive upload, gamitin ito upang makagawa ng Refresh Token na may buong Google Drive + Google Sheets + Gmail permission:")
+                            try:
+                                oauth_scopes = (
+                                    "https://www.googleapis.com/auth/drive "
+                                    "https://www.googleapis.com/auth/spreadsheets "
+                                    "https://www.googleapis.com/auth/gmail.send"
+                                )
+                                _redir_presets = [
+                                    "http://localhost",
+                                    "http://localhost:8501",
+                                    "https://developers.google.com/oauthplayground",
+                                    "Custom Redirect URI...",
+                                ]
+                                _rc1, _rc2 = st.columns([1.2, 1.3])
+                                with _rc1:
+                                    _sel_redir = st.selectbox(
+                                        "🔗 Redirect URI (Dapat tugma sa Authorized Redirect URI ng Google Cloud OAuth Client mo):",
+                                        _redir_presets,
+                                        index=0,
+                                        key="oauth_tok_redir_preset",
+                                    )
+                                with _rc2:
+                                    if _sel_redir == "Custom Redirect URI...":
+                                        _active_redir_uri = st.text_input(
+                                            "Custom Redirect URI:",
+                                            value="http://localhost:8080",
+                                            key="oauth_tok_custom_redir",
+                                        ).strip()
+                                    else:
+                                        _active_redir_uri = _sel_redir
+                                        st.text_input("Active Redirect URI:", value=_active_redir_uri, disabled=True, key="oauth_tok_active_redir_ro")
+
+                                auth_params = {
+                                    "client_id": g_cid.strip(),
+                                    "redirect_uri": _active_redir_uri,
+                                    "response_type": "code",
+                                    "scope": oauth_scopes,
+                                    "access_type": "offline",
+                                    "include_granted_scopes": "true",
+                                    "prompt": "consent",
+                                }
+                                auth_url = "https://accounts.google.com/o/oauth2/v2/auth?" + urllib.parse.urlencode(auth_params)
+                                st.markdown(
+                                    f"**Step 1:** [👉 Pindutin Ito upang Pahintulutan ang Google Drive, Sheets at Gmail]({auth_url})  \n"
+                                    f"<span style='font-size:0.78rem;color:#AAB7CA;'>Tip: Pagkatapos mag-click ng <b>Allow</b>, kahit lumabas ang <i>This site can't be reached (localhost)</i>, normal iyon — kopyahin lang ang buong URL sa address bar (<code>http://localhost/?code=...</code>) at i-paste sa Step 2.</span>",
+                                    unsafe_allow_html=True,
+                                )
+                                auth_code_in = st.text_input(
+                                    "Step 2: I-paste ang buong callback URL (`http://localhost/?code=...`) o ang mismong authorization code dito:",
+                                    placeholder="Hal. http://localhost/?code=4/0A...&scope=https://www.googleapis.com/auth/drive...",
+                                    key="oauth_tok_code_input",
+                                ).strip()
+                                if st.button("🔑 Kunin at I-save ang Bagong Google Drive + Gmail Refresh Token", type="primary", key="btn_exchange_oauth_rt"):
+                                    if not auth_code_in:
+                                        st.warning("⚠️ Mangyaring pindutin muna ang Step 1 link, mag-Allow, at i-paste ang callback URL o code sa Step 2 bago pindutin ito.")
+                                    else:
+                                        with st.spinner("Kinukuha at bine-verify ang bagong Google Drive + Gmail Refresh Token..."):
+                                            clean_code = auth_code_in.strip()
+                                            detected_redir = _active_redir_uri
+                                            if clean_code.startswith(("http://", "https://")):
+                                                parsed_cb = urllib.parse.urlparse(clean_code)
+                                                qs_map = urllib.parse.parse_qs(parsed_cb.query)
+                                                if qs_map.get("error"):
+                                                    st.error(f"❌ Google OAuth Error: `{qs_map['error'][0]}` — subukan ulit ang Step 1.")
+                                                    clean_code = ""
+                                                elif qs_map.get("code"):
+                                                    clean_code = qs_map["code"][0].strip()
+                                                    cb_path = parsed_cb.path.rstrip("/")
+                                                    detected_redir = f"{parsed_cb.scheme}://{parsed_cb.netloc}{cb_path}" if cb_path else f"{parsed_cb.scheme}://{parsed_cb.netloc}"
+                                            elif "code=" in clean_code:
+                                                m_cd = re.search(r"code=([^&#\s]+)", clean_code)
+                                                if m_cd:
+                                                    clean_code = urllib.parse.unquote(m_cd.group(1)).strip()
+
+                                            if clean_code:
+                                                token_json: dict[str, Any] = {}
+                                                tried_redirs = [detected_redir]
+                                                for r_fb in (_active_redir_uri, "http://localhost", "http://localhost:8501", "https://developers.google.com/oauthplayground"):
+                                                    if r_fb and r_fb not in tried_redirs:
+                                                        tried_redirs.append(r_fb)
+                                                for r_try in tried_redirs:
+                                                    token_res = requests.post(
+                                                        "https://oauth2.googleapis.com/token",
+                                                        data={
+                                                            "code": clean_code,
+                                                            "client_id": g_cid.strip(),
+                                                            "client_secret": g_csec.strip(),
+                                                            "redirect_uri": r_try,
+                                                            "grant_type": "authorization_code",
+                                                        },
+                                                        timeout=20,
+                                                    )
+                                                    token_json = token_res.json()
+                                                    if token_json.get("refresh_token") or token_json.get("error") != "redirect_uri_mismatch":
+                                                        break
+
+                                                new_rt = str(token_json.get("refresh_token") or "").strip()
+                                                granted_scopes = str(token_json.get("scope") or "")
+                                                if new_rt:
+                                                    persist_drive_refresh_token_everywhere(new_rt, g_cid.strip(), g_csec.strip())
+                                                    # Verify live Drive API access immediately with the new token
+                                                    drive_verified_email = ""
+                                                    try:
+                                                        _test_creds = Credentials(
+                                                            token=token_json.get("access_token"),
+                                                            refresh_token=new_rt,
+                                                            token_uri="https://oauth2.googleapis.com/token",
+                                                            client_id=g_cid.strip(),
+                                                            client_secret=g_csec.strip(),
+                                                        )
+                                                        _test_drv = _ctg_build_google_service("drive", "v3", _test_creds, timeout_sec=8.0)
+                                                        _about = _test_drv.about().get(fields="user(emailAddress)").execute()
+                                                        drive_verified_email = str((_about.get("user") or {}).get("emailAddress") or "")
+                                                        _mark_token_as_verified_drive_working(new_rt)
+                                                    except Exception:
+                                                        pass
+                                                    ok_fl_s, msg_fl_s = flush_all_pending_drive_uploads_and_excel(ACTIVE_SPREADSHEET_URL)
+                                                    has_drv_scope = ("auth/drive" in granted_scopes) or bool(drive_verified_email)
+                                                    st.success(
+                                                        f"✅ Matagumpay na nakuha at na-save ang bagong Refresh Token!"
+                                                        + (f" (Verified Google Drive Account: `{drive_verified_email}`)" if drive_verified_email else "")
+                                                        + f" • {msg_fl_s}"
+                                                    )
+                                                    if not has_drv_scope:
+                                                        st.warning("⚠️ Babala: Hindi nakita ang `auth/drive` scope sa binigay ng Google. Siguraduhing naka-check lahat ng permission boxes sa Google consent screen.")
+                                                    st.info(
+                                                        "📌 **MAHALAGA PARA SA STREAMLIT CLOUD:** Kopyahin ang dalawang linya sa ibaba at i-paste sa iyong "
+                                                        "**Streamlit Cloud Dashboard → App Settings → Secrets** upang permanenteng naka-save ang Google Drive + Gmail access kahit mag-reboot ang app:"
+                                                    )
+                                                    st.code(
+                                                        f'GMAIL_REFRESH_TOKEN = "{new_rt}"\nGOOGLE_DRIVE_REFRESH_TOKEN = "{new_rt}"',
+                                                        language="toml",
+                                                    )
+                                                else:
+                                                    err_code = str(token_json.get("error") or "unknown_error")
+                                                    err_desc = str(token_json.get("error_description") or token_json)
+                                                    if err_code == "invalid_grant":
+                                                        st.error("❌ Nag-expire na o nagamit na ang authorization code (`invalid_grant`). Pindutin ulit ang **Step 1** link para kumuha ng bagong code at i-paste agad.")
+                                                    elif err_code == "redirect_uri_mismatch":
+                                                        st.error("❌ Hindi tugma ang Redirect URI (`redirect_uri_mismatch`). Piliin ang eksaktong Redirect URI na naka-register sa Google Cloud Console → Credentials → OAuth Client ID mo.")
+                                                    else:
+                                                        st.error(f"❌ Hindi nakuha ang Refresh Token ({_ctg_sanitize_user_error(err_code, 60)}): {_ctg_sanitize_user_error(err_desc, 160)}")
+                            except Exception as ex:
+                                st.error(f"⚠️ OAuth Helper Error: {_ctg_sanitize_user_error(ex)}")
+
+                    with st.form("set_form"):
+                        ng = st.text_input("GEMINI_API_KEY", value=st.session_state.custom_secrets.get("GEMINI_API_KEY", ""), type="password")
+                        ng2 = st.text_input("GEMINI_API_KEY_2", value=st.session_state.custom_secrets.get("GEMINI_API_KEY_2", ""), type="password")
+                        g_crm_main = st.text_input(
+                            "GDRIVE_CRM_FORM_SHEET_URL (Form 1 — Church CRM: Visitors & Members Linked Sheet)",
+                            value=_get_saved_gdrive_form_url("GDRIVE_CRM_FORM_SHEET_URL", GDRIVE_CRM_FORM_SHEET_URL),
+                        )
+                        g_inbox_main = st.text_input(
+                            "GDRIVE_INBOX_FORM_SHEET_URL (Form 2 — Parish Inbox: Prayer / Questions / Counselling Linked Sheet)",
+                            value=_get_saved_gdrive_form_url("GDRIVE_INBOX_FORM_SHEET_URL", GDRIVE_INBOX_FORM_SHEET_URL),
+                        )
+                        gci = st.text_input("GMAIL_CLIENT_ID", value=st.session_state.custom_secrets.get("GMAIL_CLIENT_ID", ""))
+                        gcs = st.text_input("GMAIL_CLIENT_SECRET", value=st.session_state.custom_secrets.get("GMAIL_CLIENT_SECRET", ""), type="password")
+                        cur_best_rt = (
+                            st.session_state.get("_verified_working_drive_rt")
+                            or load_saved_config().get("GOOGLE_DRIVE_REFRESH_TOKEN")
+                            or st.session_state.custom_secrets.get("GOOGLE_DRIVE_REFRESH_TOKEN")
+                            or st.session_state.custom_secrets.get("GMAIL_REFRESH_TOKEN", "")
+                        )
+                        grt = st.text_input("GMAIL_REFRESH_TOKEN / GOOGLE_DRIVE_REFRESH_TOKEN", value=cur_best_rt, type="password")
+                        if st.form_submit_button("💾 I-save ang API & Google Drive Form Links", type="primary"):
+                            new_creds = {
+                                "GEMINI_API_KEY": ng, "GEMINI_API_KEY_2": ng2,
+                                "GDRIVE_CRM_FORM_SHEET_URL": g_crm_main,
+                                "GDRIVE_INBOX_FORM_SHEET_URL": g_inbox_main,
+                                "GMAIL_CLIENT_ID": gci, "GMAIL_CLIENT_SECRET": gcs,
+                                "GMAIL_REFRESH_TOKEN": grt, "GOOGLE_DRIVE_REFRESH_TOKEN": grt
+                            }
+                            st.session_state.custom_secrets.update(new_creds)
+                            if str(grt or "").strip():
+                                persist_drive_refresh_token_everywhere(grt.strip(), gci.strip(), gcs.strip())
+                            try:
+                                existing_cfg = load_saved_config()
+                                for k_c, v_c in new_creds.items():
+                                    if str(v_c or "").strip():
+                                        existing_cfg[k_c] = str(v_c).strip()
+                                _ctg_atomic_write_json(LOCAL_CONFIG_FILE, existing_cfg, indent=2)
+                            except Exception:
+                                pass
+                            st.session_state["_last_live_sync_sig"] = _compute_shared_state_signature()
+                            ok_fl_f, msg_fl_f = flush_all_pending_drive_uploads_and_excel(ACTIVE_SPREADSHEET_URL)
+                            st.cache_data.clear()
+                            st.success(f"✅ Na-save na ang mga credentials at na-sync sa Cloud Vault! ({msg_fl_f})")
+                            st.rerun()
+
+        if tab_health is not None:
+            with tab_health:
+                from core.system_health import render_system_health_panel
+                render_system_health_panel(st, base_dir=".", build_version=CTG_BUILD_RELEASE_VERSION)
+        st.stop()
+
+    # =====================================================================
+    # 8. MADALING SUNDAN NA AI CHAT ASSISTANT (STEP-BY-STEP GUIDE + ONE-CLICK BUTTONS)
+    # =====================================================================
+    elif app_mode in ("⛪ Baptismal Records & Certificates", "💍 Marriage Records & Certificates"):
+        import sys
+        import hashlib
+        import importlib
+        # Use live repository files on disk directly (never overwrite with legacy _BAPTISMAL_BUNDLE_B64)
+        if not getattr(sys, "_ctg_bap_disk_checked", False):
+            _bootstrap_modular_baptismal_package_files(force_overwrite=False)
+            sys._ctg_bap_disk_checked = True
+        def _load_fresh_sacramental_module(_mod_name: str):
+            _mod = importlib.import_module(_mod_name)
+            try:
+                _m_file = getattr(_mod, "__file__", "") or ""
+                if _m_file and os.path.exists(_m_file):
+                    _cur_mt = os.path.getmtime(_m_file)
+                    _prev_mt = getattr(_mod, "_ctg_loaded_mtime", None)
+                    if _prev_mt is not None and _prev_mt != _cur_mt:
+                        _mod = importlib.reload(_mod)
+                    _mod._ctg_loaded_mtime = _cur_mt
+            except Exception:
+                pass
+            return _mod
+
+        def _run_portal_safely(_portal_label: str, _fn):
+            try:
+                _fn()
+            except Exception as _portal_ex:
+                _safe_msg = _redact_secrets_from_audit_text(str(_portal_ex))
+                st.error(f"⚠️ Nagkaroon ng pansamantalang error sa **{_portal_label}**: `{type(_portal_ex).__name__}: {_safe_msg}`")
+                if st.button(f"🔄 I-reload ang {_portal_label}", type="primary", key=f"retry_portal_{re.sub(r'[^a-zA-Z0-9]', '_', _portal_label)}"):
+                    st.cache_resource.clear()
+                    st.rerun()
+
+        if app_mode == "💍 Marriage Records & Certificates":
+            render_breadcrumbs(["CTG Ministries Database", "3. Sacramental Certificates", "Marriage Records & Certificates"])
+            _mar_p_chk = str(st.session_state.get("assigned_parish") or st.session_state.get("login_parish") or "").upper()
+            if st.session_state.get("user_role") != "Master Admin" and "HONG" in _mar_p_chk:
+                st.error("⛔ Access Restricted: Ang CTG Marriage Records & Certification System ay para lamang sa Master Admin at 9 Official Philippine Parishes (Maliban sa Hong Kong).")
+                st.stop()
+            _mar_app_mod = _load_fresh_sacramental_module("marriage_app")
+            _run_portal_safely("Marriage Records & Certificates", lambda: _mar_app_mod.render_marriage_portal(embedded_in_hub=True))
+        else:
+            render_breadcrumbs(["CTG Ministries Database", "3. Sacramental Certificates", "Baptismal Records & Certificates"])
+            _bap_app_mod = _load_fresh_sacramental_module("baptismal_app")
+            _run_portal_safely("Baptismal Records & Certificates", lambda: _bap_app_mod.render_baptismal_portal(embedded_in_hub=True))
+        st.stop()
+
+    elif app_mode == "🧑‍🤝‍🧑 Visitor Attendance":
+        import importlib
+        render_breadcrumbs(["CTG Ministries Database", "1. Parish Operations & Reports", "VISITOR ATTENDANCE"])
+        _vis_mod = importlib.import_module("visitor_attendance")
+        _vis_mod.render_visitor_attendance_portal()
+        st.stop()
+
+
+    elif app_mode == "🟡 Inactive Attendance":
+        import importlib
+        render_breadcrumbs(["CTG Ministries Database", "1. Parish Operations & Reports", "INACTIVE ATTENDANCE"])
+        _vis_mod = importlib.import_module("visitor_attendance")
+        _vis_mod.render_inactive_attendance_portal()
+        st.stop()
+
+    elif app_mode == "📖 Devotional Dashboard":
+        render_breadcrumbs(["CTG Ministries Database", "1. Parish Operations & Reports", "Devotional Dashboard"])
+        render_devotional_dashboard_portal()
+        st.stop()
+
+    elif app_mode == "🔐 Security Access":
+        import importlib
+        render_breadcrumbs(["CTG Ministries Database", "4. Admin Control & Queue", "SECURITY ACCESS"])
+        if st.session_state.get("user_role") != "Master Admin" or st.session_state.get("login_role", "Master Admin") != "Master Admin":
+            record_security_audit_event(
+                "SECURITY_ACCESS_DENIED",
+                f"Unauthorized attempt to access SECURITY ACCESS by role='{st.session_state.get('user_role')}'",
+                severity="HIGH",
+                outcome="FAILURE",
+            )
+            st.error("🚫 Access Denied: Ang SECURITY ACCESS Center ay eksklusibo lamang para sa Master Admin.")
+            st.stop()
+        _sec_mod = importlib.import_module("security_access")
+        _sec_mod.render_security_access_portal()
+        st.stop()
+
+    elif app_mode == "🗄️ Data Management":
+        import importlib
+        render_breadcrumbs(["CTG Ministries Database", "4. Admin Control & Queue", "DATA MANAGEMENT"])
+        if st.session_state.get("user_role") != "Master Admin" or st.session_state.get("login_role", "Master Admin") != "Master Admin":
+            record_security_audit_event(
+                "DATA_MANAGEMENT_ACCESS_DENIED",
+                f"Unauthorized attempt to access DATA MANAGEMENT by role='{st.session_state.get('user_role')}'",
+                severity="HIGH",
+                outcome="FAILURE",
+            )
+            st.error("🚫 Access Denied: Ang DATA MANAGEMENT Center ay eksklusibo lamang para sa Master Admin.")
+            st.stop()
+
+        def _dm_open_page(target_app_mode: str) -> None:
+            st.session_state["current_nav_page"] = target_app_mode
+            st.session_state.app_mode_override = target_app_mode
+            st.rerun()
+
+        def _dm_refresh_census() -> None:
+            _clear_global_parish_members_memo()
+            st.session_state.pop("_fast_census_df_memo", None)
+            st.cache_data.clear()
+
+        _dm_mod = importlib.import_module("data_management")
+        _dm_mod.render_data_management_portal(
             census_df=master_members_df,
-            user_role=st.session_state.get("user_role", "Viewer"),
-            login_role=st.session_state.get("login_role", st.session_state.get("user_role", "Viewer")),
-            assigned_parish=st.session_state.get("assigned_parish", PARISH_ORDER[0]),
-            allowed_parishes=get_allowed_parishes_for_current_user(),
-            username=st.session_state.get("logged_in_username", st.session_state.get("user_role", "user")),
+            census_drive_configured=is_census_drive_configured(ACTIVE_SPREADSHEET_URL),
+            on_open_page_fn=_dm_open_page,
+            on_sync_census_fn=_dm_refresh_census,
+            on_hdd_backup_fn=sync_all_app_data_to_external_hard_drive,
+            build_zip_backup_fn=build_full_hard_drive_backup_zip_bytes,
+            build_printable_census_fn=build_printable_members_html_report,
         )
-    except Exception as _cal_ex:
-        st.error(f"⚠️ Event Calendar error: `{type(_cal_ex).__name__}: {_redact_secrets_from_audit_text(str(_cal_ex))}`")
-    st.stop()
+        st.stop()
 
-elif app_mode == "💬 AI Chat Assistant":
-    render_breadcrumbs(["CTG Ministries Database", "5. Community & System", "CTG Gabay AI Assistant"])
-    render_ctg_gabay_ai_assistant_section(show_top_banner=True, key_prefix="dedicated_gabay")
-    st.stop()
+    elif app_mode == "📅 Event Calendar & Birthdays":
+        import importlib
+        render_breadcrumbs(["CTG Ministries Database", "5. Community & System", "Event Calendar & Birthdays"])
+        try:
+            _cal_mod = importlib.import_module("event_calendar")
+            _cal_mod.render_event_calendar_portal(
+                census_df=master_members_df,
+                user_role=st.session_state.get("user_role", "Viewer"),
+                login_role=st.session_state.get("login_role", st.session_state.get("user_role", "Viewer")),
+                assigned_parish=st.session_state.get("assigned_parish", PARISH_ORDER[0]),
+                allowed_parishes=get_allowed_parishes_for_current_user(),
+                username=st.session_state.get("logged_in_username", st.session_state.get("user_role", "user")),
+            )
+        except Exception as _cal_ex:
+            st.error(f"⚠️ Event Calendar error: `{type(_cal_ex).__name__}: {_redact_secrets_from_audit_text(str(_cal_ex))}`")
+        st.stop()
+
+    elif app_mode == "💬 AI Chat Assistant":
+        render_breadcrumbs(["CTG Ministries Database", "5. Community & System", "CTG Gabay AI Assistant"])
+        render_ctg_gabay_ai_assistant_section(show_top_banner=True, key_prefix="dedicated_gabay")
+        st.stop()
+except Exception as _ctg_page_crash_ex:
+    if _ctg_is_st_control_exc(_ctg_page_crash_ex):
+        raise
+    gc.collect()
+    _ctg_safe_crash_msg = _ctg_sanitize_user_error(_ctg_page_crash_ex)
+    st.error(
+        f"⚠️ **Pansamantalang Na-recover ang Page ({app_mode})** — Hindi nag-crash ang system. "
+        f"Detalye: `{_ctg_safe_crash_msg}`"
+    )
+    _rec_c1, _rec_c2 = st.columns(2)
+    with _rec_c1:
+        if st.button("🔄 I-reload ang Page Ngayon", type="primary", use_container_width=True, key="btn_ctg_crash_recover_reload"):
+            _ctg_reset_net_circuit()
+            st.rerun()
+    with _rec_c2:
+        if st.button("🏠 Bumalik sa Home Dashboard", use_container_width=True, key="btn_ctg_crash_recover_home"):
+            st.session_state["current_nav_page"] = PAGE_ID_TO_APP_MODE["home_overview"]
+            st.rerun()
