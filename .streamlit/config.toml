@@ -2,11 +2,9 @@
 headless = true
 fileWatcherType = "none"
 maxUploadSize = 50
-enableCORS = true
 enableXsrfProtection = true
 
 [client]
-showErrorDetails = "none"
 toolbarMode = "minimal"
 
 [browser]

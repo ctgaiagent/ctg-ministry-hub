@@ -123,7 +123,8 @@ class GoogleDriveManager:
                 svc_sa = _tl_cache.get(_sa_key)
                 if svc_sa is None:
                     creds = service_account.Credentials.from_service_account_info(sa_info, scopes=self.DRIVE_SCOPES)
-                    svc_sa = build("drive", "v3", credentials=creds, cache_discovery=False)
+                    from core.network_resilience import build_resilient_google_service as _bap_build_drv
+                    svc_sa = _bap_build_drv("drive", "v3", creds, timeout_sec=8.0)
                     svc_sa._ctg_rt_token = "SERVICE_ACCOUNT"
                     _tl_cache[_sa_key] = svc_sa
                 candidates.append(svc_sa)
@@ -153,7 +154,8 @@ class GoogleDriveManager:
                         client_id=cid,
                         client_secret=csec,
                     )
-                    svc_oauth = build("drive", "v3", credentials=creds, cache_discovery=False)
+                    from core.network_resilience import build_resilient_google_service as _bap_build_drv
+                    svc_oauth = _bap_build_drv("drive", "v3", creds, timeout_sec=8.0)
                     svc_oauth._ctg_rt_token = rt
                     _tl_cache[_oa_key] = svc_oauth
                 candidates.append(svc_oauth)

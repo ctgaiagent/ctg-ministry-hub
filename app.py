@@ -44,6 +44,14 @@ from core.security_shield import (
     validate_uploaded_file_security as _ctg_validate_uploaded_file,
     escape_html_safe as _ctg_escape_html_safe,
 )
+from core.network_resilience import (
+    configure_global_socket_timeout as _ctg_configure_socket_timeout,
+    build_resilient_google_service as _ctg_build_google_service,
+    resilient_http_get as _ctg_http_get,
+    reset_network_circuit as _ctg_reset_net_circuit,
+    minify_css_cached as _ctg_minify_css,
+)
+_ctg_configure_socket_timeout(10.0)
 
 _PWR_CONCURRENT_THREAD_LOCK = threading.RLock()
 
@@ -84,6 +92,14 @@ def _bootstrap_modular_baptismal_package_files(force_overwrite: bool = False) ->
     try:
         base_dir = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else os.getcwd()
         if not force_overwrite and getattr(sys, "_ctg_bap_bootstrap_checked", False):
+            return written
+        if (
+            not force_overwrite
+            and os.path.exists(os.path.join(base_dir, "baptismal_app.py"))
+            and os.path.exists(os.path.join(base_dir, "baptismal", "__init__.py"))
+            and os.path.exists(os.path.join(base_dir, "templates", "baptismal_certificate.py"))
+        ):
+            sys._ctg_bap_bootstrap_checked = True
             return written
         raw_zip = base64.b64decode(_BAPTISMAL_BUNDLE_B64.encode("ascii"))
         with zipfile.ZipFile(io.BytesIO(raw_zip), "r") as zf:
@@ -714,7 +730,7 @@ def _connect_security_siem_db(db_path: str) -> sqlite3.Connection:
     return conn
 _layout_css_txt = _ctg_cached_read_text("layout_fixes.css", "")
 if _layout_css_txt:
-    st.markdown(f"<style>{_layout_css_txt}</style>", unsafe_allow_html=True)
+    st.markdown(f"<style>{_ctg_minify_css(_layout_css_txt, 'layout_fixes_css')}</style>", unsafe_allow_html=True)
 
 
 # ==========================================
@@ -803,8 +819,7 @@ def apply_dynamic_app_styles():
         alert_text = "#F8FAFC"
         alert_border = "#38BDF8"
 
-    st.markdown(f"""
-        <style>
+    _dyn_css_raw = f"""
         :root {{
             --ctg-text: {text_color};
             --ctg-card-bg: {card_bg};
@@ -1201,8 +1216,9 @@ def apply_dynamic_app_styles():
         #MainMenu {{ visibility: hidden !important; display: none !important; }}
         footer {{ visibility: hidden !important; display: none !important; }}
         .viewerBadge_container__1QSob, .styles_viewerBadge__1yB5_, .viewerBadge_link__1S137, .viewerBadge_text__1JaDK {{ display: none !important; }}
-        </style>
-    """, unsafe_allow_html=True)
+        """
+    _dyn_ck = f"dyn_{theme}_{font_choice}_{density}"
+    st.markdown(f"<style>{_ctg_minify_css(_dyn_css_raw, _dyn_ck)}</style>", unsafe_allow_html=True)
 
 apply_dynamic_app_styles()
 
@@ -4384,7 +4400,7 @@ def get_all_candidate_google_drive_services() -> list:
                         creds = service_account.Credentials.from_service_account_info(
                             sa_info, scopes=["https://www.googleapis.com/auth/drive"]
                         )
-                        svc_sa = build("drive", "v3", credentials=creds, cache_discovery=False)
+                        svc_sa = _ctg_build_google_service("drive", "v3", creds, timeout_sec=8.0)
                         svc_sa._ctg_rt_token = "SERVICE_ACCOUNT"
                         _tl_drv[_sa_ck] = svc_sa
                     services.append(svc_sa)
@@ -4477,7 +4493,7 @@ def get_all_candidate_google_drive_services() -> list:
                     client_id=active_cid,
                     client_secret=active_csec
                 )
-                svc_built = build("drive", "v3", credentials=creds, cache_discovery=False)
+                svc_built = _ctg_build_google_service("drive", "v3", creds, timeout_sec=8.0)
                 svc_built._ctg_rt_token = rt_s
                 _tl_drv_cache[cache_k] = svc_built
                 services.append(svc_built)
@@ -6459,8 +6475,8 @@ def _check_and_pull_drive_excel_if_modified(spreadsheet_url: str, force_pull: bo
         ]
         for d_url in download_urls:
             try:
-                res = requests.get(d_url, timeout=4)
-                if res.status_code == 200 and _is_valid_census_excel_bytes(res.content):
+                res = _ctg_http_get(d_url, timeout=(3.0, 5.0), allow_when_degraded=bool(force_pull))
+                if res is not None and res.status_code == 200 and _is_valid_census_excel_bytes(res.content):
                     _extract_and_restore_rt_from_excel_bytes(res.content)
                     merged_cloud_b = _prefer_local_formula_intact_over_stripped_cloud(_refresh_journal_from_pulled_drive_workbook(res.content))
                     st.session_state["last_census_excel_sync_ph"] = get_philippine_datetime_str()
@@ -11240,7 +11256,7 @@ def send_email_via_gmail(recipient_email: str, subject: str, body_text: str, att
         return "Error: Kulang ang GMAIL credentials."
     try:
         creds = Credentials(token=None, refresh_token=g_ref.strip(), token_uri="https://oauth2.googleapis.com/token", client_id=g_id.strip(), client_secret=g_sec.strip())
-        service = build("gmail", "v1", credentials=creds)
+        service = _ctg_build_google_service("gmail", "v1", creds, timeout_sec=8.0)
         msg = EmailMessage()
         msg.set_content(body_text)
         msg["To"] = recipient_email.strip()
@@ -23837,6 +23853,7 @@ def _perform_clean_user_logout() -> None:
 
 def _refresh_live_app_data_preserving_state() -> None:
     """Refreshes live Excel/Drive/Chat/Dashboard caches smoothly without clearing login or active form state."""
+    _ctg_reset_net_circuit()
     with st.spinner("Nire-refresh ang CTG Ministry Hub..."):
         try:
             _GLOBAL_PARISH_MEMBERS_MEMO.clear()
@@ -31587,7 +31604,7 @@ elif app_mode == "🛠️ App Settings":
                                                         client_id=g_cid.strip(),
                                                         client_secret=g_csec.strip(),
                                                     )
-                                                    _test_drv = build("drive", "v3", credentials=_test_creds, cache_discovery=False)
+                                                    _test_drv = _ctg_build_google_service("drive", "v3", _test_creds, timeout_sec=8.0)
                                                     _about = _test_drv.about().get(fields="user(emailAddress)").execute()
                                                     drive_verified_email = str((_about.get("user") or {}).get("emailAddress") or "")
                                                     _mark_token_as_verified_drive_working(new_rt)

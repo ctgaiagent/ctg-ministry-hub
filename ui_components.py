@@ -31,6 +31,7 @@ Design System:
 """
 
 from html import escape as _html_esc
+from core.network_resilience import minify_css_cached as _ui_minify_css
 from typing import Any, Callable, Dict, List, Optional, Tuple
 try:
     import streamlit as st
@@ -554,9 +555,8 @@ def inject_enterprise_theme_css() -> None:
         }}
         """
 
-    st.markdown(
-        f"""
-        <style>
+    _ent_css_ck = f"ent_theme_{sb_open}_{dev_mode}"
+    _ent_css_raw = f"""
         div[data-testid="stElementToolbar"] {{
             display: flex !important;
             visibility: visible !important;
@@ -606,7 +606,9 @@ def inject_enterprise_theme_css() -> None:
         }}
         [data-testid="stSkeleton"],
         .stSkeleton {{
-            display: none !important;
+            background-color: #142238 !important;
+            opacity: 0.45 !important;
+            border-radius: 8px !important;
         }}
         /* CLEAN CENTERED CIRCULAR RING LOADING SPINNER (Streamlit appLoadingSpinner style — Active across all 5 Groups A–E) */
         @keyframes ctgRingSpin {{
@@ -1564,17 +1566,13 @@ def inject_enterprise_theme_css() -> None:
                 font-size: 0.79rem !important;
             }}
         }}
-        </style>
-        """,
-        unsafe_allow_html=True,
-    )
+"""
+    st.markdown(f"<style>{_ui_minify_css(_ent_css_raw, _ent_css_ck)}</style>", unsafe_allow_html=True)
 
     # System-wide responsive hardening shared by every route and embedded module.
     # Keep wide datasets readable through contained horizontal scrolling rather than
     # shrinking column text or clipping editable cells on narrow screens.
-    st.markdown(
-        """
-        <style>
+    _resp_css_raw = """
         /* Global sizing and overflow safety */
         *, *::before, *::after { box-sizing: border-box; }
         html, body, .stApp, [data-testid="stAppViewContainer"] {
@@ -1738,10 +1736,8 @@ def inject_enterprise_theme_css() -> None:
                 transition-duration: 0.01ms !important;
             }
         }
-        </style>
-        """,
-        unsafe_allow_html=True,
-    )
+"""
+    st.markdown(f"<style>{_ui_minify_css(_resp_css_raw, 'ent_resp_hardening')}</style>", unsafe_allow_html=True)
 
 
 def render_status_badge(label: str, tone: str = "success") -> str:

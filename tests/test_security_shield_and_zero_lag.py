@@ -55,13 +55,37 @@ class TestSecurityShieldAndZeroLag(unittest.TestCase):
     def test_html_escape_blocks_xss(self) -> None:
         self.assertNotIn("<script>", escape_html_safe("<script>alert(1)</script>"))
 
-    def test_streamlit_config_hides_error_details_and_enables_xsrf(self) -> None:
+    def test_streamlit_config_is_cloud_safe_and_fast(self) -> None:
         with open(".streamlit/config.toml", encoding="utf-8") as fh:
             cfg = fh.read()
-        self.assertIn('showErrorDetails = "none"', cfg)
+        self.assertIn("headless = true", cfg)
+        self.assertIn('fileWatcherType = "none"', cfg)
         self.assertIn("enableXsrfProtection = true", cfg)
-        self.assertIn("enableCORS = true", cfg)
         self.assertIn("fastReruns = true", cfg)
+        # Never set enableCORS = true on Streamlit Community Cloud (causes proxy/iframe blank screen)
+        self.assertNotIn("enableCORS = true", cfg)
+        self.assertNotIn('showErrorDetails = "none"', cfg)
+
+    def test_network_resilience_circuit_breaker_and_css_minifier(self) -> None:
+        from core.network_resilience import (
+            is_network_circuit_open,
+            mark_network_degraded,
+            minify_css_cached,
+            reset_network_circuit,
+        )
+
+        reset_network_circuit()
+        self.assertFalse(is_network_circuit_open())
+        mark_network_degraded(cooldown_sec=10.0)
+        self.assertTrue(is_network_circuit_open())
+        reset_network_circuit()
+        self.assertFalse(is_network_circuit_open())
+
+        sample_css = "/* big comment */\n.card {\n    padding: 12px;\n    margin: 0px;\n}\n"
+        mini = minify_css_cached(sample_css, cache_key="unit_test_sample")
+        self.assertNotIn("/*", mini)
+        self.assertLess(len(mini), len(sample_css))
+        self.assertIn(".card{padding:12px;margin:0px}", mini)
 
     def test_app_has_zero_lag_caches_and_anti_enumeration(self) -> None:
         with open("app.py", encoding="utf-8") as fh:
