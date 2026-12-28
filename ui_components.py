@@ -344,8 +344,20 @@ def inject_enterprise_theme_css() -> None:
             gap: 5px !important;
         }}
         div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) [data-testid="column"] {{
-            min-width: 22% !important;
-            flex: 1 1 22% !important;
+            min-width: 0 !important;
+            flex: 1 1 0 !important;
+        }}
+        div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) .stButton > button,
+        div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) [data-testid="stPopover"] > button {{
+            min-height: 44px !important;
+            padding: 4px 6px !important;
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            gap: 4px !important;
+            white-space: nowrap !important;
+            font-size: 0.92rem !important;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif !important;
         }}
         .ctg-mobile-hide-artwork {{
             display: none !important;
@@ -1486,10 +1498,42 @@ def inject_enterprise_theme_css() -> None:
                 min-width: 100% !important;
                 flex: 1 1 100% !important;
             }}
+            div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) [data-testid="stHorizontalBlock"] {{
+                flex-wrap: nowrap !important;
+                gap: 5px !important;
+                align-items: stretch !important;
+            }}
             div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) [data-testid="column"],
             div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) [data-testid="stHorizontalBlock"] [data-testid="column"] {{
-                min-width: 30% !important;
-                flex: 1 1 30% !important;
+                min-width: 0 !important;
+                flex: 1 1 0 !important;
+            }}
+            div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) .stButton > button,
+            div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) [data-testid="stPopover"] > button {{
+                min-height: 44px !important;
+                padding: 4px 6px !important;
+                display: inline-flex !important;
+                align-items: center !important;
+                justify-content: center !important;
+                gap: 4px !important;
+                white-space: nowrap !important;
+                font-size: 0.92rem !important;
+                line-height: 1.1 !important;
+                font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif !important;
+            }}
+            span[data-testid="stIconMaterial"],
+            .material-symbols-rounded,
+            .material-symbols-outlined {{
+                font-family: "Material Symbols Rounded", "Material Symbols Outlined" !important;
+                font-style: normal !important;
+                font-weight: 400 !important;
+                line-height: 1 !important;
+                letter-spacing: normal !important;
+                text-transform: none !important;
+                white-space: nowrap !important;
+                direction: ltr !important;
+                -webkit-font-feature-settings: "liga" !important;
+                font-feature-settings: "liga" !important;
             }}
             .ctg-module-header {{
                 padding: 10px 12px !important;
@@ -2324,7 +2368,7 @@ def render_global_topbar(
     t = DESIGN_TOKENS
     sb_open = is_sidebar_expanded()
     dev_mode = get_active_device_view_mode()
-    toggle_icon_lbl = "◧ ❮" if sb_open else "◧ ❯"
+    toggle_icon_lbl = "◀ Menu" if sb_open else "▶ Menu"
     toggle_help = "Close sidebar navigation panel" if sb_open else "Open sidebar navigation panel"
 
     read_ids = set(st.session_state.get("_ctg_read_notif_ids", []))
@@ -2336,7 +2380,7 @@ def render_global_topbar(
     status_bd = "#10B981" if system_online else "#F59E0B"
 
     initials = "".join(w[0] for w in (display_name or role or "U").split()[:2] if w).upper() or "CT"
-    user_pill_lbl = f"{initials} ({len(online_leaders)})" if dev_mode in ("Mobile Phone Preview", "Tablet Preview") else f"{initials}  {role} ({len(online_leaders)} Online)"
+    user_pill_lbl = f"👤 {initials}" if dev_mode == "Mobile Phone Preview" else (f"👤 {initials} ({len(online_leaders)})" if dev_mode == "Tablet Preview" else f"👤 {initials}  {role} ({len(online_leaders)} Online)")
 
     if logo_b64:
         logo_html = (
@@ -2418,7 +2462,7 @@ def render_global_topbar(
             )
             tc1, tc2, tc3, tc4 = st.columns(4)
             with tc1:
-                with st.popover("◧ Navigation ▾", use_container_width=True, help="Open compact tablet navigation"):
+                with st.popover("☰ Navigation", use_container_width=True, help="Open compact tablet navigation"):
                     render_tablet_navigation(
                         user_role=role,
                         login_role=str(_get_state_dict().get("login_role", role) or role),

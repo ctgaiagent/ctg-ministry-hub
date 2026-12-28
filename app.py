@@ -19115,6 +19115,121 @@ def build_monthly_all_weeks_summary_for_posting_df(parish_name: str, selected_mo
         return build_summary_for_posting_per_parish_df(parish_name, selected_month, "1st Week")
     return pd.concat(frames, ignore_index=True)
 
+DIRECT_ENCODE_ONLY_PARISHES = {"DUPLAS PARISH", "SANTIAGO PARISH", "ANDABUEN PARISH"}
+
+
+def is_direct_encode_only_parish(parish_name: str) -> bool:
+    """Returns True for parishes that use direct typing & checkbox auto-encode without image/Excel upload."""
+    p_up = str(parish_name or "").upper().strip()
+    if p_up in DIRECT_ENCODE_ONLY_PARISHES:
+        return True
+    return any(tok in p_up for tok in ("DUPLAS", "SANTIAGO", "ANDABUEN", "ADABUEN"))
+
+
+def build_readonly_parish_attendance_rosters(parish_name: str) -> dict:
+    """
+    READ-ONLY helper: Builds Active and Inactive member rosters for `parish_name`
+    directly from the in-memory Master Census DataFrame (`_raw_master_members_df` / `master_members_df`)
+    and `TEMPLATE_2027_INACTIVE_ROSTER` WITHOUT modifying any Google Drive member file or local cache.
+    """
+    is_hk = (str(parish_name or "").upper().strip() == "HONGKONG PARISH")
+    active_adults: list[dict] = []
+    active_youths: list[dict] = []
+    active_kids: list[dict] = []
+    inactive_adults: list[dict] = []
+    inactive_youths: list[dict] = []
+    inactive_kids: list[dict] = []
+
+    seen_active: set[str] = set()
+    seen_inactive: set[str] = set()
+
+    src_df = (
+        _raw_master_members_df
+        if ("_raw_master_members_df" in globals() and isinstance(_raw_master_members_df, pd.DataFrame) and not _raw_master_members_df.empty)
+        else (master_members_df if ("master_members_df" in globals() and isinstance(master_members_df, pd.DataFrame)) else pd.DataFrame())
+    )
+
+    if isinstance(src_df, pd.DataFrame) and not src_df.empty and "Parish" in src_df.columns:
+        for _, m_row in src_df.iterrows():
+            try:
+                if not normalize_parish_match(str(m_row.get("Parish", "")), parish_name):
+                    continue
+                if is_removed_or_deceased_record(m_row):
+                    continue
+                full_nm = str(m_row.get("Full Name", "") or "").strip()
+                if not full_nm or full_nm.lower() == "nan":
+                    continue
+                nm_key = full_nm.upper()
+                cat_g = classify_category(m_row.get("Category", ""))
+                st_raw = str(m_row.get("Status", "") or "").strip()
+                cm_raw = str(m_row.get("Church Member", "") or "").strip()
+                rem_raw = str(m_row.get("Remarks", "") or "").strip()
+                st_group = classify_member_status(st_raw, cm_raw, rem_raw, parish_name)
+
+                if _is_member_row_active_for_weekly_report(m_row, parish_name):
+                    if nm_key in seen_active:
+                        continue
+                    seen_active.add(nm_key)
+                    if is_hk or cat_g in ("Seniors", "Adults", "No category"):
+                        cat_lbl = "SENIOR" if cat_g == "Seniors" else "ADULT"
+                        active_adults.append({"name": full_nm, "category": cat_lbl})
+                    elif cat_g == "Youth":
+                        active_youths.append({"name": full_nm, "category": "YOUTH"})
+                    elif cat_g == "Kid":
+                        active_kids.append({"name": full_nm, "category": "KID"})
+                elif st_group == "INACTIVE":
+                    if nm_key in seen_inactive or nm_key in seen_active:
+                        continue
+                    seen_inactive.add(nm_key)
+                    if is_hk or cat_g in ("Seniors", "Adults", "No category"):
+                        cat_lbl = "SENIOR" if cat_g == "Seniors" else "ADULT"
+                        inactive_adults.append({"name": full_nm, "category": cat_lbl})
+                    elif cat_g == "Youth":
+                        inactive_youths.append({"name": full_nm, "category": "YOUTH"})
+                    elif cat_g == "Kid":
+                        inactive_kids.append({"name": full_nm, "category": "KID"})
+            except Exception:
+                continue
+
+    try:
+        from visitor_attendance import TEMPLATE_2027_INACTIVE_ROSTER, normalize_ctg_ten_parish
+        canon_p = normalize_ctg_ten_parish(parish_name)
+        tpl_bucket = TEMPLATE_2027_INACTIVE_ROSTER.get(canon_p)
+        if not tpl_bucket:
+            for k_tpl, v_tpl in TEMPLATE_2027_INACTIVE_ROSTER.items():
+                if normalize_parish_match(k_tpl, parish_name):
+                    tpl_bucket = v_tpl
+                    break
+        if isinstance(tpl_bucket, dict):
+            for nm_a in (tpl_bucket.get("ADULTS") or []):
+                nm_c = str(nm_a or "").strip()
+                if nm_c and nm_c.upper() not in seen_inactive and nm_c.upper() not in seen_active:
+                    seen_inactive.add(nm_c.upper())
+                    inactive_adults.append({"name": nm_c, "category": "ADULT"})
+            if not is_hk:
+                for nm_y in (tpl_bucket.get("YOUTHS") or []):
+                    nm_c = str(nm_y or "").strip()
+                    if nm_c and nm_c.upper() not in seen_inactive and nm_c.upper() not in seen_active:
+                        seen_inactive.add(nm_c.upper())
+                        inactive_youths.append({"name": nm_c, "category": "YOUTH"})
+                for nm_k in (tpl_bucket.get("KIDS") or []):
+                    nm_c = str(nm_k or "").strip()
+                    if nm_c and nm_c.upper() not in seen_inactive and nm_c.upper() not in seen_active:
+                        seen_inactive.add(nm_c.upper())
+                        inactive_kids.append({"name": nm_c, "category": "KID"})
+    except Exception:
+        pass
+
+    return {
+        "active_adults": active_adults,
+        "active_youths": active_youths,
+        "active_kids": active_kids,
+        "inactive_adults": inactive_adults,
+        "inactive_youths": inactive_youths,
+        "inactive_kids": inactive_kids,
+    }
+
+
 def _sync_from_top_bar():
     m = st.session_state.get("mon_view_month", "January")
     w = st.session_state.get("mon_view_week", "1st Week")
@@ -19277,12 +19392,44 @@ def render_weekly_report_page():
     # =====================================================================
     # 📤 FOR ALL PARISH ADMINS: 1. UPLOAD THE IMAGE / EXCEL FILE HERE! & 2. MANUAL VERIFICATION EDITOR
     # =====================================================================
-    def _render_verification_editor_panel():
-        st.markdown("### ✏️ Parish Weekly Report Data & Manual Verification Editor")
-        st.caption(
-            "Lahat ng datos dito ay direktang tinatype sa `PARISH WEEKLY REPORT` sheet at `Parish Weekly Report Data (Adults/Youths/Kids Attendance)`. "
-            "**Blanko (0 rows)** hangga't wala pang isinumiteng report para sa napiling Buwan at Linggo; kapag may na-submit na Excel/Image report, eksaktong kung ano ang ipinasa nila ang lilitaw rito."
-        )
+    def _render_verification_editor_panel(direct_encode_mode: bool = False):
+        if direct_encode_mode:
+            st.markdown("### ✏️ Direct Auto-Encode — Parish Weekly Report (Type & Click Attendance)")
+            st.caption(
+                "Direktang mag-type ng officers/remarks at **i-click lang ang checkboxes** para sa mga present na **Active** at **Inactive Members** sa lahat ng areas. "
+                "Pagkapindot ng **✅ Submit & Next Week ⏭️**, awtomatikong mae-encode ang report sa **Google Drive file ng bawat week at buwan** at naka-abang na agad ang susunod na linggo."
+            )
+        else:
+            st.markdown("### ✏️ Parish Weekly Report Data & Direct Auto-Encode / Verification Editor")
+            st.caption(
+                "Lahat ng **Active** at **Inactive Members** ng parokya ay **awtomatikong nakalagay na rito** bawat report — i-click na lang ang mga present sa bawat area, "
+                "at pindutin ang **✅ Submit & Next Week ⏭️** upang ma-encode agad sa **Google Drive file ng bawat week at buwan** at awtomatikong ihanda ang susunod na linggo."
+            )
+
+        if "last_direct_encode_submitted" in st.session_state:
+            _de_flash = st.session_state.get("last_direct_encode_submitted") or {}
+            _de_p = str(_de_flash.get("parish", "") or "")
+            _de_m = str(_de_flash.get("month", "") or "")
+            _de_w = str(_de_flash.get("week", "") or "")
+            _de_nm = str(_de_flash.get("next_month", "") or "")
+            _de_nw = str(_de_flash.get("next_week", "") or "")
+            _de_ndt = str(_de_flash.get("next_date", "") or "")
+            _de_ph = str(_de_flash.get("submitted_at_ph", "") or get_philippine_datetime_str())
+            _de_sec = _de_flash.get("elapsed_sec")
+            _de_sync = str(_de_flash.get("sync_msg", "") or "")
+            _de_adv = bool(_de_flash.get("advanced_next", False))
+            _de_tbadge = f" • ⏱️ `{_de_sec}s`" if _de_sec is not None else ""
+            if _de_adv and _de_nm and _de_nw:
+                st.success(
+                    f"✅ **NA-SUBMIT NA!** Matagumpay na na-submit at na-encode sa Google Drive ang report ng **{_de_p}** para sa **{_de_m} {selected_year} ({_de_w})**!{_de_tbadge} "
+                    f"(🇵🇭 Submitted: `{_de_ph}` • {_de_sync})\n\n"
+                    f"⏭️ **Naka-abang na ngayon ang `{_de_nm} — {_de_nw}` (Sabado: `{_de_ndt}`)** — maaari ka nang mag-encode para sa susunod na linggo!"
+                )
+            else:
+                st.success(
+                    f"✅ **NA-SUBMIT NA!** Matagumpay na na-submit at na-encode sa Google Drive ang report ng **{_de_p}** para sa **{_de_m} {selected_year} ({_de_w})**!{_de_tbadge} "
+                    f"(🇵🇭 Submitted: `{_de_ph}` • {_de_sync})"
+                )
 
         db_all = load_weekly_monitoring_records()
 
@@ -19319,85 +19466,192 @@ def render_weekly_report_page():
         ed_dl_info = evaluate_reporting_deadline(v_month, v_week, int(selected_year), parish_name=v_parish)
         ed_locked = (not is_master) and bool(ed_dl_info["is_past_deadline"])
 
-        # Build Active & Inactive Members lists STRICTLY from the submitted report (cur_rec) — BLANK when unsubmitted!
+        # Auto-load ALL Active & Inactive Members of the parish (READ-ONLY from Census + Inactive Roster)
+        # so leaders simply click checkboxes for who is present in every area (zero changes to Google Drive member file).
         from visitor_attendance import TEMPLATE_2027_INACTIVE_ROSTER, normalize_ctg_ten_parish
         _ = (TEMPLATE_2027_INACTIVE_ROSTER, normalize_ctg_ten_parish)
         is_hk_weekly = (v_parish == "HONGKONG PARISH")
         active_adults_rows, active_youths_rows, active_kids_rows = [], [], []
         inactive_adults_rows, inactive_youths_rows, inactive_kids_rows = [], [], []
 
+        _auto_rosters = build_readonly_parish_attendance_rosters(v_parish)
+
+        _saved_act_adults_map = {}
+        _saved_act_youths_map = {}
+        _saved_act_kids_map = {}
+        _saved_inact_adults_map = {}
+        _saved_inact_youths_map = {}
+        _saved_inact_kids_map = {}
+
         if has_submitted_cur:
             for s_ad in (cur_rec.get("adults_records") or []):
                 if isinstance(s_ad, dict) and str(s_ad.get("name", "") or "").strip():
-                    active_adults_rows.append({
-                        "No.": len(active_adults_rows) + 1,
-                        "Full Name": str(s_ad.get("name", "")).strip(),
-                        "Category": "ADULT",
-                        "Mass": bool(int(s_ad.get("mass", 0) or 0) > 0),
-                        "Pampamilya": bool(int(s_ad.get("pampamilya", 0) or 0) > 0),
-                        "Online": bool(int(s_ad.get("online", 0) or 0) > 0),
-                        "Adal": bool(int(s_ad.get("adal", 0) or 0) > 0),
-                    })
+                    _saved_act_adults_map[str(s_ad.get("name", "")).strip().upper()] = s_ad
             if not is_hk_weekly:
                 for s_yt in (cur_rec.get("youths_records") or []):
                     if isinstance(s_yt, dict) and str(s_yt.get("name", "") or "").strip():
-                        active_youths_rows.append({
-                            "No.": len(active_youths_rows) + 1,
-                            "Full Name": str(s_yt.get("name", "")).strip(),
-                            "Mass": bool(int(s_yt.get("mass", 0) or 0) > 0),
-                            "Pampamilya": bool(int(s_yt.get("pampamilya", 0) or 0) > 0),
-                            "Online": bool(int(s_yt.get("online", 0) or 0) > 0),
-                            "Youth Fell.": bool(int(s_yt.get("youth", 0) or 0) > 0),
-                            "Adal": bool(int(s_yt.get("adal", 0) or 0) > 0),
-                        })
+                        _saved_act_youths_map[str(s_yt.get("name", "")).strip().upper()] = s_yt
                 for s_kd in (cur_rec.get("kids_records") or []):
                     if isinstance(s_kd, dict) and str(s_kd.get("name", "") or "").strip():
-                        active_kids_rows.append({
-                            "No.": len(active_kids_rows) + 1,
-                            "Full Name": str(s_kd.get("name", "")).strip(),
-                            "Kids Fell.": bool(int(s_kd.get("kids", 0) or 0) > 0),
-                        })
-
-            existing_inact_names_up = set()
+                        _saved_act_kids_map[str(s_kd.get("name", "")).strip().upper()] = s_kd
             for s_ina in (list(cur_rec.get("inactive_adults_records", []) or []) + [x for x in (cur_rec.get("inactive_raw_rows") or []) if isinstance(x, dict) and str(x.get("category", "ADULTS")).upper() == "ADULTS"]):
-                if isinstance(s_ina, dict):
-                    nm_new = str(s_ina.get("name", "") or "").strip()
-                    if nm_new and nm_new.upper() not in existing_inact_names_up:
-                        inactive_adults_rows.append({
-                            "No.": len(inactive_adults_rows) + 1,
-                            "Full Name": nm_new,
-                            "Category": "ADULT",
-                            "Mass": bool(int(s_ina.get("mass", 0) or 0) > 0),
-                            "Pampamilya": bool(int(s_ina.get("pampamilya", 0) or 0) > 0),
-                            "Online": bool(int(s_ina.get("online", 0) or 0) > 0),
-                            "Adal": bool(int(s_ina.get("adal", 0) or 0) > 0),
-                        })
-                        existing_inact_names_up.add(nm_new.upper())
+                if isinstance(s_ina, dict) and str(s_ina.get("name", "") or "").strip():
+                    _saved_inact_adults_map.setdefault(str(s_ina.get("name", "")).strip().upper(), s_ina)
             if not is_hk_weekly:
                 for s_iny in (list(cur_rec.get("inactive_youths_records", []) or []) + [x for x in (cur_rec.get("inactive_raw_rows") or []) if isinstance(x, dict) and str(x.get("category", "")).upper() == "YOUTHS"]):
-                    if isinstance(s_iny, dict):
-                        nm_new = str(s_iny.get("name", "") or "").strip()
-                        if nm_new and nm_new.upper() not in existing_inact_names_up:
-                            inactive_youths_rows.append({
-                                "No.": len(inactive_youths_rows) + 1,
-                                "Full Name": nm_new,
-                                "Mass": bool(int(s_iny.get("mass", 0) or 0) > 0),
-                                "Pampamilya": bool(int(s_iny.get("pampamilya", 0) or 0) > 0),
-                                "Online": bool(int(s_iny.get("online", 0) or 0) > 0),
-                                "Youth Fell.": bool(int(s_iny.get("youth", 0) or 0) > 0),
-                                "Adal": bool(int(s_iny.get("adal", 0) or 0) > 0),
-                            })
-                            existing_inact_names_up.add(nm_new.upper())
+                    if isinstance(s_iny, dict) and str(s_iny.get("name", "") or "").strip():
+                        _saved_inact_youths_map.setdefault(str(s_iny.get("name", "")).strip().upper(), s_iny)
                 for s_ink in (list(cur_rec.get("inactive_kids_records", []) or []) + [x for x in (cur_rec.get("inactive_raw_rows") or []) if isinstance(x, dict) and str(x.get("category", "")).upper() == "KIDS"]):
-                    if isinstance(s_ink, dict):
-                        nm_new = str(s_ink.get("name", "") or "").strip()
-                        if nm_new and nm_new.upper() not in existing_inact_names_up:
-                            inactive_kids_rows.append({
-                                "No.": len(inactive_kids_rows) + 1,
-                                "Full Name": nm_new,
-                                "Kids Fell.": bool(int(s_ink.get("kids", 0) or 0) > 0),
-                            })
-                            existing_inact_names_up.add(nm_new.upper())
+                    if isinstance(s_ink, dict) and str(s_ink.get("name", "") or "").strip():
+                        _saved_inact_kids_map.setdefault(str(s_ink.get("name", "")).strip().upper(), s_ink)
+
+        _seen_aa = set()
+        for r_item in _auto_rosters["active_adults"]:
+            nm_u = r_item["name"]
+            nm_k = nm_u.upper()
+            _seen_aa.add(nm_k)
+            sv = _saved_act_adults_map.get(nm_k, {})
+            active_adults_rows.append({
+                "No.": len(active_adults_rows) + 1,
+                "Full Name": nm_u,
+                "Category": r_item.get("category", "ADULT"),
+                "Mass": bool(int(sv.get("mass", 0) or 0) > 0),
+                "Pampamilya": bool(int(sv.get("pampamilya", 0) or 0) > 0),
+                "Online": bool(int(sv.get("online", 0) or 0) > 0),
+                "Adal": bool(int(sv.get("adal", 0) or 0) > 0),
+            })
+        for nm_k, sv in _saved_act_adults_map.items():
+            if nm_k not in _seen_aa:
+                active_adults_rows.append({
+                    "No.": len(active_adults_rows) + 1,
+                    "Full Name": str(sv.get("name", "")).strip(),
+                    "Category": "ADULT",
+                    "Mass": bool(int(sv.get("mass", 0) or 0) > 0),
+                    "Pampamilya": bool(int(sv.get("pampamilya", 0) or 0) > 0),
+                    "Online": bool(int(sv.get("online", 0) or 0) > 0),
+                    "Adal": bool(int(sv.get("adal", 0) or 0) > 0),
+                })
+
+        if not is_hk_weekly:
+            _seen_ay = set()
+            for r_item in _auto_rosters["active_youths"]:
+                nm_u = r_item["name"]
+                nm_k = nm_u.upper()
+                _seen_ay.add(nm_k)
+                sv = _saved_act_youths_map.get(nm_k, {})
+                active_youths_rows.append({
+                    "No.": len(active_youths_rows) + 1,
+                    "Full Name": nm_u,
+                    "Mass": bool(int(sv.get("mass", 0) or 0) > 0),
+                    "Pampamilya": bool(int(sv.get("pampamilya", 0) or 0) > 0),
+                    "Online": bool(int(sv.get("online", 0) or 0) > 0),
+                    "Youth Fell.": bool(int(sv.get("youth", 0) or 0) > 0),
+                    "Adal": bool(int(sv.get("adal", 0) or 0) > 0),
+                })
+            for nm_k, sv in _saved_act_youths_map.items():
+                if nm_k not in _seen_ay:
+                    active_youths_rows.append({
+                        "No.": len(active_youths_rows) + 1,
+                        "Full Name": str(sv.get("name", "")).strip(),
+                        "Mass": bool(int(sv.get("mass", 0) or 0) > 0),
+                        "Pampamilya": bool(int(sv.get("pampamilya", 0) or 0) > 0),
+                        "Online": bool(int(sv.get("online", 0) or 0) > 0),
+                        "Youth Fell.": bool(int(sv.get("youth", 0) or 0) > 0),
+                        "Adal": bool(int(sv.get("adal", 0) or 0) > 0),
+                    })
+
+            _seen_ak = set()
+            for r_item in _auto_rosters["active_kids"]:
+                nm_u = r_item["name"]
+                nm_k = nm_u.upper()
+                _seen_ak.add(nm_k)
+                sv = _saved_act_kids_map.get(nm_k, {})
+                active_kids_rows.append({
+                    "No.": len(active_kids_rows) + 1,
+                    "Full Name": nm_u,
+                    "Kids Fell.": bool(int(sv.get("kids", 0) or 0) > 0),
+                })
+            for nm_k, sv in _saved_act_kids_map.items():
+                if nm_k not in _seen_ak:
+                    active_kids_rows.append({
+                        "No.": len(active_kids_rows) + 1,
+                        "Full Name": str(sv.get("name", "")).strip(),
+                        "Kids Fell.": bool(int(sv.get("kids", 0) or 0) > 0),
+                    })
+
+        _seen_ia = set()
+        for r_item in _auto_rosters["inactive_adults"]:
+            nm_u = r_item["name"]
+            nm_k = nm_u.upper()
+            _seen_ia.add(nm_k)
+            sv = _saved_inact_adults_map.get(nm_k, {})
+            inactive_adults_rows.append({
+                "No.": len(inactive_adults_rows) + 1,
+                "Full Name": nm_u,
+                "Category": r_item.get("category", "ADULT"),
+                "Mass": bool(int(sv.get("mass", 0) or 0) > 0),
+                "Pampamilya": bool(int(sv.get("pampamilya", 0) or 0) > 0),
+                "Online": bool(int(sv.get("online", 0) or 0) > 0),
+                "Adal": bool(int(sv.get("adal", 0) or 0) > 0),
+            })
+        for nm_k, sv in _saved_inact_adults_map.items():
+            if nm_k not in _seen_ia:
+                inactive_adults_rows.append({
+                    "No.": len(inactive_adults_rows) + 1,
+                    "Full Name": str(sv.get("name", "")).strip(),
+                    "Category": "ADULT",
+                    "Mass": bool(int(sv.get("mass", 0) or 0) > 0),
+                    "Pampamilya": bool(int(sv.get("pampamilya", 0) or 0) > 0),
+                    "Online": bool(int(sv.get("online", 0) or 0) > 0),
+                    "Adal": bool(int(sv.get("adal", 0) or 0) > 0),
+                })
+
+        if not is_hk_weekly:
+            _seen_iy = set()
+            for r_item in _auto_rosters["inactive_youths"]:
+                nm_u = r_item["name"]
+                nm_k = nm_u.upper()
+                _seen_iy.add(nm_k)
+                sv = _saved_inact_youths_map.get(nm_k, {})
+                inactive_youths_rows.append({
+                    "No.": len(inactive_youths_rows) + 1,
+                    "Full Name": nm_u,
+                    "Mass": bool(int(sv.get("mass", 0) or 0) > 0),
+                    "Pampamilya": bool(int(sv.get("pampamilya", 0) or 0) > 0),
+                    "Online": bool(int(sv.get("online", 0) or 0) > 0),
+                    "Youth Fell.": bool(int(sv.get("youth", 0) or 0) > 0),
+                    "Adal": bool(int(sv.get("adal", 0) or 0) > 0),
+                })
+            for nm_k, sv in _saved_inact_youths_map.items():
+                if nm_k not in _seen_iy:
+                    inactive_youths_rows.append({
+                        "No.": len(inactive_youths_rows) + 1,
+                        "Full Name": str(sv.get("name", "")).strip(),
+                        "Mass": bool(int(sv.get("mass", 0) or 0) > 0),
+                        "Pampamilya": bool(int(sv.get("pampamilya", 0) or 0) > 0),
+                        "Online": bool(int(sv.get("online", 0) or 0) > 0),
+                        "Youth Fell.": bool(int(sv.get("youth", 0) or 0) > 0),
+                        "Adal": bool(int(sv.get("adal", 0) or 0) > 0),
+                    })
+
+            _seen_ik = set()
+            for r_item in _auto_rosters["inactive_kids"]:
+                nm_u = r_item["name"]
+                nm_k = nm_u.upper()
+                _seen_ik.add(nm_k)
+                sv = _saved_inact_kids_map.get(nm_k, {})
+                inactive_kids_rows.append({
+                    "No.": len(inactive_kids_rows) + 1,
+                    "Full Name": nm_u,
+                    "Kids Fell.": bool(int(sv.get("kids", 0) or 0) > 0),
+                })
+            for nm_k, sv in _saved_inact_kids_map.items():
+                if nm_k not in _seen_ik:
+                    inactive_kids_rows.append({
+                        "No.": len(inactive_kids_rows) + 1,
+                        "Full Name": str(sv.get("name", "")).strip(),
+                        "Kids Fell.": bool(int(sv.get("kids", 0) or 0) > 0),
+                    })
 
         total_active_chk_cnt = len(active_adults_rows) + len(active_youths_rows) + len(active_kids_rows)
         total_inactive_chk_cnt = len(inactive_adults_rows) + len(inactive_youths_rows) + len(inactive_kids_rows)
@@ -19449,8 +19703,8 @@ def render_weekly_report_page():
 
             edited_att_adults_df, edited_att_youths_df, edited_att_kids_df = None, None, None
             edited_inact_adults_df, edited_inact_youths_df, edited_inact_kids_df = None, None, None
-            with st.expander(f"☑️ Per-Member Attendance Checkboxes — ACTIVE MEMBERS ({v_parish} — {total_active_chk_cnt} Active sa Report)", expanded=False):
-                st.caption("Ipinapakita rito ang eksaktong **Active Members** (`ADULTS`, `YOUTHS`, `KID`) mula sa isinumiteng report para sa linggong ito (blanko kapag wala pang report). Maaari ding mag-type o mag-check dito.")
+            with st.expander(f"☑️ Active Members Attendance — I-click ang Present ({v_parish} — {total_active_chk_cnt} Active Members)", expanded=True):
+                st.caption("Awtomatikong nakalagay na rito ang lahat ng **Active Members** (`ADULTS`, `YOUTHS`, `KID`) ng parokya. **I-click lang ang checkbox** ng mga present sa bawat area (`Mass`, `Pampamilya`, `Online`, `Youth Fell.`, `Kids Fell.`, `Adal`).")
                 use_per_member_att = st.checkbox(
                     "🔄 Gamitin ang Checked Members sa ibaba para awtomatikong bilangin ang Attendance Totals",
                     value=bool(total_active_chk_cnt > 0),
@@ -19512,8 +19766,8 @@ def render_weekly_report_page():
                         key=f"pm_att_kids_{f_rev}"
                     )
 
-            with st.expander(f"🟡 Inactive Members Attendance ({v_parish} — {total_inactive_chk_cnt} Inactive sa Report, Auto-Sync sa Visitors Attendance)", expanded=False):
-                st.caption("Ipinapakita rito ang eksaktong **Inactive Members** (`ADULTS`, `YOUTHS`, `KIDS`) mula sa isinumiteng report para sa linggong ito (blanko kapag wala pang report).")
+            with st.expander(f"🟡 Inactive Members Attendance — I-click ang Present ({v_parish} — {total_inactive_chk_cnt} Inactive Members, Auto-Sync)", expanded=(total_inactive_chk_cnt > 0)):
+                st.caption("Awtomatikong nakalagay na rito ang lahat ng **Inactive Members** (`ADULTS`, `YOUTHS`, `KIDS`) ng parokya. **I-click lang ang checkbox** kung sino ang dumalo sa bawat area.")
                 st.markdown(f"**🧑 INACTIVE ADULTS / SENIORS ({len(inactive_adults_rows)})**")
                 edited_inact_adults_df = st.data_editor(
                     pd.DataFrame(seed_inact_adults),
@@ -19621,17 +19875,17 @@ def render_weekly_report_page():
             _cur_say_val = (
                 (len(active_adults_rows) + len(active_youths_rows))
                 or int(cur_rec.get("total_members_say", 0) or 0)
-            ) if has_submitted_cur else 0
+            )
             _cur_y_val = (
                 len(active_youths_rows)
                 if (active_adults_rows or active_youths_rows or active_kids_rows)
                 else int(cur_rec.get("total_members_y", 0) or 0)
-            ) if (has_submitted_cur and not is_hk_weekly) else 0
+            ) if not is_hk_weekly else 0
             _cur_k_val = (
                 len(active_kids_rows)
                 if (active_adults_rows or active_youths_rows or active_kids_rows)
                 else int(cur_rec.get("total_members_k", 0) or 0)
-            ) if (has_submitted_cur and not is_hk_weekly) else 0
+            ) if not is_hk_weekly else 0
 
             _ed_dev_mode = get_active_device_view_mode()
             if v_parish == "HONGKONG PARISH":
@@ -19803,7 +20057,24 @@ def render_weekly_report_page():
             except Exception:
                 pass
 
-            if st.form_submit_button("💾 I-type sa Parish Weekly Report Excel & I-update ang Lahat ng Tables", use_container_width=True, disabled=ed_locked):
+            _prev_ed_slot, _next_ed_slot = get_next_and_prev_month_week_2027(v_month, v_week, int(selected_year))
+            _next_ed_m, _next_ed_w = _next_ed_slot
+            _next_ed_dt = get_week_date_for_month_year(_next_ed_m, _next_ed_w, int(selected_year))
+            _sub_col1, _sub_col2 = st.columns([1.45, 1.0])
+            with _sub_col1:
+                _clicked_submit_next = st.form_submit_button(
+                    f"✅ Submit & Next Week ⏭️ ({_next_ed_m} — {_next_ed_w})",
+                    type="primary",
+                    use_container_width=True,
+                    disabled=ed_locked,
+                )
+            with _sub_col2:
+                _clicked_submit_stay = st.form_submit_button(
+                    "💾 Submit Lang (Save sa Linggong Ito)",
+                    use_container_width=True,
+                    disabled=ed_locked,
+                )
+            if _clicked_submit_next or _clicked_submit_stay:
                 if ed_locked:
                     mark_unsubmitted_parish_as_no_report_in_excel_and_db(v_parish, v_month, v_week, int(selected_year))
                     dispatch_app_notification_and_messenger_alert(
@@ -19815,7 +20086,14 @@ def render_weekly_report_page():
                     )
                     st.error(f"{t_ui('deadline_closed')} (Susunod na Sabado: {ed_dl_info['next_saturday_str']})")
                 else:
+                    _t_ed_start = time.time()
+                    _ed_status_box = st.status(
+                        f"⏳ Nagsu-submit at nag-e-encode sa Google Drive ({v_parish} — {v_month} {v_week})...",
+                        expanded=True,
+                    )
+                    _ed_prog = st.progress(15, text=f"⏳ Step 1/3: Kinokolekta ang checked attendance at report data ng {v_parish}...")
                     try:
+                        _ed_status_box.write(f"📋 Step 1/3: Binibilang ang Active, Inactive, at Visitors attendance para sa **{v_month} — {v_week}**...")
                         adults_recs_out, youths_recs_out, kids_recs_out = [], [], []
                         pm_ma, pm_pa, pm_oa, pm_ada = 0, 0, 0, 0
                         pm_my, pm_py, pm_oy, pm_yy, pm_ady = 0, 0, 0, 0, 0
@@ -19968,6 +20246,8 @@ def render_weekly_report_page():
                             "tema_misa": v_misa_topic, "misa_preacher": v_misa_pr,
                             "tema_pampamilya": v_pam_topic, "pampamilya_preacher": v_pam_pr,
                         }
+                        _ed_prog.progress(55, text=f"☁️ Step 2/3: Ini-encode sa Google Drive file ng {v_month} — {v_week} at Monthly Consolidation...")
+                        _ed_status_box.write(f"☁️ Step 2/3: Ini-encode ang records sa Google Drive file ng **{v_month} — {v_week}** at buong buwan...")
                         ok_s, sync_msg = save_weekly_monitoring_record(v_parish, v_month, v_week, v_date, updated_payload, drive_link=cur_rec.get("drive_link", ""))
                         try:
                             from visitor_attendance import VisitorAttendanceService
@@ -19986,14 +20266,48 @@ def render_weekly_report_page():
                             dispatch_app_notification_and_messenger_alert(
                                 sender_id=my_chat_identity,
                                 recipient_id="MASTER ADMIN",
-                                title=f"Weekly Report Updated ({v_parish})",
-                                details=f"Matagumpay na na-update ni {my_chat_identity} ang Weekly Report ng {v_parish} para sa {v_month} {selected_year} ({v_week}).",
+                                title=f"Weekly Report Submitted ({v_parish})",
+                                details=f"Matagumpay na na-submit ni {my_chat_identity} ang Weekly Report ng {v_parish} para sa {v_month} {selected_year} ({v_week}).",
                                 is_error=False
                             )
+                        _ed_elapsed = round(time.time() - _t_ed_start, 2)
+                        _ed_ph_now = get_philippine_datetime_str()
+                        if _clicked_submit_next:
+                            _ed_prog.progress(100, text=f"✅ Na-submit na! Inihahanda ang {_next_ed_m} — {_next_ed_w} ({_ed_elapsed}s)...")
+                            _ed_status_box.write(f"✅ Step 3/3: **Na-submit na!** Awtomatikong naka-abang na ang **{_next_ed_m} — {_next_ed_w}** (`{_next_ed_dt}`).")
+                            _ed_status_box.update(label=f"✅ Na-submit na ({v_parish} — {v_month} {v_week})! Lumilipat sa {_next_ed_m} — {_next_ed_w}...", state="complete", expanded=False)
+                            st.session_state["_next_mon_view_month"] = _next_ed_m
+                            st.session_state["_next_mon_view_week"] = _next_ed_w
+                            st.session_state["_next_editor_parish"] = v_parish
+                            st.session_state["_next_editor_month"] = _next_ed_m
+                            st.session_state["_next_editor_week"] = _next_ed_w
+                        else:
+                            _ed_prog.progress(100, text=f"✅ Na-submit na sa loob ng {_ed_elapsed}s!")
+                            _ed_status_box.write(f"✅ Step 3/3: **Na-submit na** ang report para sa **{v_month} — {v_week}**!")
+                            _ed_status_box.update(label=f"✅ Na-submit na ({v_parish} — {v_month} {v_week}) sa loob ng {_ed_elapsed}s!", state="complete", expanded=False)
+                        st.session_state["last_direct_encode_submitted"] = {
+                            "parish": v_parish,
+                            "month": v_month,
+                            "week": v_week,
+                            "next_month": _next_ed_m,
+                            "next_week": _next_ed_w,
+                            "next_date": _next_ed_dt,
+                            "submitted_at_ph": _ed_ph_now,
+                            "elapsed_sec": _ed_elapsed,
+                            "sync_msg": sync_msg,
+                            "advanced_next": bool(_clicked_submit_next),
+                        }
                         st.session_state["pwr_form_rev"] = st.session_state.get("pwr_form_rev", 0) + 1
-                        st.success(f"✅ Na-update na sa PARISH WEEKLY REPORT at Monitoring Tables para sa **{v_parish}** ({v_month} {selected_year} - {v_week})! ({sync_msg})")
+                        try:
+                            st.toast(f"✅ Na-submit na ang {v_parish} ({v_month} {v_week})!", icon="✅")
+                        except Exception:
+                            pass
                         st.rerun()
                     except Exception as ex_ed:
+                        try:
+                            _ed_status_box.update(label=f"❌ May error habang nagsu-submit ({v_parish})", state="error", expanded=True)
+                        except Exception:
+                            pass
                         dispatch_app_notification_and_messenger_alert(
                             sender_id=my_chat_identity,
                             recipient_id="MASTER ADMIN",
@@ -20002,6 +20316,31 @@ def render_weekly_report_page():
                             is_error=True
                         )
                         st.error(f"Nagkaroon ng error at na-report na kay Master Admin sa Ministry Messenger: {str(ex_ed)}")
+
+        if direct_encode_mode:
+            _p_nav_de, _n_nav_de = get_next_and_prev_month_week_2027(v_month, v_week, int(selected_year))
+            _pm_de, _pw_de = _p_nav_de
+            _nm_de, _nw_de = _n_nav_de
+            _ndt_de = get_week_date_for_month_year(_nm_de, _nw_de, int(selected_year))
+            _de_nc1, _de_nc2 = st.columns(2)
+            with _de_nc1:
+                if st.button(f"⏮️ Nakaraang Linggo ({_pm_de} — {_pw_de})", use_container_width=True, key="btn_de_prev_week_nav"):
+                    st.session_state["_next_mon_view_month"] = _pm_de
+                    st.session_state["_next_mon_view_week"] = _pw_de
+                    st.session_state["_next_editor_parish"] = v_parish
+                    st.session_state["_next_editor_month"] = _pm_de
+                    st.session_state["_next_editor_week"] = _pw_de
+                    st.session_state.pop("last_direct_encode_submitted", None)
+                    st.rerun()
+            with _de_nc2:
+                if st.button(f"⏭️ Next Week ({_nm_de} — {_nw_de} | {_ndt_de})", use_container_width=True, key="btn_de_next_week_nav"):
+                    st.session_state["_next_mon_view_month"] = _nm_de
+                    st.session_state["_next_mon_view_week"] = _nw_de
+                    st.session_state["_next_editor_parish"] = v_parish
+                    st.session_state["_next_editor_month"] = _nm_de
+                    st.session_state["_next_editor_week"] = _nw_de
+                    st.session_state.pop("last_direct_encode_submitted", None)
+                    st.rerun()
         return v_parish
 
 
@@ -20218,8 +20557,9 @@ def render_weekly_report_page():
             _pwr_desktop_tabs, _pwr_mobile_tabs, _pwr_dev_mode, key_prefix="pwr_master_sec"
         )
     else:
+        _is_direct_encode_parish_tab = is_direct_encode_only_parish(my_parish)
         _pwr_desktop_tabs = [
-            f"📤 Upload & Verification Editor ({my_parish})",
+            f"✏️ Direct Auto-Encode ({my_parish})" if _is_direct_encode_parish_tab else f"📤 Upload & Verification Editor ({my_parish})",
             f"⛪ Liturgical Officers & Preachers ({len(active_month_weeks)} Weeks)",
             "📝 Remarks (Mass / Adal / House Church / Visitors)",
             "📊 Parish Weekly Report Data (Attendance)",
@@ -20227,7 +20567,7 @@ def render_weekly_report_page():
             "🏅 Passing Ministry Areas (≥75% Passing)",
         ]
         _pwr_mobile_tabs = [
-            "📤 Upload & Verify",
+            "✏️ Direct Auto-Encode" if _is_direct_encode_parish_tab else "📤 Upload & Verify",
             "⛪ Liturgical Officers",
             "📝 Remarks",
             "📊 Attendance Data",
@@ -20514,7 +20854,14 @@ def render_weekly_report_page():
                                     st.cache_data.clear()
                                     st.success("✅ Na-update na ang Google Drive link sa listahan!")
                                     st.rerun()
-            if not is_master:
+            if not is_master and is_direct_encode_only_parish(my_parish):
+                st.info(
+                    f"✏️ **Direct Auto-Encode Mode ({my_parish}):** Hindi na kailangang mag-upload ng larawan o Excel file. "
+                    f"Direktang mag-type ng detalye, i-click ang present na **Active** at **Inactive Members**, at pindutin ang "
+                    f"**✅ Submit & Next Week ⏭️** upang ma-encode sa Google Drive at awtomatikong mag-abang sa susunod na linggo."
+                )
+                _render_verification_editor_panel(direct_encode_mode=True)
+            elif not is_master:
                 if _pwr_dev_mode == "Mobile Phone Preview":
                     col_up_left = st.container()
                     col_up_right = st.container()
@@ -20595,8 +20942,14 @@ def render_weekly_report_page():
                         up_ind = str(existing_up_rec.get("indoctrination", "0"))
                         extra_remarks: Any = ""
 
+                        auto_next_after_up = st.checkbox(
+                            "⏭️ Awtomatikong pumunta sa Next Week pagkatapos ma-submit",
+                            value=True,
+                            disabled=is_up_locked,
+                            key=f"chk_auto_next_up_{target_parish}_{sel_month}_{sel_week}",
+                        )
                         submit_up = st.form_submit_button(
-                            "🔒 Sarado ang Pasahan (Naka-ON ang Deadline Lock)" if is_up_locked else "🚀 I-upload sa Google Drive & I-type sa Parish Weekly Report",
+                            "🔒 Sarado ang Pasahan (Naka-ON ang Deadline Lock)" if is_up_locked else "🚀 Submit, Encode sa Google Drive & Next Week ⏭️",
                             type="primary",
                             use_container_width=True,
                             disabled=is_up_locked
@@ -20752,16 +21105,24 @@ def render_weekly_report_page():
                                             is_error=False
                                         )
 
-                                    st.session_state["_next_mon_view_month"] = sel_month
-                                    st.session_state["_next_mon_view_week"] = sel_week
+                                    _, (_auto_nm_up, _auto_nw_up) = get_next_and_prev_month_week_2027(sel_month, sel_week, int(selected_year))
+                                    _auto_ndt_up = get_week_date_for_month_year(_auto_nm_up, _auto_nw_up, int(selected_year))
+                                    _target_m_after = _auto_nm_up if auto_next_after_up else sel_month
+                                    _target_w_after = _auto_nw_up if auto_next_after_up else sel_week
+                                    st.session_state["_next_mon_view_month"] = _target_m_after
+                                    st.session_state["_next_mon_view_week"] = _target_w_after
                                     st.session_state["_next_editor_parish"] = target_parish
-                                    st.session_state["_next_editor_month"] = sel_month
-                                    st.session_state["_next_editor_week"] = sel_week
+                                    st.session_state["_next_editor_month"] = _target_m_after
+                                    st.session_state["_next_editor_week"] = _target_w_after
                                     st.session_state["pwr_form_rev"] = st.session_state.get("pwr_form_rev", 0) + 1
                                     st.session_state["last_extracted_pwr"] = {
                                         "parish": target_parish,
                                         "month": sel_month,
                                         "week": sel_week,
+                                        "next_month": _auto_nm_up,
+                                        "next_week": _auto_nw_up,
+                                        "next_date": _auto_ndt_up,
+                                        "advanced_next": bool(auto_next_after_up),
                                         "date": exact_date_clean,
                                         "elapsed_sec": total_elapsed,
                                         "data": extracted,
@@ -20811,9 +21172,14 @@ def render_weekly_report_page():
                         el_s = flash.get("elapsed_sec")
                         timer_badge = f" • ⏱️ **Na-upload sa loob ng `{el_s} seconds`**" if el_s is not None else ""
                         drive_folder_badge = f" • 📂 Na-save sa Google Drive Folder ng {flash.get('parish')}" if (flash.get("drive_link") or not flash.get("drive_msg")) else ""
+                        _adv_up_txt = (
+                            f"\n\n⏭️ **Naka-abang na ngayon ang `{flash.get('next_month')} — {flash.get('next_week')}` (Sabado: `{flash.get('next_date')}`)** para sa susunod na pag-submit!"
+                            if flash.get("advanced_next") and flash.get("next_week")
+                            else ""
+                        )
                         st.success(
-                            f"✅ Matagumpay na na-proseso ang Weekly Report ng **{flash.get('parish')}** para lamang sa **{flash.get('month')} {selected_year} ({flash.get('week')}, Petsa: `{flash.get('date')}`)**!{timer_badge} "
-                            f"(🇵🇭 Submitted: `{sub_ph_flash}`{drive_folder_badge} • {flash.get('sync_msg', '')})"
+                            f"✅ **NA-SUBMIT NA!** Matagumpay na na-proseso ang Weekly Report ng **{flash.get('parish')}** para sa **{flash.get('month')} {selected_year} ({flash.get('week')}, Petsa: `{flash.get('date')}`)**!{timer_badge} "
+                            f"(🇵🇭 Submitted: `{sub_ph_flash}`{drive_folder_badge} • {flash.get('sync_msg', '')}){_adv_up_txt}"
                         )
                         if not flash.get("drive_link") and flash.get("drive_msg"):
                             st.warning(f"⚠️ {flash.get('drive_msg')}")

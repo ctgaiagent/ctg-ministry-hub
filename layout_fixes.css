@@ -127,3 +127,66 @@ button[data-testid="baseButton-primary"]:hover,
     border-color: #93C5FD !important;
     color: #FFFFFF !important;
 }
+
+/* 7. Mobile Phone Users: Clean Icon Rendering, Single-Row Action Icons & Touch Targets */
+span[data-testid="stIconMaterial"],
+.material-symbols-rounded,
+.material-symbols-outlined {
+    font-family: "Material Symbols Rounded", "Material Symbols Outlined" !important;
+    font-style: normal !important;
+    font-weight: 400 !important;
+    line-height: 1 !important;
+    text-transform: none !important;
+    white-space: nowrap !important;
+    -webkit-font-feature-settings: "liga" !important;
+    font-feature-settings: "liga" !important;
+}
+
+@media (max-width: 768px) {
+    div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) [data-testid="stHorizontalBlock"] {
+        flex-wrap: nowrap !important;
+        align-items: stretch !important;
+        gap: 6px !important;
+    }
+    div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) [data-testid="column"] {
+        min-width: 0 !important;
+        flex: 1 1 0 !important;
+    }
+    div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) .stButton > button,
+    div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) [data-testid="stPopover"] > button {
+        min-height: 44px !important;
+        padding: 4px 6px !important;
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        gap: 4px !important;
+        white-space: nowrap !important;
+        overflow: hidden !important;
+        text-overflow: ellipsis !important;
+        font-size: 0.92rem !important;
+        line-height: 1.15 !important;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif !important;
+    }
+    section.main .stButton > button,
+    section.main [data-testid="stFormSubmitButton"] > button,
+    section.main [data-testid="stDownloadButton"] > button {
+        min-height: 44px !important;
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        gap: 6px !important;
+        line-height: 1.25 !important;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif !important;
+    }
+    section.main [data-testid="stExpander"] summary {
+        min-height: 44px !important;
+        display: flex !important;
+        align-items: center !important;
+        gap: 6px !important;
+        line-height: 1.3 !important;
+    }
+    section.main [data-testid="stExpander"] summary svg,
+    section.main button svg {
+        flex-shrink: 0 !important;
+    }
+}

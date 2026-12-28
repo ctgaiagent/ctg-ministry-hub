@@ -18,7 +18,7 @@ if [ ! -d ".git" ]; then
 fi
 
 BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "main")
-COMMIT_MSG="${1:-CTG Ministry Hub 2027 FINAL fix49 $(date '+%Y-%m-%d %H:%M')}"
+COMMIT_MSG="${1:-CTG Ministry Hub 2027 FINAL fix51 — Direct Auto-Encode, Auto Attendance, Next Week & Mobile Icons $(date '+%Y-%m-%d %H:%M')}"
 
 echo "🔍 [1/5] Checking Python syntax..."
 python3 -m py_compile app.py baptismal_app.py marriage_app.py ui_components.py visitor_attendance.py data_management.py security_access.py baptismal/ai_encoder.py baptismal/google_drive.py baptismal/historical_records.py baptismal/registration.py templates/baptismal_certificate.py event_calendar.py parish_crm_inbox_helpers.py camera_prompts.py core/safe_storage.py core/system_health.py
