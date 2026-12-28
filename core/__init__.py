@@ -24,3 +24,7 @@ from .memory_guard import (
     release_workbook_memory,
     trim_heavy_memory_caches_if_needed,
 )
+from .drive_storage_guard import (
+    prune_local_ephemeral_storage,
+    get_local_ephemeral_storage_mb,
+)

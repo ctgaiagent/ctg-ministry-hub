@@ -38,3 +38,5 @@ ctg_ministry_hub_*.zip
 *.zip
 .nicegui/
 nicegui_app/
+ctg_secure_backups/
+PWR_*.xlsx

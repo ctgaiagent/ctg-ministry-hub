@@ -1132,14 +1132,14 @@ TEMPLATE_2027_INACTIVE_ROSTER: Dict[str, Dict[str, List[str]]] = {
     },
     "Andabuen Parish": {
         "ADULTS": [
-            "Fausto B. Bautista Jr.", "Leomida A. Cerdan", "Sonny R. Antonio", "Flordiliza G Cervera",
+            "Fausto B. Bautista Jr.", "Leomida A. Cerdan", "Sonny R. Antonio", "Flordiliza G. Cervera",
             "Gevirlyn Labide Canlas", "Virgilio Labide Jr.", "Gesalyn Labide", "Arsenio Caasi",
             "Margarita Caasi", "Ana Pacli", "Gina C. Canta", "Angelito M. Laguisma",
             "Jennifer M. Laguisma", "Judimar S. Carolino", "Jovie Nillo", "Mean Joy Nillo",
             "Jesusas Andaya", "Domingo Orenia",
         ],
         "YOUTHS": [
-            "Ruth Anne T. Bautista", "Christian C. Caalin", "Shairly C. Caalin",
+            "Ruth Anne T. Bautista", "Christian C. Caalim", "Shairly C. Caalim",
             "Regie Jr. A. Cerdan", "Rejohn Paul A. Cerdan", "Jenny C. Antonio",
             "Angeline Labide", "Demir Canta", "Rafael G. Olarte", "Jeffrey Andaya",
             "John Reshlev Andaya", "Precious Joy Andaya",

@@ -58,6 +58,10 @@ from core.memory_guard import (
     release_workbook_memory as _ctg_release_wb,
     trim_heavy_memory_caches_if_needed as _ctg_trim_ram_if_needed,
 )
+from core.drive_storage_guard import (
+    prune_local_ephemeral_storage as _ctg_prune_local_storage,
+    get_local_ephemeral_storage_mb as _ctg_get_ephemeral_mb,
+)
 
 _PWR_CONCURRENT_THREAD_LOCK = threading.RLock()
 
@@ -1258,8 +1262,25 @@ DIOCESE_PARISH_MAP = {
     DIOCESE_2_KEY: DIOCESE_2_PARISHES,
 }
 
+ALL_MEMBER_CATEGORY_OPTIONS = [
+    "SENIOR CITIZEN",
+    "ADULT",
+    "YOUTH",
+    "KID",
+    "ACTIVE OFW",
+    "INACTIVE OFW",
+]
+
+HONGKONG_MEMBER_CATEGORY_OPTIONS = [
+    "ADULT",
+    "SENIOR CITIZEN",
+    "ACTIVE OFW",
+    "INACTIVE OFW",
+]
+
 ALL_PARISH_ACTIVE_STATUS_OPTIONS = [
     "ACTIVE",
+    "ACTIVE OFW",
     "ACTIVE IN LIPAY NORTE",
     "ACTIVE IN MALANAS",
     "ACTIVE IN POBLACION",
@@ -1271,11 +1292,45 @@ ALL_PARISH_ACTIVE_STATUS_OPTIONS = [
     "ACTIVE IN APAYAO",
     "ACTIVE IN HONG KONG",
     "INACTIVE",
+    "INACTIVE OFW",
     "NON-MEMBER",
     "ON GOING INDOC",
     "REMOVED (TANGGAL NA)",
     "DECEASED (PATAY NA)",
 ]
+
+
+def normalize_member_full_name_spelling(raw_name: str) -> str:
+    """Safely standardizes spacing, middle initial dots, suffixes (Jr./Sr.), and casing without altering legitimate names."""
+    s = str(raw_name or "").strip()
+    if not s or s.startswith("="):
+        return s
+    s = re.sub(r"\s+", " ", s)
+    if s.endswith(".") and not re.search(r"(?:\b(?:Jr|Sr|Ma|Rev|Msgr|Dr|Fr|Ptr)|\b[A-Za-z])\.$", s, re.I):
+        s = s[:-1].strip()
+    s = re.sub(r"\b([A-Za-z])\.([A-Za-z]{2,})", r"\1. \2", s)
+    if "," in s and not re.search(r",\s*(?:Jr|Sr|II|III|IV)\.?$", s, re.I):
+        parts = [p.strip() for p in s.split(",", 1)]
+        if len(parts) == 2 and parts[0] and parts[1]:
+            s = f"{parts[1]} {parts[0]}"
+    is_all_caps = (s == s.upper() and any(c.isalpha() for c in s))
+    out_toks = []
+    toks = s.split(" ")
+    for idx_t, t in enumerate(toks):
+        tl = t.lower()
+        if tl in ("jr", "jr."):
+            out_toks.append("Jr.")
+        elif tl in ("sr", "sr."):
+            out_toks.append("Sr.")
+        elif tl in ("ii", "iii", "iv", "v"):
+            out_toks.append(t.upper())
+        elif is_all_caps or (t.islower() and len(t) > 1 and tl not in ("de", "del", "dela", "la", "las", "los", "san", "sta")):
+            out_toks.append("-".join((p[0].upper() + p[1:].lower()) if p else p for p in t.split("-")))
+        elif len(t) == 1 and t.isalpha() and 0 < idx_t < len(toks) - 1:
+            out_toks.append(t.upper() + ".")
+        else:
+            out_toks.append(t)
+    return " ".join(out_toks).strip()
 
 ACTIVE_IN_PARISH_TARGET_MAP = {
     "LIPAY NORTE": "LIPAY NORTE PARISH",
@@ -2973,7 +3028,7 @@ def create_automatic_encrypted_excel_backup(excel_bytes: bytes, reason: str = "p
             [os.path.join(SECURE_BACKUP_DIR, fn) for fn in os.listdir(SECURE_BACKUP_DIR) if fn.endswith(".ctgenc")],
             key=lambda p: os.path.getmtime(p)
         )
-        while len(all_bks) > 5:
+        while len(all_bks) > 1:
             old_p = all_bks.pop(0)
             try:
                 os.remove(old_p)
@@ -5424,7 +5479,7 @@ def sync_excel_bytes_to_drive(excel_bytes: bytes, spreadsheet_url: str, local_ca
         except Exception:
             pass
     excel_bytes = _embed_encrypted_rt_into_excel_bytes(excel_bytes)
-    for local_f in [local_cache_path, "CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx"]:
+    for local_f in list(dict.fromkeys([p for p in (local_cache_path, "CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx") if p])):
         try:
             with open(local_f, "wb") as f:
                 f.write(excel_bytes)
@@ -6439,7 +6494,7 @@ def _check_and_pull_drive_excel_if_modified(spreadsheet_url: str, force_pull: bo
                 except Exception:
                     pass
                 st.session_state["last_census_excel_sync_ph"] = get_philippine_datetime_str()
-                for save_p in ["CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx", LOCAL_EXCEL_CACHE]:
+                for save_p in list(dict.fromkeys(["CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx", LOCAL_EXCEL_CACHE])):
                     try:
                         _ctg_atomic_write_bytes(save_p, content)
                     except Exception:
@@ -6463,7 +6518,7 @@ def _check_and_pull_drive_excel_if_modified(spreadsheet_url: str, force_pull: bo
                         _extract_and_restore_rt_from_excel_bytes(content_exp)
                         content_exp = _prefer_local_formula_intact_over_stripped_cloud(_refresh_journal_from_pulled_drive_workbook(content_exp))
                         st.session_state["last_census_excel_sync_ph"] = get_philippine_datetime_str()
-                        for save_p in ["CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx", LOCAL_EXCEL_CACHE]:
+                        for save_p in list(dict.fromkeys(["CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx", LOCAL_EXCEL_CACHE])):
                             try:
                                 with open(save_p, "wb") as f:
                                     f.write(content_exp)
@@ -6488,7 +6543,7 @@ def _check_and_pull_drive_excel_if_modified(spreadsheet_url: str, force_pull: bo
                     _extract_and_restore_rt_from_excel_bytes(res.content)
                     merged_cloud_b = _prefer_local_formula_intact_over_stripped_cloud(_refresh_journal_from_pulled_drive_workbook(res.content))
                     st.session_state["last_census_excel_sync_ph"] = get_philippine_datetime_str()
-                    for save_p in ["CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx", LOCAL_EXCEL_CACHE]:
+                    for save_p in list(dict.fromkeys(["CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx", LOCAL_EXCEL_CACHE])):
                         try:
                             with open(save_p, "wb") as f:
                                 f.write(merged_cloud_b)
@@ -6599,7 +6654,7 @@ def fetch_live_excel_bytes(spreadsheet_url: str, force_cloud: bool = False) -> t
 
     try:
         seed_wb_bytes = _build_seed_census_workbook_bytes()
-        for save_p in ["CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx", LOCAL_EXCEL_CACHE]:
+        for save_p in list(dict.fromkeys(["CTG_HEADS_FINAL_MASTER_DATABASE_For System.xlsx", LOCAL_EXCEL_CACHE])):
             try:
                 with open(save_p, "wb") as f:
                     f.write(seed_wb_bytes)
@@ -7609,13 +7664,14 @@ def _apply_single_member_edit_to_workbook(
     explicit_cat_val = str(payload.get("Category") or new_category or "").strip().upper()
     if explicit_cat_val == "KIDS":
         explicit_cat_val = "KID"
+    _is_explicit_ofw_cat = explicit_cat_val in ("ACTIVE OFW", "INACTIVE OFW")
     if explicit_cat_val:
         if parish_name == "HONGKONG PARISH" and explicit_cat_val in ("YOUTH", "KID", ""):
             explicit_cat_val = "ADULT"
         cur_cat_cell = ws.cell(row=target_row, column=cat_col).value
-        if not (isinstance(cur_cat_cell, str) and cur_cat_cell.startswith("=")):
+        if _is_explicit_ofw_cat or not (isinstance(cur_cat_cell, str) and cur_cat_cell.startswith("=")):
             ws.cell(row=target_row, column=cat_col).value = explicit_cat_val
-    elif computed_age:
+    elif bdate_in_payload is not None and computed_age:
         auto_cat = compute_category_from_age(computed_age)
         if parish_name == "HONGKONG PARISH" and auto_cat in ("YOUTH", "KID", ""):
             auto_cat = "ADULT"
@@ -7651,7 +7707,7 @@ def _apply_single_member_edit_to_workbook(
 
     if rem_to_set is not None:
         ws.cell(row=target_row, column=rem_col).value = rem_to_set
-    _ensure_row_formulas_intact(ws, target_row, is_master_sheet=False)
+    _ensure_row_formulas_intact(ws, target_row, is_master_sheet=False, preserve_explicit_category=_is_explicit_ofw_cat)
 
     if (is_deceased_edit or is_removed_edit) and "REMOVED & DECEASED MEMBERS" in wb.sheetnames and not str(wb["REMOVED & DECEASED MEMBERS"].cell(row=5, column=1).value or "").startswith("="):
         try:
@@ -7705,11 +7761,24 @@ def _apply_single_member_edit_to_workbook(
         if "Day Off" in payload:
             ws.cell(row=target_row, column=headers.get("Day Off") or 19).value = str(payload["Day Off"]).strip()
 
-    # 5. Synchronize HEAD OF FAMILY MASTER & sibling rows when Head of Family or Household info is edited
+    # 5. ISOLATED SURGICAL SYNC: Only touch HEAD OF FAMILY MASTER / sibling rows when a household field or Head of Family name was explicitly edited!
     rel_now = str(ws.cell(row=target_row, column=rel_col).value or "").strip().upper()
     no_now = str(ws.cell(row=target_row, column=no_col).value or "").strip()
     is_hof_row = (rel_now == "HEAD OF FAMILY" or no_now == "1")
-    new_hof_name = str(payload.get("Head of Family") or (ws.cell(row=target_row, column=fn_col).value if is_hof_row else "") or "").strip()
+    _changed_keys = set(payload.get("_changed_fields") or [])
+    _is_diff_mode = bool(_changed_keys)
+
+    _hof_name_edited = (
+        ("Head of Family" in _changed_keys)
+        or (is_hof_row and "Full Name" in _changed_keys)
+        or (not _is_diff_mode and (bool(str(payload.get("Head of Family", "") or "").strip()) or (is_hof_row and bool(str(payload.get("Full Name", "") or "").strip()))))
+    )
+    new_hof_name = ""
+    if _hof_name_edited:
+        if is_hof_row and payload.get("Full Name") and ("Full Name" in _changed_keys or not payload.get("Head of Family")):
+            new_hof_name = str(payload["Full Name"]).strip()
+        else:
+            new_hof_name = str(payload.get("Head of Family") or "").strip()
 
     if family_id.strip() and new_hof_name and parish_name != "HONGKONG PARISH":
         for r_i in range(5, (ws.max_row or 0) + 1):
@@ -7718,33 +7787,42 @@ def _apply_single_member_edit_to_workbook(
                 if not (isinstance(c_v, str) and c_v.startswith("=")):
                     ws.cell(r_i, hof_col).value = new_hof_name
 
-    if "HEAD OF FAMILY MASTER" in wb.sheetnames and family_id.strip():
+    _household_keys_touched = _hof_name_edited or any(
+        k in payload and (not _is_diff_mode or k in _changed_keys)
+        for k in (
+            "Area/Zone", "Cell Group", "Barangay", "City/Municipality",
+            "Province / Area", "ZIP Code", "Emergency Contact Name",
+            "Emergency Relationship", "Emergency Contact Number",
+        )
+    ) or (is_hof_row and any(k in payload and (not _is_diff_mode or k in _changed_keys) for k in ("Contact No.", "Current Address (If living separately)")))
+
+    if _household_keys_touched and "HEAD OF FAMILY MASTER" in wb.sheetnames and family_id.strip():
         ws_m = wb["HEAD OF FAMILY MASTER"]
         for r_m in range(4, (ws_m.max_row or 0) + 1):
             if str(ws_m.cell(r_m, 1).value or "").strip().upper() == family_id.strip().upper():
                 if new_hof_name:
                     ws_m.cell(r_m, 5).value = new_hof_name
-                if is_hof_row and "Contact No." in payload and str(payload["Contact No."]).strip():
+                if is_hof_row and "Contact No." in payload and (not _is_diff_mode or "Contact No." in _changed_keys) and str(payload["Contact No."]).strip():
                     ws_m.cell(r_m, 6).value = str(payload["Contact No."]).strip()
-                if "Area/Zone" in payload and str(payload["Area/Zone"]).strip():
+                if "Area/Zone" in payload and (not _is_diff_mode or "Area/Zone" in _changed_keys) and str(payload["Area/Zone"]).strip():
                     ws_m.cell(r_m, 3).value = str(payload["Area/Zone"]).strip()
-                if "Cell Group" in payload:
+                if "Cell Group" in payload and (not _is_diff_mode or "Cell Group" in _changed_keys) and (str(payload["Cell Group"]).strip() or _is_diff_mode):
                     ws_m.cell(r_m, 4).value = str(payload["Cell Group"]).strip()
-                if "Barangay" in payload and str(payload["Barangay"]).strip():
+                if "Barangay" in payload and (not _is_diff_mode or "Barangay" in _changed_keys) and str(payload["Barangay"]).strip():
                     ws_m.cell(r_m, 8).value = str(payload["Barangay"]).strip()
-                if "City/Municipality" in payload and str(payload["City/Municipality"]).strip():
+                if "City/Municipality" in payload and (not _is_diff_mode or "City/Municipality" in _changed_keys) and str(payload["City/Municipality"]).strip():
                     ws_m.cell(r_m, 9).value = str(payload["City/Municipality"]).strip()
-                if "Province / Area" in payload and str(payload["Province / Area"]).strip():
+                if "Province / Area" in payload and (not _is_diff_mode or "Province / Area" in _changed_keys) and str(payload["Province / Area"]).strip():
                     ws_m.cell(r_m, 10).value = str(payload["Province / Area"]).strip()
-                if "ZIP Code" in payload and str(payload["ZIP Code"]).strip():
+                if "ZIP Code" in payload and (not _is_diff_mode or "ZIP Code" in _changed_keys) and str(payload["ZIP Code"]).strip():
                     ws_m.cell(r_m, 11).value = str(payload["ZIP Code"]).strip()
-                if "Emergency Contact Name" in payload:
+                if "Emergency Contact Name" in payload and (not _is_diff_mode or "Emergency Contact Name" in _changed_keys) and (str(payload["Emergency Contact Name"]).strip() or _is_diff_mode):
                     ws_m.cell(r_m, 12).value = str(payload["Emergency Contact Name"]).strip()
-                if "Emergency Relationship" in payload:
+                if "Emergency Relationship" in payload and (not _is_diff_mode or "Emergency Relationship" in _changed_keys) and (str(payload["Emergency Relationship"]).strip() or _is_diff_mode):
                     ws_m.cell(r_m, 13).value = str(payload["Emergency Relationship"]).strip()
-                if "Emergency Contact Number" in payload:
+                if "Emergency Contact Number" in payload and (not _is_diff_mode or "Emergency Contact Number" in _changed_keys) and (str(payload["Emergency Contact Number"]).strip() or _is_diff_mode):
                     ws_m.cell(r_m, 14).value = str(payload["Emergency Contact Number"]).strip()
-                if is_hof_row and "Current Address (If living separately)" in payload and str(payload["Current Address (If living separately)"]).strip():
+                if is_hof_row and "Current Address (If living separately)" in payload and (not _is_diff_mode or "Current Address (If living separately)" in _changed_keys) and str(payload["Current Address (If living separately)"]).strip():
                     addr_s = str(payload["Current Address (If living separately)"]).strip()
                     ws_m.cell(r_m, 35).value = addr_s
                     ws_m.cell(r_m, 36).value = addr_s
@@ -7783,67 +7861,62 @@ def batch_update_members_in_excel_and_sync(
         return False, "Hindi mabasa ang Master Excel file."
 
     try:
-        wb = openpyxl.load_workbook(io.BytesIO(excel_bytes))
-        applied_count = 0
-        for row_d in edited_rows:
-            p_val = str(row_d.get("Parish", "")).strip()
-            fid_val = str(row_d.get("Family ID", row_d.get("Member / Record ID", ""))).strip()
-            orig_name = str(row_d.get("_orig_full_name") or row_d.get("Full Name", "")).strip()
-            if not p_val or not orig_name:
-                continue
-            ok_one, _ = _apply_single_member_edit_to_workbook(
-                wb=wb,
-                parish_name=p_val,
-                family_id=fid_val,
-                full_name=orig_name,
-                new_status=str(row_d.get("Status", "")).strip(),
-                new_category=str(row_d.get("Category", "")).strip(),
-                new_remarks=str(row_d.get("Remarks", "")).strip(),
-                full_edit_payload={
-                    "Full Name": str(row_d.get("Full Name", orig_name)).strip(),
-                    "Head of Family": str(row_d.get("Head of Family", "")).strip(),
-                    "No.": str(row_d.get("No.", "1")).strip(),
-                    "Relationship": str(row_d.get("Relationship", "")).strip(),
-                    "Sex": str(row_d.get("Sex", "")).strip(),
-                    "Birthdate": str(row_d.get("Birthdate", "")).strip(),
-                    "Age": str(row_d.get("Age", "")).strip(),
-                    "Category": str(row_d.get("Category", "")).strip(),
-                    "Civil Status": str(row_d.get("Civil Status", "")).strip(),
-                    "Student/Working": str(row_d.get("Student/Working", row_d.get("Employment / Work", ""))).strip(),
-                    "Contact No.": str(row_d.get("Contact No.", "")).strip(),
-                    "Church Member": str(row_d.get("Church Member", row_d.get("Church Member Status", ""))).strip(),
-                    "Status": str(row_d.get("Status", "")).strip(),
-                    "Baptized": str(row_d.get("Baptized", "")).strip(),
-                    "Baptism Date": str(row_d.get("Baptism Date", "")).strip(),
-                    "Current Address (If living separately)": str(row_d.get("Current Address (If living separately)", row_d.get("Address (HK or Philippines)", ""))).strip(),
-                    "Work Type": str(row_d.get("Work Type", "")).strip(),
-                    "Day Off": str(row_d.get("Day Off", "")).strip(),
-                    "Remarks": str(row_d.get("Remarks", "")).strip(),
-                    "Area/Zone": str(row_d.get("Area/Zone", "")).strip(),
-                    "Cell Group": str(row_d.get("Cell Group", "")).strip(),
-                    "Barangay": str(row_d.get("Barangay", "")).strip(),
-                    "City/Municipality": str(row_d.get("City/Municipality", "")).strip(),
-                    "Province / Area": str(row_d.get("Province / Area", "")).strip(),
-                    "ZIP Code": str(row_d.get("ZIP Code", "")).strip(),
-                    "Emergency Contact Name": str(row_d.get("Emergency Contact Name", "")).strip(),
-                    "Emergency Relationship": str(row_d.get("Emergency Relationship", "")).strip(),
-                    "Emergency Contact Number": str(row_d.get("Emergency Contact Number", "")).strip(),
-                }
-            )
-            if ok_one:
-                applied_count += 1
+        with _CTG_CENSUS_LOAD_LOCK:
+            wb = openpyxl.load_workbook(io.BytesIO(excel_bytes))
+            applied_count = 0
+            for row_d in edited_rows:
+                p_val = str(row_d.get("Parish", "")).strip()
+                fid_val = str(row_d.get("Family ID", row_d.get("Member / Record ID", ""))).strip()
+                orig_name = str(row_d.get("_orig_full_name") or row_d.get("Full Name", "")).strip()
+                if not p_val or not orig_name:
+                    continue
+                changed_fields = set(row_d.get("_changed_fields") or [])
+                if changed_fields:
+                    diff_payload: Any = {"_changed_fields": list(changed_fields)}
+                    if "No." in row_d:
+                        diff_payload["No."] = str(row_d.get("No.", "")).strip()
+                    for cf in changed_fields:
+                        val_cf = str(row_d.get(cf, "")).strip()
+                        if cf == "Full Name" and val_cf:
+                            val_cf = normalize_member_full_name_spelling(val_cf)
+                        diff_payload[cf] = val_cf
+                    ok_one, _ = _apply_single_member_edit_to_workbook(
+                        wb=wb,
+                        parish_name=p_val,
+                        family_id=fid_val,
+                        full_name=orig_name,
+                        new_status=diff_payload.get("Status"),
+                        new_category=diff_payload.get("Category"),
+                        new_remarks=diff_payload.get("Remarks"),
+                        full_edit_payload=diff_payload,
+                    )
+                else:
+                    ok_one, _ = _apply_single_member_edit_to_workbook(
+                        wb=wb,
+                        parish_name=p_val,
+                        family_id=fid_val,
+                        full_name=orig_name,
+                        new_status=str(row_d.get("Status", "")).strip() or None,
+                        new_category=str(row_d.get("Category", "")).strip() or None,
+                        new_remarks=str(row_d.get("Remarks", "")).strip() if "Remarks" in row_d else None,
+                        full_edit_payload={k: str(v).strip() for k, v in row_d.items() if not str(k).startswith("_")},
+                    )
+                if ok_one:
+                    applied_count += 1
 
-        if applied_count == 0:
-            wb.close()
-            return False, "Walang nahanap na katugmang rekord sa Excel upang i-update."
+            if applied_count == 0:
+                _ctg_release_wb(wb)
+                return False, "Walang nahanap na katugmang rekord sa Excel upang i-update."
 
-        out_buf = io.BytesIO()
-        wb.save(out_buf)
-        wb.close()
-        ok_sync, sync_msg = sync_excel_bytes_to_drive(out_buf.getvalue(), spreadsheet_url)
-        _clear_global_parish_members_memo(); st.session_state.pop("_fast_census_df_memo", None)
-        st.cache_data.clear()
-        return ok_sync, f"Matagumpay na na-update sa App at na-sync sa Google Drive Excel ang {applied_count} miyembro! ({sync_msg})"
+            out_buf = io.BytesIO()
+            wb.save(out_buf)
+            _ctg_release_wb(wb)
+            ok_sync, sync_msg = sync_excel_bytes_to_drive(out_buf.getvalue(), spreadsheet_url)
+            if ok_sync:
+                _ctg_prune_local_storage(keep_backups=1, keep_weekly_cache=2, keep_generated=3)
+            _clear_global_parish_members_memo(); st.session_state.pop("_fast_census_df_memo", None)
+            st.cache_data.clear()
+            return ok_sync, f"Matagumpay na na-update nang ligtas (walang naapektuhang ibang rekord) ang {applied_count} miyembro! ({sync_msg})"
     except Exception as e:
         return False, f"Error sa pag-update ng Excel: {str(e)}"
 
@@ -7871,27 +7944,30 @@ def update_member_in_excel_and_sync(
     if not excel_bytes:
         return False, "Updating database, please try again in a few minutes (Hindi mabasa ang Excel file)."
     try:
-        wb = openpyxl.load_workbook(io.BytesIO(excel_bytes))
-        ok_apply, apply_msg = _apply_single_member_edit_to_workbook(
-            wb=wb,
-            parish_name=parish_name,
-            family_id=family_id,
-            full_name=full_name,
-            new_status=new_status,
-            new_category=new_category,
-            new_remarks=new_remarks,
-            full_edit_payload=full_edit_payload,
-        )
-        if not ok_apply:
-            wb.close()
-            return False, apply_msg
-        out_buf = io.BytesIO()
-        wb.save(out_buf)
-        wb.close()
-        ok, sync_msg = sync_excel_bytes_to_drive(out_buf.getvalue(), spreadsheet_url)
-        _clear_global_parish_members_memo(); st.session_state.pop("_fast_census_df_memo", None)
-        st.cache_data.clear()
-        return ok, f"{apply_msg} — {sync_msg}"
+        with _CTG_CENSUS_LOAD_LOCK:
+            wb = openpyxl.load_workbook(io.BytesIO(excel_bytes))
+            ok_apply, apply_msg = _apply_single_member_edit_to_workbook(
+                wb=wb,
+                parish_name=parish_name,
+                family_id=family_id,
+                full_name=full_name,
+                new_status=new_status,
+                new_category=new_category,
+                new_remarks=new_remarks,
+                full_edit_payload=full_edit_payload,
+            )
+            if not ok_apply:
+                _ctg_release_wb(wb)
+                return False, apply_msg
+            out_buf = io.BytesIO()
+            wb.save(out_buf)
+            _ctg_release_wb(wb)
+            ok, sync_msg = sync_excel_bytes_to_drive(out_buf.getvalue(), spreadsheet_url)
+            if ok:
+                _ctg_prune_local_storage(keep_backups=1, keep_weekly_cache=2, keep_generated=3)
+            _clear_global_parish_members_memo(); st.session_state.pop("_fast_census_df_memo", None)
+            st.cache_data.clear()
+            return ok, f"{apply_msg} — {sync_msg}"
     except Exception as e:
         return False, f"Updating database, please try again in a few minutes ({str(e)})"
 
@@ -7933,7 +8009,7 @@ def _translate_excel_formula_row(tpl_formula: str, col_idx: int, from_row: int, 
         pass
     return re.sub(rf"(?<=[A-Z\$]){from_row}\b", str(to_row), tpl_formula)
 
-def _ensure_row_formulas_intact(ws, row_idx: int, is_master_sheet: bool = False):
+def _ensure_row_formulas_intact(ws, row_idx: int, is_master_sheet: bool = False, preserve_explicit_category: bool = False):
     """Ensures that all protected Excel formula columns on row_idx contain their intact row-translated formulas
     (copying & translating row numbers from a clean template row or canonical 2027 formula definition)."""
     try:
@@ -7979,8 +8055,12 @@ def _ensure_row_formulas_intact(ws, row_idx: int, is_master_sheet: bool = False)
                     break
             if tpl_row is not None:
                 for c_f in sorted(PARISH_PROTECTED_FORMULA_COLS):
+                    if c_f == 9 and preserve_explicit_category:
+                        continue
                     if c_f <= max(21, ws.max_column or 0):
                         cur_v = ws.cell(row=row_idx, column=c_f).value
+                        if c_f == 9 and isinstance(cur_v, str) and "OFW" in cur_v.upper():
+                            continue
                         if not (isinstance(cur_v, str) and cur_v.strip().startswith("=")):
                             tpl_v = ws.cell(row=tpl_row, column=c_f).value
                             if isinstance(tpl_v, str) and tpl_v.strip().startswith("="):
@@ -7995,7 +8075,11 @@ def _ensure_row_formulas_intact(ws, row_idx: int, is_master_sheet: bool = False)
                     21: f"=IF(D{r}=\"\",\"\",IF(OR(UPPER(TRIM(M{r}))=\"Y\",UPPER(TRIM(M{r}))=\"YES\"),\"Y\",IF(OR(UPPER(TRIM(M{r}))=\"N\",UPPER(TRIM(M{r}))=\"NO\"),\"N\",\"?\")))",
                 }
                 for c_f, f_str in canonical_parish_formulas.items():
+                    if c_f == 9 and preserve_explicit_category:
+                        continue
                     cur_v = ws.cell(row=row_idx, column=c_f).value
+                    if c_f == 9 and isinstance(cur_v, str) and "OFW" in cur_v.upper():
+                        continue
                     if not (isinstance(cur_v, str) and cur_v.strip().startswith("=")):
                         ws.cell(row=row_idx, column=c_f).value = f_str
     except Exception:
@@ -9669,6 +9753,10 @@ def classify_member_status(status_val, church_member_val, remarks_val: str = "",
 
 def classify_category(cat_val):
     c_up = str(cat_val).upper().strip()
+    if "INACTIVE" in c_up and "OFW" in c_up:
+        return "Inactive OFW"
+    if "OFW" in c_up:
+        return "Active OFW"
     if "SENIOR" in c_up:
         return "Seniors"
     if "ADULT" in c_up:
@@ -9680,7 +9768,7 @@ def classify_category(cat_val):
     return "No category"
 
 def build_status_summary_and_lists(df):
-    categories = ["Seniors", "Adults", "Youth", "Kid", "No category"]
+    categories = ["Seniors", "Adults", "Youth", "Kid", "Active OFW", "Inactive OFW", "No category"]
     counts = {
         "ACTIVE": {c: 0 for c in categories},
         "ACTIVE IN OTHER PARISH": {c: 0 for c in categories},
@@ -9709,10 +9797,11 @@ def build_status_summary_and_lists(df):
 
     def make_summary_row(label, grp_key):
         c = counts[grp_key]
-        s, a, y, k, nc = c["Seniors"], c["Adults"], c["Youth"], c["Kid"], c["No category"]
-        say = s + a + y + nc
+        s, a, y, k = c["Seniors"], c["Adults"], c["Youth"], c["Kid"]
+        a_ofw, i_ofw, nc = c["Active OFW"], c["Inactive OFW"], c["No category"]
+        say = s + a + y + a_ofw + i_ofw + nc
         tot = say + k
-        return [label, s, a, y, say, k, nc, tot]
+        return [label, s, a, y, a_ofw, i_ofw, say, k, nc, tot]
 
     r_act = make_summary_row("Active members (Local Parish)", "ACTIVE")
     r_oth_p = make_summary_row("Active in Other Parish (Excluded from Local Attendance)", "ACTIVE IN OTHER PARISH")
@@ -9729,8 +9818,10 @@ def build_status_summary_and_lists(df):
         sum(x[5] for x in all_r),
         sum(x[6] for x in all_r),
         sum(x[7] for x in all_r),
+        sum(x[8] for x in all_r),
+        sum(x[9] for x in all_r),
     ]
-    summary_cols = ["Status", "Seniors", "Adults", "Youth", "Seniors + Adults + Youth", "Kid", "No category", "Total persons"]
+    summary_cols = ["Status", "Seniors", "Adults", "Youth", "Active OFW", "Inactive OFW", "Seniors + Adults + Youth", "Kid", "No category", "Total persons"]
     summary_df = pd.DataFrame([r_act, r_oth_p, r_inact, r_non, r_oth, tot_row], columns=summary_cols)
     mini_cols = ["Full name", "Family ID", "Category", "Status", "Church member"]
     df_act_list = pd.DataFrame(active_rows, columns=mini_cols) if active_rows else pd.DataFrame(columns=mini_cols)
@@ -9759,7 +9850,7 @@ def build_age_category_tables(df):
         }
         if c_grp == "Seniors":
             seniors_rows.append(item)
-        elif c_grp in ("Adults", "No category"):
+        elif c_grp in ("Adults", "Active OFW", "Inactive OFW", "No category"):
             adults_rows.append(item)
         elif c_grp == "Youth":
             youth_rows.append(item)
@@ -9789,7 +9880,7 @@ def get_parish_member_denominators(parish_name: str) -> dict:
                     c_g = classify_category(r.get("Category", ""))
                     if parish_name == "HONGKONG PARISH" and c_g in ("Youth", "Kid", "No category"):
                         c_g = "Adults"
-                    if c_g in ("Seniors", "Adults", "Youth", "No category"):
+                    if c_g in ("Seniors", "Adults", "Youth", "Active OFW", "No category"):
                         act_say += 1
                     if c_g == "Youth":
                         act_y += 1
@@ -10368,6 +10459,9 @@ else:
     st.session_state.user_role = "Parish Leader"
     st.session_state.assigned_parish = st.session_state.get("login_parish", st.session_state.get("assigned_parish", PARISH_ORDER[0]))
 
+if not getattr(sys, "_ctg_startup_ephemeral_pruned", False):
+    _ctg_prune_local_storage(keep_backups=1, keep_weekly_cache=2, keep_generated=3)
+    sys._ctg_startup_ephemeral_pruned = True
 _ctg_trim_ram_if_needed([_HDD_ZIP_BYTES_MEMO, _EXCEL_JOURNAL_MERGE_MEMO, _PWR_CONSOLIDATION_MEMO], rss_threshold_mb=480.0)
 try:
     _raw_master_members_df, excel_filename = load_complete_parish_members(ACTIVE_SPREADSHEET_URL)
@@ -13266,6 +13360,8 @@ def save_weekly_monitoring_record(parish: str, month: str, week_num: str, report
         pass
     with _acquire_pwr_concurrent_sync_lock():
         ok_m_file, msg_m_file = update_master_pwr_excel_file(parish, month, week_num, report_date, db[key])
+        if ok_m_file:
+            _ctg_prune_local_storage(keep_backups=1, keep_weekly_cache=2, keep_generated=3)
         gc.collect()
     combined_msg = f"{msg_m_file} | {cons_msg}" if cons_msg else msg_m_file
     return ok_m_file, combined_msg
@@ -19255,9 +19351,13 @@ def build_readonly_parish_attendance_rosters(parish_name: str) -> dict:
                     if nm_key in seen_active:
                         continue
                     seen_active.add(nm_key)
-                    if is_hk or cat_g in ("Seniors", "Adults", "No category"):
-                        cat_lbl = "SENIOR" if cat_g == "Seniors" else "ADULT"
+                    if is_hk or cat_g in ("Seniors", "Adults", "Active OFW", "No category"):
+                        cat_lbl = "ACTIVE OFW" if cat_g == "Active OFW" else ("SENIOR" if cat_g == "Seniors" else "ADULT")
                         active_adults.append({"name": full_nm, "category": cat_lbl})
+                    elif cat_g == "Inactive OFW":
+                        if nm_key not in seen_inactive:
+                            seen_inactive.add(nm_key)
+                            inactive_adults.append({"name": full_nm, "category": "INACTIVE OFW"})
                     elif cat_g == "Youth":
                         active_youths.append({"name": full_nm, "category": "YOUTH"})
                     elif cat_g == "Kid":
@@ -19266,8 +19366,8 @@ def build_readonly_parish_attendance_rosters(parish_name: str) -> dict:
                     if nm_key in seen_inactive or nm_key in seen_active:
                         continue
                     seen_inactive.add(nm_key)
-                    if is_hk or cat_g in ("Seniors", "Adults", "No category"):
-                        cat_lbl = "SENIOR" if cat_g == "Seniors" else "ADULT"
+                    if is_hk or cat_g in ("Seniors", "Adults", "Active OFW", "Inactive OFW", "No category"):
+                        cat_lbl = "INACTIVE OFW" if cat_g == "Inactive OFW" else ("ACTIVE OFW" if cat_g == "Active OFW" else ("SENIOR" if cat_g == "Seniors" else "ADULT"))
                         inactive_adults.append({"name": full_nm, "category": cat_lbl})
                     elif cat_g == "Youth":
                         inactive_youths.append({"name": full_nm, "category": "YOUTH"})
@@ -24951,6 +25051,11 @@ def render_parish_directory_and_census_view(page_heading: str, page_subtitle: st
                 hide_index=True,
                 disabled=["Parish", "Family ID"],
                 column_config={
+                    "Category": st.column_config.SelectboxColumn(
+                        "Category",
+                        options=HONGKONG_MEMBER_CATEGORY_OPTIONS if is_hk_census_view else ALL_MEMBER_CATEGORY_OPTIONS,
+                        width="medium"
+                    ),
                     "Status": st.column_config.SelectboxColumn(
                         "Status",
                         options=ALL_PARISH_ACTIVE_STATUS_OPTIONS,
@@ -24965,10 +25070,20 @@ def render_parish_directory_and_census_view(page_heading: str, page_subtitle: st
                     for idx_r in range(len(df_for_live_edit)):
                         orig_r = df_for_live_edit.iloc[idx_r]
                         new_r = edited_census_table.iloc[idx_r]
-                        row_changed = any(str(orig_r[c]).strip() != str(new_r[c]).strip() for c in avail_edit_cols)
-                        if row_changed:
-                            d_item = {c: str(new_r[c]).strip() for c in avail_edit_cols}
-                            d_item["_orig_full_name"] = str(orig_r["Full Name"]).strip()
+                        changed_cols_row = [
+                            c for c in avail_edit_cols
+                            if c not in ("Parish", "Family ID") and str(orig_r[c]).strip() != str(new_r[c]).strip()
+                        ]
+                        if changed_cols_row:
+                            d_item = {
+                                "Parish": str(orig_r["Parish"]).strip(),
+                                "Family ID": str(orig_r["Family ID"]).strip(),
+                                "No.": str(orig_r.get("No.", "")).strip(),
+                                "_orig_full_name": str(orig_r["Full Name"]).strip(),
+                                "_changed_fields": changed_cols_row,
+                            }
+                            for cc in changed_cols_row:
+                                d_item[cc] = str(new_r[cc]).strip()
                             changed_payloads.append(d_item)
                     if not changed_payloads:
                         st.info("Walang binagong cell sa talahanayan.")
@@ -24997,6 +25112,11 @@ def render_parish_directory_and_census_view(page_heading: str, page_subtitle: st
             sel_row = final_df.iloc[sel_idx]
 
             u_col1, u_col2, u_col3 = st.columns([1.2, 1.2, 2])
+            upd_full_name_in = st.text_input(
+                "✏️ Full Name (Ayusin ang Spelling kung kailangan — walang ibang miyembrong maaapektuhan):",
+                value=str(sel_row["Full Name"]).strip(),
+                key=f"quick_upd_fname_{sel_row['Family ID']}_{sel_idx}",
+            ).strip()
             with u_col1:
                 status_choices = list(ALL_PARISH_ACTIVE_STATUS_OPTIONS)
                 cur_st = str(sel_row["Status"]).upper().strip()
@@ -25007,6 +25127,10 @@ def render_parish_directory_and_census_view(page_heading: str, page_subtitle: st
                     canon_st = "DECEASED (PATAY NA)"
                 elif "REMOVED" in cur_st or "TANGGAL" in cur_st:
                     canon_st = "REMOVED (TANGGAL NA)"
+                elif "INACTIVE" in cur_st and "OFW" in cur_st:
+                    canon_st = "INACTIVE OFW"
+                elif "ACTIVE" in cur_st and "OFW" in cur_st:
+                    canon_st = "ACTIVE OFW"
                 elif "INACTIVE" in cur_st:
                     canon_st = "INACTIVE"
                 elif "NON" in cur_st:
@@ -25018,16 +25142,20 @@ def render_parish_directory_and_census_view(page_heading: str, page_subtitle: st
                 def_st_idx = status_choices.index(canon_st) if canon_st in status_choices else 0
                 upd_status = st.selectbox("Bagong Status:", status_choices, index=def_st_idx, key="quick_upd_st")
             with u_col2:
-                cat_choices = ["SENIOR CITIZEN", "ADULT", "YOUTH", "KID"]
+                cat_choices = list(ALL_MEMBER_CATEGORY_OPTIONS)
                 cur_cat = str(sel_row["Category"]).upper().strip()
                 def_cat_idx = 1
-                if "SENIOR" in cur_cat:
+                if "INACTIVE" in cur_cat and "OFW" in cur_cat:
+                    def_cat_idx = cat_choices.index("INACTIVE OFW")
+                elif "OFW" in cur_cat:
+                    def_cat_idx = cat_choices.index("ACTIVE OFW")
+                elif "SENIOR" in cur_cat:
                     def_cat_idx = 0
                 elif "YOUTH" in cur_cat:
                     def_cat_idx = 2
                 elif "KID" in cur_cat:
                     def_cat_idx = 3
-                upd_cat = st.selectbox("Kategorya:", cat_choices, index=def_cat_idx, key="quick_upd_cat")
+                upd_cat = st.selectbox("Kategorya (kasama ang Active OFW / Inactive OFW):", cat_choices, index=def_cat_idx, key="quick_upd_cat")
             with u_col3:
                 upd_rem = st.text_input("Remarks / Tala (Hal. 'tanggal na' o 'patay na' para sa Removed/Deceased):", value=str(sel_row["Remarks"]), key="quick_upd_rem")
 
@@ -25087,14 +25215,28 @@ def render_parish_directory_and_census_view(page_heading: str, page_subtitle: st
                         if _rem_date_in.strip() and _rem_date_in.strip() not in final_upd_rem:
                             final_upd_rem = f"{final_upd_rem} | Petsa: {_rem_date_in.strip()}"
                 with st.spinner("Ina-update ang Excel database at sini-sync sa Google Drive..."):
+                    _q_orig_name = str(sel_row["Full Name"]).strip()
+                    _q_new_name = normalize_member_full_name_spelling(upd_full_name_in or _q_orig_name)
+                    _q_changed_f = ["Status", "Category", "Remarks"]
+                    _q_payload = {
+                        "_changed_fields": _q_changed_f,
+                        "No.": str(sel_row.get("No.", "")).strip(),
+                        "Status": final_upd_status,
+                        "Category": upd_cat,
+                        "Remarks": final_upd_rem,
+                    }
+                    if _q_new_name and _q_new_name != _q_orig_name:
+                        _q_changed_f.append("Full Name")
+                        _q_payload["Full Name"] = _q_new_name
                     ok, msg = update_member_in_excel_and_sync(
                         ACTIVE_SPREADSHEET_URL,
                         str(sel_row["Parish"]),
                         str(sel_row["Family ID"]),
-                        str(sel_row["Full Name"]),
+                        _q_orig_name,
                         new_status=final_upd_status,
                         new_category=upd_cat,
-                        new_remarks=final_upd_rem
+                        new_remarks=final_upd_rem,
+                        full_edit_payload=_q_payload,
                     )
                     if ok:
                         backup_action_to_admin_cloud(
@@ -29425,7 +29567,7 @@ try:
                                 in_ef_bdate = st.text_input("Birthdate (YYYY-MM-DD):", placeholder="Hal. 2012-05-14")
                             with ef_c2:
                                 in_ef_age = st.text_input("Edad (Age — Optional, Auto-Formula sa Excel):", placeholder="Hal. 14")
-                                in_ef_cat = st.selectbox("Category:", ["ADULT", "YOUTH", "KID", "SENIOR CITIZEN"])
+                                in_ef_cat = st.selectbox("Category:", ["ADULT", "YOUTH", "KID", "SENIOR CITIZEN", "ACTIVE OFW", "INACTIVE OFW"])
                                 in_ef_civ = st.selectbox("Civil Status:", ["SINGLE", "MARRIED", "WIDOWED", "SEPARATED"])
                                 in_ef_sw = st.selectbox("Student / Working:", ["STUDENT", "WORKING", "NONE"])
                             with ef_c3:
@@ -29986,7 +30128,7 @@ try:
                         "FATHER", "MOTHER", "BROTHER", "SISTER", "GRANDFATHER",
                         "GRANDMOTHER", "GRANDSON", "GRANDDAUGHTER", "RELATIVE", "OTHER", "DEPENDENT"
                     ]
-                    cat_valid_opts = ["", "ADULT", "SENIOR CITIZEN"] if pv_parish == "HONGKONG PARISH" else ["", "ADULT", "YOUTH", "KID", "SENIOR CITIZEN"]
+                    cat_valid_opts = ["", "ADULT", "SENIOR CITIZEN", "ACTIVE OFW", "INACTIVE OFW"] if pv_parish == "HONGKONG PARISH" else ["", "ADULT", "YOUTH", "KID", "SENIOR CITIZEN", "ACTIVE OFW", "INACTIVE OFW"]
                     sw_valid_opts = [
                         "", "WORKING", "STUDENT", "NONE", "OFW - WORKING", "DOMESTIC HELPER",
                         "CAREGIVER", "DRIVER", "F&B / HOSPITALITY", "OFFICE / PROFESSIONAL",
