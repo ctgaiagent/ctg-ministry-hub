@@ -28,3 +28,9 @@ from .drive_storage_guard import (
     prune_local_ephemeral_storage,
     get_local_ephemeral_storage_mb,
 )
+from .low_ram_excel import (
+    embed_vault_cells_xml_fast,
+    patch_member_edits_xml_fast,
+    save_fast_census_json_gz,
+    load_fast_census_json_gz,
+)

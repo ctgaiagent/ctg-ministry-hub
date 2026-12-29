@@ -14,7 +14,7 @@ fi
 
 if [ -z "$ZIP_FILE" ] || [ ! -f "$ZIP_FILE" ]; then
   echo "❌ Walang nakitang ctg_ministry_hub_*.zip sa ~/Downloads."
-  echo "   Gamitin: ./deploy_zip_and_push.sh /path/to/ctg_ministry_hub_FINAL_2027_fix57_transferred_ofw_indoc.zip"
+  echo "   Gamitin: ./deploy_zip_and_push.sh /path/to/ctg_ministry_hub_FINAL_2027_fix58_zero_ohno.zip"
   exit 1
 fi
 
