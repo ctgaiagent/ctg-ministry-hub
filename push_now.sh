@@ -9,7 +9,7 @@ cd "$(dirname "$0")"
 
 echo ""
 echo "=============================================================="
-echo " 🛡️  CTG MINISTRY HUB — SECURED PUSH SA GITHUB (FIX58 — ZERO-OOM LOW-RAM EXCEL ENGINE & ANTI-OH-NO PROTECTION)"
+echo " 🛡️  CTG MINISTRY HUB — SECURED PUSH SA GITHUB (FIX59 — UNIFIED DIRECT AUTO-ENCODE, AUTO 2027 EXCEL & CLEAN MOBILE VIEW)"
 echo "=============================================================="
 
 if [ ! -d ".git" ]; then
@@ -19,7 +19,7 @@ if [ ! -d ".git" ]; then
 fi
 
 BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "main")
-COMMIT_MSG="${1:-CTG Ministry Hub 2027 FINAL fix58_zero_ohno $(date '+%Y-%m-%d %H:%M')}"
+COMMIT_MSG="${1:-CTG Ministry Hub 2027 FINAL fix59_direct_encode_mobile $(date '+%Y-%m-%d %H:%M')}"
 
 echo "🔍 [1/6] Checking Python syntax..."
 python3 -m py_compile app.py baptismal_app.py marriage_app.py ui_components.py visitor_attendance.py data_management.py security_access.py baptismal/ai_encoder.py baptismal/google_drive.py baptismal/historical_records.py baptismal/registration.py templates/baptismal_certificate.py event_calendar.py parish_crm_inbox_helpers.py camera_prompts.py core/safe_storage.py core/system_health.py core/security_shield.py core/network_resilience.py core/memory_guard.py core/drive_storage_guard.py core/low_ram_excel.py

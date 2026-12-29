@@ -13,10 +13,10 @@ class TestDiocese2WeeklyReportAndScope(unittest.TestCase):
         items = re.findall(r'"([^"]+)"', m.group(1))
         self.assertEqual(items, ["SANTIAGO PARISH", "ANDABUEN PARISH"])
 
-    def test_diocese_2_uses_direct_encode_without_upload(self) -> None:
+    def test_diocese_2_and_all_parishes_use_direct_encode_without_upload(self) -> None:
         self.assertIn("def is_current_user_direct_encode_only_weekly(", self.app_src)
-        self.assertIn("get_current_diocese_scope_key() == DIOCESE_2_KEY", self.app_src)
-        self.assertIn("if not is_master and is_current_user_direct_encode_only_weekly(focused_parish_for_sheets):", self.app_src)
+        self.assertNotIn("weekly_report_upload_form", self.app_src)
+        self.assertIn("_render_verification_editor_panel(direct_encode_mode=True)", self.app_src)
 
     def test_diocese_admin_has_master_style_parish_selector_not_pinned(self) -> None:
         self.assertIn('"🏛️ Parokya (Diocese Scope):"', self.app_src)

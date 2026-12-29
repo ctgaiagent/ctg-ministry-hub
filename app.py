@@ -13544,12 +13544,77 @@ def get_or_build_per_parish_12month_workbook_bytes(parish_name: str, month_name:
             write_pwr_attendance_and_remarks(ws_m, data_row, parish_name=parish_name, week_name=week_name)
         out_b = io.BytesIO()
         wb_pp.save(out_b)
+        _ctg_release_wb(wb_pp)
         final_pp_bytes = out_b.getvalue()
         with open(local_pp_path, "wb") as f:
             f.write(final_pp_bytes)
         return final_pp_bytes
     except Exception:
         return pp_bytes
+
+def get_official_per_parish_2027_excel_filename(parish_name: str) -> str:
+    """Returns the canonical 12-Month 2027 Excel filename for a parish (e.g. '4. DUPLAS PARISH WEEKLY REPORTS (JAN. TO DEC. 2027).xlsx')."""
+    p_up = str(parish_name or "MALANAS PARISH").upper().strip()
+    ordered = [
+        ("LIPAY", "1. LIPAY NORTE PARISH WEEKLY REPORTS (JAN. TO DEC. 2027).xlsx"),
+        ("MALANAS", "2. MALANAS PARISH WEEKLY REPORTS (JAN. TO DEC. 2027).xlsx"),
+        ("POBLACION", "3. POBLACION PARISH WEEKLY REPORTS (JAN. TO DEC. 2027).xlsx"),
+        ("DUPLAS", "4. DUPLAS PARISH WEEKLY REPORTS (JAN. TO DEC. 2027).xlsx"),
+        ("SANTIAGO", "5. SANTIAGO PARISH WEEKLY REPORTS (JAN. TO DEC. 2027).xlsx"),
+        ("CABA", "6. CABA PARISH WEEKLY REPORTS (JAN. TO DEC. 2027).xlsx"),
+        ("MANILA", "7. MANILA PARISH WEEKLY REPORTS (JAN. TO DEC. 2027).xlsx"),
+        ("ANDABUEN", "8. ANDABUEN PARISH WEEKLY REPORTS (JAN. TO DEC. 2027).xlsx"),
+        ("APAYAO", "9. APAYAO PARISH WEEKLY REPORTS (JAN. TO DEC. 2027).xlsx"),
+        ("HONGKONG", "10. HONGKONG PARISH WEEKLY REPORTS (JAN. TO DEC. 2027).xlsx"),
+    ]
+    for tok, fname in ordered:
+        if tok in p_up:
+            return fname
+    clean_p = p_up.replace("PARISH", "").strip() or "PARISH"
+    return f"{clean_p} PARISH WEEKLY REPORTS (JAN. TO DEC. 2027).xlsx"
+
+
+def build_complete_2027_parish_excel_bytes(parish_name: str, db_records: dict | None = None) -> bytes:
+    """Auto-generates the complete 12-Month (Jan-Dec 2027, all 52 weeks) Excel workbook for `parish_name`
+    encoding every submitted weekly report from `db_records` into its exact month sheet and week block."""
+    db_src = db_records if isinstance(db_records, dict) else load_weekly_monitoring_records()
+    local_pp_path = get_local_parish_workbook_path(parish_name)
+    # Seed base template if not yet on disk
+    base_bytes = b""
+    if os.path.exists(local_pp_path) and os.path.getsize(local_pp_path) > 5000:
+        try:
+            with open(local_pp_path, "rb") as fh:
+                base_bytes = fh.read()
+        except Exception:
+            base_bytes = b""
+    if not base_bytes:
+        base_bytes = get_or_build_per_parish_12month_workbook_bytes(parish_name, "January", "1st Week", get_week_date_for_month_year("January", "1st Week", 2027), {})
+    if not base_bytes:
+        return b""
+    try:
+        wb_all = openpyxl.load_workbook(io.BytesIO(base_bytes))
+        ensure_all_12_month_sheets_in_parish_workbook(wb_all, parish_name=parish_name)
+        p_up = str(parish_name or "").upper().strip()
+        for m_name in MONTHS_2027:
+            ws_m = find_month_sheet_in_workbook(wb_all, m_name)
+            if ws_m is None:
+                continue
+            for wk_lbl in get_weeks_for_month_year(m_name, 2027):
+                rec = db_src.get(f"{p_up}__{m_name.upper()}__{wk_lbl}", {})
+                if isinstance(rec, dict) and (is_week_record_completed(rec) or is_record_marked_no_report(rec)):
+                    r_dt = resolve_display_week_date(rec, m_name, wk_lbl, 2027)
+                    write_pwr_header_fields(ws_m, rec, r_dt, parish_name=parish_name, week_name=wk_lbl)
+                    write_pwr_attendance_and_remarks(ws_m, rec, parish_name=parish_name, week_name=wk_lbl)
+        out_b = io.BytesIO()
+        wb_all.save(out_b)
+        _ctg_release_wb(wb_all)
+        res_b = out_b.getvalue()
+        with open(local_pp_path, "wb") as fh:
+            fh.write(res_b)
+        return res_b
+    except Exception:
+        return base_bytes
+
 
 def sync_settings_sheet_for_month_week(wb, month_name: str, week_name: str):
     """Ina-update ang SETTINGS!B2 (MASTER DATE) at SETTINGS!B3 (NO. OF WEEK) sa Master PWR workbook para sa napiling Buwan at Linggo."""
@@ -14030,6 +14095,7 @@ def update_master_pwr_excel_file(parish: str, month: str, week_num: str, report_
 
         out_buf = io.BytesIO()
         wb.save(out_buf)
+        _ctg_release_wb(wb)
         updated_bytes = out_buf.getvalue()
         with open(LOCAL_PWR_MASTER_FILE, "wb") as f:
             f.write(updated_bytes)
@@ -14108,13 +14174,22 @@ def update_master_pwr_excel_file(parish: str, month: str, week_num: str, report_
             except Exception:
                 pass
 
-            # DUAL-SYNC 1: Per-Parish Upload Folder ('Upload the Image/Excel File here!' -> Parish Subfolder)
-            # NEVER upload updated_bytes (the 10-parish Master workbook) here! Always upload the Parish's own 12-Month Workbook!
+            # DUAL-SYNC 1: Auto-Generated Per-Parish 12-Month 2027 Excel (all 52 weeks Jan-Dec 2027)
+            # Uploads BOTH the canonical 12-Month Parish Workbook AND the specific week snapshot to Google Drive!
+            per_parish_12m_name = get_official_per_parish_2027_excel_filename(parish)
             per_parish_file_name = f"{clean_p} (PWR. {date_mm_dd_yy} {month} {week_num}).xlsx"
-            per_parish_sync_note = f" + Per-Parish '{per_parish_file_name}'" if data_row.get("_per_parish_already_uploaded") else ""
-            if not data_row.get("_per_parish_already_uploaded") and per_parish_wb_bytes:
+            per_parish_sync_note = ""
+            if per_parish_wb_bytes:
                 try:
                     up_folder_url_dual = st.session_state.custom_secrets.get("PARISH_UPLOAD_FOLDER_URL", ACTIVE_PARISH_UPLOAD_URL) or folder_url
+                    pp_12m_link, _ = upload_file_to_google_drive(
+                        per_parish_wb_bytes,
+                        per_parish_12m_name,
+                        mime_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        parent_folder_url=up_folder_url_dual,
+                        parish_name=parish,
+                        month_name="",
+                    )
                     pp_link, _ = upload_file_to_google_drive(
                         per_parish_wb_bytes,
                         per_parish_file_name,
@@ -14123,8 +14198,8 @@ def update_master_pwr_excel_file(parish: str, month: str, week_num: str, report_
                         parish_name=parish,
                         month_name="",
                     )
-                    if pp_link:
-                        per_parish_sync_note = f" + Per-Parish '{per_parish_file_name}'"
+                    if pp_12m_link or pp_link:
+                        per_parish_sync_note = f" + Auto-Generated Excel '{per_parish_12m_name}'"
                 except Exception:
                     per_parish_sync_note = ""
 
@@ -19403,13 +19478,9 @@ def is_direct_encode_only_parish(parish_name: str) -> bool:
 
 
 def is_current_user_direct_encode_only_weekly(parish_name: str = "") -> bool:
-    """Returns True when the active session should use Direct Auto-Encode only (no image/Excel upload):
-    - Duplas, Santiago, or Andabuen Parish accounts
-    - Diocese 2 Admin (Santiago & Andabuen — Region 2)
-    """
-    if is_current_user_diocese_admin() and get_current_diocese_scope_key() == DIOCESE_2_KEY:
-        return True
-    return is_direct_encode_only_parish(parish_name)
+    """All 10 parishes and both Dioceses now use unified Direct Auto-Encode — Parish Weekly Report (zero file upload)."""
+    _ = parish_name
+    return True
 
 
 def build_readonly_parish_attendance_rosters(parish_name: str) -> dict:
@@ -19707,19 +19778,12 @@ def render_weekly_report_page():
     # =====================================================================
     # 📤 FOR ALL PARISH ADMINS: 1. UPLOAD THE IMAGE / EXCEL FILE HERE! & 2. MANUAL VERIFICATION EDITOR
     # =====================================================================
-    def _render_verification_editor_panel(direct_encode_mode: bool = False):
-        if direct_encode_mode:
-            st.markdown("### ✏️ Direct Auto-Encode — Parish Weekly Report (Type & Click Attendance)")
-            st.caption(
-                "Direktang mag-type ng officers/remarks at **i-click lang ang checkboxes** para sa mga present na **Active** at **Inactive Members** sa lahat ng areas. "
-                "Pagkapindot ng **✅ Submit & Next Week ⏭️**, awtomatikong mae-encode ang report sa **Google Drive file ng bawat week at buwan** at naka-abang na agad ang susunod na linggo."
-            )
-        else:
-            st.markdown("### ✏️ Parish Weekly Report Data & Direct Auto-Encode / Verification Editor")
-            st.caption(
-                "Lahat ng **Active** at **Inactive Members** ng parokya ay **awtomatikong nakalagay na rito** bawat report — i-click na lang ang mga present sa bawat area, "
-                "at pindutin ang **✅ Submit & Next Week ⏭️** upang ma-encode agad sa **Google Drive file ng bawat week at buwan** at awtomatikong ihanda ang susunod na linggo."
-            )
+    def _render_verification_editor_panel(direct_encode_mode: bool = True):
+        st.markdown("### ✏️ Direct Auto-Encode — Parish Weekly Report")
+        st.caption(
+            "Direktang mag-type ng liturgical officers at remarks, at **i-click lang ang checkboxes** ng mga present na **Active** at **Inactive Members** sa lahat ng areas. "
+            "Pagkapindot ng **✅ Submit & Next Week ⏭️**, awtomatikong **gagawa ng Excel file** at **mag-e-encode sa lahat ng Weekly Report at Monthly Consolidation files sa Google Drive para sa lahat ng weeks ng buong 2027 (Jan–Dec)**, at naka-abang na agad ang susunod na linggo."
+        )
 
         if "last_direct_encode_submitted" in st.session_state:
             _de_flash = st.session_state.get("last_direct_encode_submitted") or {}
@@ -19745,6 +19809,21 @@ def render_weekly_report_page():
                     f"✅ **NA-SUBMIT NA!** Matagumpay na na-submit at na-encode sa Google Drive ang report ng **{_de_p}** para sa **{_de_m} {selected_year} ({_de_w})**!{_de_tbadge} "
                     f"(🇵🇭 Submitted: `{_de_ph}` • {_de_sync})"
                 )
+            _de_xl_path = get_local_parish_workbook_path(_de_p) if _de_p else ""
+            if _de_xl_path and os.path.exists(_de_xl_path):
+                try:
+                    with open(_de_xl_path, "rb") as _f_dl_xl:
+                        _dl_xl_bytes = _f_dl_xl.read()
+                    st.download_button(
+                        label=f"📥 I-download ang Auto-Generated 2027 Excel File ({get_official_per_parish_2027_excel_filename(_de_p)})",
+                        data=_dl_xl_bytes,
+                        file_name=get_official_per_parish_2027_excel_filename(_de_p),
+                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        use_container_width=True,
+                        key=f"btn_dl_auto_xl_{_de_p}_{_de_m}_{_de_w}",
+                    )
+                except Exception:
+                    pass
 
         db_all = load_weekly_monitoring_records()
 
@@ -20561,8 +20640,8 @@ def render_weekly_report_page():
                             "tema_misa": v_misa_topic, "misa_preacher": v_misa_pr,
                             "tema_pampamilya": v_pam_topic, "pampamilya_preacher": v_pam_pr,
                         }
-                        _ed_prog.progress(55, text=f"☁️ Step 2/3: Ini-encode sa Google Drive file ng {v_month} — {v_week} at Monthly Consolidation...")
-                        _ed_status_box.write(f"☁️ Step 2/3: Ini-encode ang records sa Google Drive file ng **{v_month} — {v_week}** at buong buwan...")
+                        _ed_prog.progress(50, text=f"📊 Step 2/3: Awtomatikong gumagawa ng 2027 Excel file at nag-e-encode sa Google Drive ({v_month} — {v_week})...")
+                        _ed_status_box.write(f"📊 Step 2/3: Awtomatikong gumagawa ng **{get_official_per_parish_2027_excel_filename(v_parish)}** at ini-encode sa Google Drive Weekly Report (`PWR. {v_month} {v_week}.xlsx`) at 2027 Consolidation...")
                         ok_s, sync_msg = save_weekly_monitoring_record(v_parish, v_month, v_week, v_date, updated_payload, drive_link=cur_rec.get("drive_link", ""))
                         try:
                             from visitor_attendance import VisitorAttendanceService
@@ -20639,7 +20718,7 @@ def render_weekly_report_page():
             _ndt_de = get_week_date_for_month_year(_nm_de, _nw_de, int(selected_year))
             _de_nc1, _de_nc2 = st.columns(2)
             with _de_nc1:
-                if st.button(f"⏮️ Nakaraang Linggo ({_pm_de} — {_pw_de})", use_container_width=True, key="btn_de_prev_week_nav"):
+                if st.button(f"⏮️ Nakaraang Linggo ({_pm_de} — {_pw_de})", use_container_width=True, key="btn_up_prev_week_nav"):
                     st.session_state["_next_mon_view_month"] = _pm_de
                     st.session_state["_next_mon_view_week"] = _pw_de
                     st.session_state["_next_editor_parish"] = v_parish
@@ -20648,7 +20727,7 @@ def render_weekly_report_page():
                     st.session_state.pop("last_direct_encode_submitted", None)
                     st.rerun()
             with _de_nc2:
-                if st.button(f"⏭️ Next Week ({_nm_de} — {_nw_de} | {_ndt_de})", use_container_width=True, key="btn_de_next_week_nav"):
+                if st.button(f"⏭️ Next Week ({_nm_de} — {_nw_de} | {_ndt_de})", use_container_width=True, key="btn_up_next_week_nav"):
                     st.session_state["_next_mon_view_month"] = _nm_de
                     st.session_state["_next_mon_view_week"] = _nw_de
                     st.session_state["_next_editor_parish"] = v_parish
@@ -20656,6 +20735,40 @@ def render_weekly_report_page():
                     st.session_state["_next_editor_week"] = _nw_de
                     st.session_state.pop("last_direct_encode_submitted", None)
                     st.rerun()
+
+            with st.expander(f"📥 Auto-Generated 2027 Excel File ng {v_parish} (Jan–Dec 2027, Lahat ng 52 Weeks)", expanded=False):
+                st.caption(
+                    f"Awtomatikong na-encode ang lahat ng isinumiteng weekly reports ng **{v_parish}** mula **January hanggang December 2027 (lahat ng weeks)** "
+                    f"sa Excel file na ito at naka-sync sa Google Drive."
+                )
+                if st.button(
+                    f"📊 Buuin & I-handa ang Kumpletong 2027 Excel ng {v_parish} (Jan–Dec)",
+                    use_container_width=True,
+                    key=f"btn_build_full_2027_xl_{v_parish}",
+                ):
+                    with st.spinner(f"Binubuo ang kumpletong 12-Month 2027 Excel file ng {v_parish} (Jan–Dec)..."):
+                        _b_full_27 = build_complete_2027_parish_excel_bytes(v_parish, db_all)
+                    if _b_full_27:
+                        st.session_state[f"_ready_2027_xl_{v_parish}"] = _b_full_27
+                        st.success(f"✅ Handa na ang kumpletong 2027 Excel file ng **{v_parish}**!")
+                _cached_27_xl = st.session_state.get(f"_ready_2027_xl_{v_parish}")
+                if not _cached_27_xl:
+                    _lp_27 = get_local_parish_workbook_path(v_parish)
+                    if os.path.exists(_lp_27) and os.path.getsize(_lp_27) > 5000:
+                        try:
+                            with open(_lp_27, "rb") as _fh27:
+                                _cached_27_xl = _fh27.read()
+                        except Exception:
+                            _cached_27_xl = None
+                if _cached_27_xl:
+                    st.download_button(
+                        label=f"⬇️ I-download: {get_official_per_parish_2027_excel_filename(v_parish)}",
+                        data=_cached_27_xl,
+                        file_name=get_official_per_parish_2027_excel_filename(v_parish),
+                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        use_container_width=True,
+                        key=f"btn_dl_full_2027_xl_{v_parish}",
+                    )
         return v_parish
 
 
@@ -20895,14 +21008,13 @@ def render_weekly_report_page():
             _pwr_desktop_tabs, _pwr_mobile_tabs, _pwr_dev_mode, key_prefix="pwr_master_sec"
         )
     else:
-        _is_direct_encode_parish_tab = is_current_user_direct_encode_only_weekly(focused_parish_for_sheets)
         _tab0_scope_lbl = (
             f"{cur_diocese_key}: {' & '.join(p.replace(' PARISH', '').title() for p in allowed_wr_parishes)}"
-            if is_diocese_2
-            else (focused_parish_for_sheets if is_diocese else my_parish)
+            if is_diocese
+            else my_parish
         )
         _pwr_desktop_tabs = [
-            f"✏️ Direct Auto-Encode ({_tab0_scope_lbl})" if _is_direct_encode_parish_tab else f"📤 Upload & Verification Editor ({_tab0_scope_lbl})",
+            f"✏️ Direct Auto-Encode — Parish Weekly Report ({_tab0_scope_lbl})",
             f"⛪ Liturgical Officers & Preachers ({len(active_month_weeks)} Weeks)",
             "📝 Remarks (Mass / Adal / House Church / Visitors)",
             "📊 Parish Weekly Report Data (Attendance)",
@@ -20910,7 +21022,7 @@ def render_weekly_report_page():
             "🏅 Passing Ministry Areas (≥75% Passing)",
         ]
         _pwr_mobile_tabs = [
-            "✏️ Direct Auto-Encode" if _is_direct_encode_parish_tab else "📤 Upload & Verify",
+            "✏️ Direct Auto-Encode",
             "⛪ Liturgical Officers",
             "📝 Remarks",
             "📊 Attendance Data",
@@ -20925,7 +21037,7 @@ def render_weekly_report_page():
         with pwr_tabs_list[0]:
             if is_master:
                 st.info(
-                    "🏛️ **Master Admin Monitoring Dashboard:** Ang pag-upload ng Weekly Reports ay para sa mga **Parish Admins (Lipay Norte hanggang Hongkong)**. "
+                    "🏛️ **Master Admin Monitoring Dashboard:** Ang **Direct Auto-Encode — Parish Weekly Report** ay para sa lahat ng **10 Parokya at Diocese Admins** (auto-generate ng 2027 Excel at auto-sync sa Google Drive). "
                     "Bilang **Master Admin**, dito mo mamo-monitor ang **Performance Report** at lahat ng **Records** ng bawat Parokya mula sa Google Drive files."
                 )
                 with st.expander("🧹 Master Admin: I-reset Lahat ng Uploaded Records sa 1. Parish Operations & Reports (Walang Galaw sa Census & Sacramental)", expanded=False):
@@ -21197,352 +21309,22 @@ def render_weekly_report_page():
                                     st.cache_data.clear()
                                     st.success("✅ Na-update na ang Google Drive link sa listahan!")
                                     st.rerun()
-            if not is_master and is_current_user_direct_encode_only_weekly(focused_parish_for_sheets):
+            if not is_master:
                 _de_banner_scope = (
-                    f"{cur_diocese_key} — Santiago Parish & Andabuen Parish"
-                    if is_diocese_2
+                    f"{cur_diocese_key} — {' & '.join(p.replace(' PARISH', '').title() for p in allowed_wr_parishes)}"
+                    if is_diocese
                     else focused_parish_for_sheets
                 )
                 st.info(
-                    f"✏️ **Direct Auto-Encode Mode ({_de_banner_scope}):** Hindi na kailangang mag-upload ng larawan o Excel file. "
-                    f"Piliin ang Parokya, direktang mag-type ng detalye, i-click ang present na **Active** at **Inactive Members**, at pindutin ang "
-                    f"**✅ Submit & Next Week ⏭️** upang ma-encode sa Google Drive at awtomatikong mag-abang sa susunod na linggo."
+                    f"✏️ **Direct Auto-Encode — Parish Weekly Report ({_de_banner_scope}):** "
+                    f"Hindi na kailangang mag-upload ng larawan o Excel file. Direktang mag-type ng officers at remarks, "
+                    f"i-click ang present na **Active** at **Inactive Members**, at pindutin ang **✅ Submit & Next Week ⏭️** — "
+                    f"awtomatikong gagawa ng 2027 Excel file at mag-e-encode sa Google Drive para sa lahat ng weeks ng buong 2027!"
                 )
                 _render_verification_editor_panel(direct_encode_mode=True)
-            elif not is_master:
-                if _pwr_dev_mode == "Mobile Phone Preview":
-                    col_up_left = st.container()
-                    col_up_right = st.container()
-                else:
-                    col_up_left, col_up_right = st.columns([1.15, 1.55])
-                with col_up_left:
-                    st.markdown("### 📤 1. Upload the Image / Excel File Here!")
-                    st.caption("I-upload ang larawan (screenshot/picture) o Excel file ng inyong Weekly Report. Ang deadline ng submission ay tuwing **Monday Midnight (11:59 PM PH Time)**.")
-
-                    c_m, c_w = st.columns(2)
-                    with c_m:
-                        sel_month = st.selectbox(
-                            "Buwan ng Report (2027):",
-                            MONTHS_2027,
-                            key="up_sel_month",
-                            on_change=_sync_from_upload_bar
-                        )
-                    up_month_weeks = get_weeks_for_month_year(sel_month, int(selected_year))
-                    if st.session_state.get("up_sel_week") not in up_month_weeks:
-                        st.session_state["up_sel_week"] = up_month_weeks[0]
-                    with c_w:
-                        sel_week = st.selectbox(
-                            f"Linggo ng Report ({len(up_month_weeks)} Weeks sa {sel_month}):",
-                            up_month_weeks,
-                            key="up_sel_week",
-                            on_change=_sync_from_upload_bar
-                        )
-
-                    parish_opts_up = list(allowed_wr_parishes) if is_diocese else [my_parish]
-                    if st.session_state.get("up_sel_parish") not in parish_opts_up:
-                        st.session_state["up_sel_parish"] = parish_opts_up[0]
-                    target_parish = st.selectbox(
-                        "Parokya na Nag-report:",
-                        parish_opts_up,
-                        key="up_sel_parish",
-                        on_change=_sync_from_upload_bar
-                    )
-
-                    up_dl_info = evaluate_reporting_deadline(sel_month, sel_week, int(selected_year), parish_name=target_parish)
-                    existing_up_rec = db_all_init.get(f"{target_parish.upper()}__{sel_month.upper()}__{sel_week}", {})
-                    _ = is_week_record_completed(existing_up_rec)
-                    is_marked_nr_up = is_record_marked_no_report(existing_up_rec)
-                    is_marked_ev_up = is_record_marked_church_event(existing_up_rec)
-                    is_up_locked = bool(up_dl_info["is_past_deadline"]) or is_marked_ev_up
-                    if is_marked_ev_up:
-                        ev_t_up = str(existing_up_rec.get("church_event_title") or "Church Event")
-                        eff_w_up = get_effective_reporting_weeks_count_for_parish_month(target_parish, sel_month, int(selected_year), db_all_init)
-                        st.info(
-                            f"🏛️ **(Church Event: {ev_t_up}) — Ang {target_parish} para sa {sel_month} {selected_year} ({sel_week}, Sabado: `{up_dl_info['saturday_date_str']}`) ay nakatala bilang Church Event.** "
-                            f"Hindi na ito kasama sa regular na Weekly Report at awtomatikong binawasan na ng 1 week ang `# OF WEEKS` (`{eff_w_up} Weeks` para sa {sel_month})."
-                        )
-                    elif is_marked_nr_up:
-                        st.error(
-                            f"⛔ **(No Report) — Ang {target_parish} para sa {sel_month} {selected_year} ({sel_week}, Petsa ng Sabado: `{up_dl_info['saturday_date_str']}`) ay naka-marka bilang `(No Report)`.** "
-                            f"Ang opisyal na araw ng pasahan ay tuwing **Sabado (Saturday)** hanggang **Lunes ng Hatinggabi (`{up_dl_info['monday_deadline_str']}`)**."
-                        )
-                    else:
-                        st.info(
-                            f"📅 **Paalala sa Araw ng Pasahan at Deadline ng Weekly Report ({target_parish} — {sel_month} {selected_year}, {sel_week} | Sabado: `{up_dl_info['saturday_date_str']}`):** "
-                            f"Ang pasahan ng Weekly Report ay nagbubukas tuwing **Sabado (Saturday)** at nagtatapos tuwing **Lunes ng Hatinggabi (Monday Midnight — `{up_dl_info['monday_deadline_str']}`)**. "
-                            f"Mangyaring mag-submit sa araw ng pasahan bago sumapit ang deadline."
-                        )
-
-                    auto_up_date = get_week_date_for_month_year(sel_month, sel_week, int(selected_year))
-                    with st.form("weekly_report_upload_form"):
-                        rep_date_input = st.text_input("Petsa ng Sabado / Pagsamba (MM/DD/YY):", value=auto_up_date, disabled=is_up_locked, key=f"up_rep_date_{target_parish}_{sel_month}_{sel_week}")
-                        uploaded_rep = st.file_uploader(
-                            "📸 Pumili ng Weekly Report Image (.jpg, .png) o Excel (.xlsx):",
-                            type=["jpg", "jpeg", "png", "xlsx"],
-                            disabled=is_up_locked
-                        )
-                        if uploaded_rep is not None:
-                            _up_sz_kb = round(len(uploaded_rep.getvalue()) / 1024.0, 1)
-                            _up_kind = "Excel Workbook" if uploaded_rep.name.lower().endswith(".xlsx") else "Image (AI Extraction Ready)"
-                            st.caption(f"📎 **Selected File:** `{uploaded_rep.name}` ({_up_sz_kb} KB • {_up_kind}) — Handa na para i-upload at i-extract.")
-                        up_hv = str(existing_up_rec.get("house_visitation", "0"))
-                        up_mw = str(existing_up_rec.get("missionary_work", "0"))
-                        up_ind = str(existing_up_rec.get("indoctrination", "0"))
-                        extra_remarks: Any = ""
-
-                        auto_next_after_up = st.checkbox(
-                            "⏭️ Awtomatikong pumunta sa Next Week pagkatapos ma-submit",
-                            value=True,
-                            disabled=is_up_locked,
-                            key=f"chk_auto_next_up_{target_parish}_{sel_month}_{sel_week}",
-                        )
-                        submit_up = st.form_submit_button(
-                            "🔒 Sarado ang Pasahan (Naka-ON ang Deadline Lock)" if is_up_locked else "🚀 Submit, Encode sa Google Drive & Next Week ⏭️",
-                            type="primary",
-                            use_container_width=True,
-                            disabled=is_up_locked
-                        )
-
-                        if submit_up:
-                            if is_up_locked:
-                                mark_unsubmitted_parish_as_no_report_in_excel_and_db(target_parish, sel_month, sel_week, int(selected_year))
-                                dispatch_app_notification_and_messenger_alert(
-                                    sender_id=my_chat_identity,
-                                    recipient_id="MASTER ADMIN",
-                                    title=f"Blocked Late Report Upload ({target_parish} — {sel_month} {sel_week})",
-                                    details=f"Sinubukang mag-upload ni {my_chat_identity} para sa {sel_month} {sel_week} (Petsa: {rep_date_input}) ngunit Martes–Biyernes / lagpas na sa Monday Midnight deadline ({up_dl_info['monday_deadline_str']}). Naka-marka na bilang '(No Report)'.",
-                                    is_error=True
-                                )
-                                st.error(f"{t_ui('deadline_closed')} (Susunod na Sabado: {up_dl_info['next_saturday_str']})")
-                            elif uploaded_rep is None:
-                                st.warning("Mag-upload muna ng Image o Excel file ng Weekly Report.")
-                            else:
-                                t_start_up = time.time()
-                                up_status_box = st.status("⏳ Nagpo-process at nag-a-upload ng Weekly Report sa Google Drive...", expanded=True)
-                                up_status_box.write("📥 Step 1/4: Binabasa at ine-extract ang datos mula sa in-upload na file...")
-                                prog_bar = st.progress(10, text="⏱️ 0.1s — Inihahanda at binabasa ang file para sa pag-upload...")
-                                timer_placeholder = st.empty()
-                                try:
-                                    file_bytes = uploaded_rep.read()
-                                    _safe_up_name = _ctg_sanitize_safe_filename(uploaded_rep.name, fallback="weekly_report.png")
-                                    _ok_sec_up, _sec_up_msg = _ctg_validate_uploaded_file(
-                                        file_bytes, _safe_up_name, allowed_exts=("jpg", "jpeg", "png", "xlsx"), max_mb=25.0
-                                    )
-                                    if not _ok_sec_up:
-                                        raise ValueError(_sec_up_msg)
-                                    f_ext = _safe_up_name.split(".")[-1].lower()
-                                    clean_p_name = target_parish.replace("PARISH", "").strip()
-                                    ph_now_stamp = get_philippine_datetime_str()
-
-                                    elapsed_1 = time.time() - t_start_up
-                                    prog_bar.progress(30, text=f"⏱️ {elapsed_1:.1f}s — Binabasa ang datos para lamang sa {sel_month} ({sel_week})...")
-
-                                    # 1. Kunin LAMANG ang datos para sa eksaktong napiling Buwan (sel_month), Linggo (sel_week), at Parokya (target_parish)
-                                    if f_ext == "xlsx":
-                                        extracted = extract_weekly_report_from_excel_bytes(
-                                            file_bytes,
-                                            target_parish=target_parish,
-                                            target_month=sel_month,
-                                            target_week=sel_week
-                                        )
-                                        # Save the uploaded Per-Parish 12-Month Workbook locally so it is preserved verbatim
-                                        try:
-                                            wb_up_chk = openpyxl.load_workbook(io.BytesIO(file_bytes), read_only=True)
-                                            if "PARISH WEEKLY REPORT" not in wb_up_chk.sheetnames:
-                                                with open(get_local_parish_workbook_path(target_parish), "wb") as _f_pp:
-                                                    _f_pp.write(file_bytes)
-                                        except Exception:
-                                            pass
-                                    else:
-                                        extracted = extract_weekly_report_via_ai_vision(
-                                            file_bytes,
-                                            uploaded_rep.type,
-                                            selected_model,
-                                            target_parish=target_parish
-                                        )
-
-                                    exact_date_clean = str(extracted.get("report_date") or "").strip() or rep_date_input.strip() or auto_up_date
-                                    drive_filename = f"{clean_p_name} (PWR. {exact_date_clean.replace('/', '-')} {sel_month} {sel_week}).{f_ext}"
-
-                                    elapsed_2 = time.time() - t_start_up
-                                    prog_bar.progress(60, text=f"⏱️ {elapsed_2:.1f}s — Ina-upload ang Parish File sa '{target_parish}' ('Upload the Image/Excel File here!')...")
-
-                                    up_folder_url = st.session_state.custom_secrets.get("PARISH_UPLOAD_FOLDER_URL", ACTIVE_PARISH_UPLOAD_URL) or st.session_state.custom_secrets.get("WEEKLY_REPORT_FOLDER_URL", ACTIVE_WEEKLY_FOLDER_URL)
-                                    # I-save ang eksaktong in-upload na Parish Excel/Image file sa loob mismo ng Parish Subfolder sa 'Upload the Image/Excel File here!'
-                                    drive_link, drive_msg = upload_file_to_google_drive(
-                                        file_bytes,
-                                        drive_filename,
-                                        mime_type=uploaded_rep.type,
-                                        parent_folder_url=up_folder_url,
-                                        parish_name=target_parish,
-                                        month_name=""
-                                    )
-
-                                    if not drive_link and drive_msg:
-                                        dispatch_app_notification_and_messenger_alert(
-                                            sender_id=my_chat_identity,
-                                            recipient_id="MASTER ADMIN",
-                                            title=f"Google Drive Upload Issue ({target_parish})",
-                                            details=f"File: {uploaded_rep.name} | Buwan/Linggo: {sel_month} {sel_week} | Issue: {drive_msg}",
-                                            is_error=True
-                                        )
-
-                                    extracted["parish"] = target_parish
-                                    extracted["month"] = sel_month
-                                    extracted["week"] = sel_week
-                                    extracted["report_date"] = exact_date_clean
-                                    extracted["submitted_at_ph"] = ph_now_stamp
-                                    if f_ext == "xlsx":
-                                        extracted["_per_parish_already_uploaded"] = True
-
-                                    denoms = get_parish_member_denominators(target_parish)
-                                    if int(extracted.get("total_members_say", 0)) <= 0:
-                                        extracted["total_members_say"] = denoms["say"]
-                                        extracted["total_members_y"] = 0 if target_parish == "HONGKONG PARISH" else denoms["youth"]
-                                        extracted["total_members_k"] = 0 if target_parish == "HONGKONG PARISH" else denoms["kids"]
-                                    if target_parish == "HONGKONG PARISH":
-                                        for _hk_z in ["total_members_y", "total_members_k", "mass_y", "pampamilya_y", "online_y", "youth_y", "kids_k", "adal_y"]:
-                                            extracted[_hk_z] = 0
-                                        extracted["youths_records"] = []
-                                        extracted["kids_records"] = []
-
-                                    if up_hv.strip() and up_hv.strip() != "0":
-                                        extracted["house_visitation"] = up_hv.strip()
-                                    if up_mw.strip() and up_mw.strip() != "0":
-                                        extracted["missionary_work"] = up_mw.strip()
-                                    if up_ind.strip() and up_ind.strip() != "0":
-                                        extracted["indoctrination"] = up_ind.strip()
-                                    if extra_remarks:
-                                        extracted["remarks"] = extra_remarks
-
-                                    elapsed_3 = time.time() - t_start_up
-                                    prog_bar.progress(88, text=f"⏱️ {elapsed_3:.1f}s — Tinatype sa App at sa Google Drive Excel ({sel_month} - {sel_week})...")
-
-                                    _, m_sync_msg = save_weekly_monitoring_record(
-                                        target_parish, sel_month, sel_week,
-                                        exact_date_clean,
-                                        extracted,
-                                        drive_link=drive_link or ""
-                                    )
-
-                                    tot_extracted_att = (
-                                        int(extracted.get("mass_a", 0)) + int(extracted.get("mass_y", 0)) +
-                                        int(extracted.get("pampamilya_a", 0)) + int(extracted.get("pampamilya_y", 0)) +
-                                        int(extracted.get("online_a", 0)) + int(extracted.get("online_y", 0)) +
-                                        int(extracted.get("youth_y", 0)) + int(extracted.get("kids_k", 0)) +
-                                        int(extracted.get("adal_a", 0)) + int(extracted.get("adal_y", 0))
-                                    )
-                                    has_any_officer = any(
-                                        str(extracted.get(k, "")).strip()
-                                        for k in ["priest", "sakristan", "epistula", "evangelio", "tema_misa", "adal_evangelio", "tema_pampamilya"]
-                                    )
-                                    is_blank_up = (tot_extracted_att == 0 and not has_any_officer)
-                                    total_elapsed = round(time.time() - t_start_up, 2)
-                                    prog_bar.progress(100, text=f"✅ Matagumpay na na-upload at na-sync sa loob ng ⏱️ {total_elapsed:.1f} seconds!")
-                                    up_status_box.write(f"✅ Step 4/4: Matagumpay na na-type sa Parish Weekly Report, Monitoring Report, at Consolidation ({total_elapsed:.1f}s)!")
-                                    up_status_box.update(label=f"✅ Matagumpay na na-upload ang Weekly Report ({target_parish} — {sel_month} {sel_week}) sa loob ng {total_elapsed:.1f}s!", state="complete", expanded=False)
-
-                                    if is_blank_up:
-                                        dispatch_app_notification_and_messenger_alert(
-                                            sender_id=my_chat_identity,
-                                            recipient_id="MASTER ADMIN",
-                                            title=f"Blank / Unreadable Report File Uploaded ({target_parish})",
-                                            details=f"Nag-upload si {my_chat_identity} ng '{uploaded_rep.name}' para sa {sel_month} {sel_week} ({exact_date_clean}) sa loob ng {total_elapsed}s ngunit 0 attendance at walang officers na nabasa.",
-                                            is_error=True
-                                        )
-                                    else:
-                                        dispatch_app_notification_and_messenger_alert(
-                                            sender_id=my_chat_identity,
-                                            recipient_id="MASTER ADMIN",
-                                            title=f"Bagong Weekly Report Na-submit ({target_parish})",
-                                            details=f"Matagumpay na nakapag-submit ang {target_parish} para sa {sel_month} {selected_year} ({sel_week}, Petsa: {exact_date_clean}) sa loob ng {total_elapsed}s — Mass: {int(extracted.get('mass_a',0))+int(extracted.get('mass_y',0))}.",
-                                            is_error=False
-                                        )
-
-                                    _, (_auto_nm_up, _auto_nw_up) = get_next_and_prev_month_week_2027(sel_month, sel_week, int(selected_year))
-                                    _auto_ndt_up = get_week_date_for_month_year(_auto_nm_up, _auto_nw_up, int(selected_year))
-                                    _target_m_after = _auto_nm_up if auto_next_after_up else sel_month
-                                    _target_w_after = _auto_nw_up if auto_next_after_up else sel_week
-                                    st.session_state["_next_mon_view_month"] = _target_m_after
-                                    st.session_state["_next_mon_view_week"] = _target_w_after
-                                    st.session_state["_next_editor_parish"] = target_parish
-                                    st.session_state["_next_editor_month"] = _target_m_after
-                                    st.session_state["_next_editor_week"] = _target_w_after
-                                    st.session_state["pwr_form_rev"] = st.session_state.get("pwr_form_rev", 0) + 1
-                                    st.session_state["last_extracted_pwr"] = {
-                                        "parish": target_parish,
-                                        "month": sel_month,
-                                        "week": sel_week,
-                                        "next_month": _auto_nm_up,
-                                        "next_week": _auto_nw_up,
-                                        "next_date": _auto_ndt_up,
-                                        "advanced_next": bool(auto_next_after_up),
-                                        "date": exact_date_clean,
-                                        "elapsed_sec": total_elapsed,
-                                        "data": extracted,
-                                        "drive_link": drive_link,
-                                        "drive_msg": drive_msg,
-                                        "sync_msg": m_sync_msg,
-                                        "is_blank_source": is_blank_up
-                                    }
-                                    st.rerun()
-                                except Exception as ex_up:
-                                    elapsed_err = round(time.time() - t_start_up, 2)
-                                    timer_placeholder.caption(f"⏱️ Oras bago nag-error: {elapsed_err}s")
-                                    dispatch_app_notification_and_messenger_alert(
-                                        sender_id=my_chat_identity,
-                                        recipient_id="MASTER ADMIN",
-                                        title=f"Report Submission Error ({target_parish})",
-                                        details=f"Sinubukan ni {my_chat_identity} na mag-upload ng '{getattr(uploaded_rep, 'name', 'file')}' para sa {sel_month} {sel_week}. Error: {str(ex_up)}",
-                                        is_error=True
-                                    )
-                                    st.error(f"Nagkaroon ng error sa pag-submit at awtomatikong ipinadala kay Master Admin sa Ministry Messenger: {_ctg_sanitize_user_error(ex_up)}")
-
-                    _prev_up_slot, _next_up_slot = get_next_and_prev_month_week_2027(sel_month, sel_week, int(selected_year))
-                    _prev_m_u, _prev_w_u = _prev_up_slot
-                    _next_m_u, _next_w_u = _next_up_slot
-                    _next_dt_u = get_week_date_for_month_year(_next_m_u, _next_w_u, int(selected_year))
-                    _nav_c1, _nav_c2 = st.columns([1.0, 1.35])
-                    with _nav_c1:
-                        if st.button(f"⏮️ Nakaraang Linggo ({_prev_m_u} — {_prev_w_u})", use_container_width=True, key="btn_up_prev_week_nav"):
-                            st.session_state["_next_mon_view_month"] = _prev_m_u
-                            st.session_state["_next_mon_view_week"] = _prev_w_u
-                            st.session_state["_next_editor_month"] = _prev_m_u
-                            st.session_state["_next_editor_week"] = _prev_w_u
-                            st.session_state.pop("last_extracted_pwr", None)
-                            st.rerun()
-                    with _nav_c2:
-                        if st.button(f"⏭️ Next Week: Mag-submit sa {_next_m_u} — {_next_w_u} ({_next_dt_u})", type="primary", use_container_width=True, key="btn_up_next_week_nav"):
-                            st.session_state["_next_mon_view_month"] = _next_m_u
-                            st.session_state["_next_mon_view_week"] = _next_w_u
-                            st.session_state["_next_editor_month"] = _next_m_u
-                            st.session_state["_next_editor_week"] = _next_w_u
-                            st.session_state.pop("last_extracted_pwr", None)
-                            st.rerun()
-
-                    if "last_extracted_pwr" in st.session_state:
-                        flash = st.session_state["last_extracted_pwr"]
-                        sub_ph_flash = flash.get("data", {}).get("submitted_at_ph", "") or get_philippine_datetime_str()
-                        el_s = flash.get("elapsed_sec")
-                        timer_badge = f" • ⏱️ **Na-upload sa loob ng `{el_s} seconds`**" if el_s is not None else ""
-                        drive_folder_badge = f" • 📂 Na-save sa Google Drive Folder ng {flash.get('parish')}" if (flash.get("drive_link") or not flash.get("drive_msg")) else ""
-                        _adv_up_txt = (
-                            f"\n\n⏭️ **Naka-abang na ngayon ang `{flash.get('next_month')} — {flash.get('next_week')}` (Sabado: `{flash.get('next_date')}`)** para sa susunod na pag-submit!"
-                            if flash.get("advanced_next") and flash.get("next_week")
-                            else ""
-                        )
-                        st.success(
-                            f"✅ **NA-SUBMIT NA!** Matagumpay na na-proseso ang Weekly Report ng **{flash.get('parish')}** para sa **{flash.get('month')} {selected_year} ({flash.get('week')}, Petsa: `{flash.get('date')}`)**!{timer_badge} "
-                            f"(🇵🇭 Submitted: `{sub_ph_flash}`{drive_folder_badge} • {flash.get('sync_msg', '')}){_adv_up_txt}"
-                        )
-                        if not flash.get("drive_link") and flash.get("drive_msg"):
-                            st.warning(f"⚠️ {flash.get('drive_msg')}")
-
-                with col_up_right:
-                    _render_verification_editor_panel()
             else:
-                with st.expander("✏️ Buksan ang Parish Weekly Report Manual Verification Editor (Optional Admin Editor)", expanded=False):
-                    _render_verification_editor_panel()
+                with st.expander("✏️ Buksan ang Direct Auto-Encode — Parish Weekly Report Editor (Master Admin)", expanded=False):
+                    _render_verification_editor_panel(direct_encode_mode=True)
 
 
 

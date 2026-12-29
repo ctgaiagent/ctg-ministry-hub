@@ -190,3 +190,30 @@ span[data-testid="stIconMaterial"],
         flex-shrink: 0 !important;
     }
 }
+
+/* 8. Native Mobile Phone View Polish (No iOS Zoom, Clean Stacking, Touch-Friendly Forms & Tables) */
+@media (max-width: 768px) {
+    [data-testid="stAppViewContainer"] > section > div.block-container {
+        padding: 0.45rem 0.55rem 3.5rem 0.55rem !important;
+        max-width: 100% !important;
+        width: 100% !important;
+        border: none !important;
+        border-radius: 0 !important;
+    }
+    section.main div[data-testid="stVerticalBlockBorderWrapper"]:not(:has(#ctg-sticky-top-header-marker)) {
+        min-height: auto !important;
+        height: auto !important;
+    }
+    input, textarea, select, [data-baseweb="input"] input, [data-baseweb="select"] input {
+        font-size: 16px !important;
+    }
+    [data-testid="stForm"] {
+        padding: 0.75rem 0.65rem !important;
+        border-radius: 10px !important;
+    }
+    [data-testid="stDataEditor"], [data-testid="stDataFrame"] {
+        max-width: 100% !important;
+        overflow-x: auto !important;
+        -webkit-overflow-scrolling: touch !important;
+    }
+}

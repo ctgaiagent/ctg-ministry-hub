@@ -135,25 +135,22 @@ def _esc(val: Any) -> str:
 
 
 def _detect_device_view_mode_from_headers(headers: Optional[Dict[str, Any]]) -> str:
-    """Infer a sensible initial layout from request headers; CSS media queries remain authoritative."""
+    """Automatically detects real mobile phone users from browser headers; desktop & tablet use fluid responsive layout."""
     if not headers:
         return "Desktop Preview"
 
     normalized = {str(key).lower(): str(value or "").strip().lower() for key, value in headers.items()}
     user_agent = normalized.get("user-agent", "")
     mobile_hint = normalized.get("sec-ch-ua-mobile", "")
-    platform_hint = normalized.get("sec-ch-ua-platform", "").strip('" ')
 
     if mobile_hint == "?1":
         return "Mobile Phone Preview"
     if any(token in user_agent for token in ("ipad", "tablet", "kindle", "silk")):
-        return "Tablet Preview"
-    if "android" in user_agent:
-        return "Mobile Phone Preview" if "mobile" in user_agent else "Tablet Preview"
-    if any(token in user_agent for token in ("iphone", "ipod", "windows phone", "mobile")):
+        return "Desktop Preview"
+    if "android" in user_agent and "mobile" in user_agent:
         return "Mobile Phone Preview"
-    if platform_hint in {"android", "chrome os"}:
-        return "Tablet Preview"
+    if any(token in user_agent for token in ("iphone", "ipod", "windows phone")):
+        return "Mobile Phone Preview"
     return "Desktop Preview"
 
 
@@ -172,8 +169,9 @@ def get_active_device_view_mode() -> str:
                 detected_default = "Desktop Preview"
         state["ctg_device_view_mode"] = detected_default
     mode = str(state.get("ctg_device_view_mode", "Desktop Preview") or "Desktop Preview")
-    if mode not in DEVICE_PREVIEW_OPTIONS:
+    if mode == "Tablet Preview" or mode not in DEVICE_PREVIEW_OPTIONS:
         mode = "Desktop Preview"
+        state["ctg_device_view_mode"] = mode
     return mode
 
 
@@ -302,27 +300,26 @@ def inject_enterprise_theme_css() -> None:
         else ""
     )
 
-    # Whole-app simulated viewport CSS when user switches to 'Mobile Phone Preview' or 'Tablet Preview'
+    # Automatic Native Full-Width Mobile Phone Layout (NO fake 430px phone box or 820px tablet preview frame!)
     simulated_viewport_css = ""
     if dev_mode == "Mobile Phone Preview":
         simulated_viewport_css = f"""
-        /* Whole-App Mobile Phone Viewport Simulation (430px Centered Phone Frame) */
+        /* Native Full-Width Mobile Phone Layout (100% viewport width, clean touch-friendly UI) */
         section[data-testid="stSidebar"] {{
             display: none !important;
         }}
         section.main > div.block-container,
         div[data-testid="stAppViewBlockContainer"],
-        div[data-testid="stMainBlockContainer"] {{
-            max-width: 430px !important;
+        div[data-testid="stMainBlockContainer"],
+        .block-container {{
+            max-width: 100% !important;
             width: 100% !important;
-            margin-left: auto !important;
-            margin-right: auto !important;
-            margin-top: 8px !important;
-            padding: 10px 10px 28px 10px !important;
+            margin: 0 !important;
+            padding: 0.45rem 0.55rem 3.5rem 0.55rem !important;
             background-color: {t["background"]} !important;
-            border: 2px solid {t["accent_gold"]} !important;
-            border-radius: 22px !important;
-            box-shadow: 0 14px 44px rgba(0, 0, 0, 0.85) !important;
+            border: none !important;
+            border-radius: 0 !important;
+            box-shadow: none !important;
         }}
         div[data-testid="stVerticalBlock"] > div:has(#ctg-sticky-top-header-marker),
         div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) {{
@@ -330,11 +327,12 @@ def inject_enterprise_theme_css() -> None:
             top: 0 !important;
             z-index: 10 !important;
             margin-bottom: 10px !important;
-            padding: 6px 8px !important;
+            padding: 8px 8px !important;
+            border-radius: 10px !important;
         }}
         section.main [data-testid="stHorizontalBlock"] {{
             flex-wrap: wrap !important;
-            gap: 6px !important;
+            gap: 8px !important;
         }}
         section.main [data-testid="column"] {{
             min-width: 100% !important;
@@ -342,7 +340,8 @@ def inject_enterprise_theme_css() -> None:
         }}
         div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) [data-testid="stHorizontalBlock"] {{
             flex-wrap: nowrap !important;
-            gap: 5px !important;
+            gap: 6px !important;
+            align-items: stretch !important;
         }}
         div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) [data-testid="column"] {{
             min-width: 0 !important;
@@ -351,207 +350,62 @@ def inject_enterprise_theme_css() -> None:
         div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) .stButton > button,
         div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) [data-testid="stPopover"] > button {{
             min-height: 44px !important;
-            padding: 4px 6px !important;
+            padding: 6px 6px !important;
             display: inline-flex !important;
             align-items: center !important;
             justify-content: center !important;
             gap: 4px !important;
             white-space: nowrap !important;
-            font-size: 0.92rem !important;
+            font-size: 0.94rem !important;
+            border-radius: 10px !important;
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif !important;
         }}
         .ctg-mobile-hide-artwork {{
             display: none !important;
         }}
         .ctg-ui-card, .ctg-metric-card, .full-text-card {{
-            padding: 8px 10px !important;
+            padding: 10px 12px !important;
             border-width: 1px !important;
-            border-radius: 8px !important;
+            border-radius: 10px !important;
             min-height: auto !important;
+            margin-bottom: 6px !important;
         }}
         .ctg-metric-value {{
-            font-size: 15px !important;
+            font-size: 1.15rem !important;
             line-height: 1.3 !important;
         }}
         .ctg-metric-label {{
-            font-size: 11.5px !important;
+            font-size: 0.78rem !important;
         }}
         .ctg-metric-sub, .stCaption {{
-            font-size: 12.5px !important;
-        }}
-        .stSelectbox label, .stTextInput label {{
-            font-size: 13.5px !important;
-        }}
-        .stButton > button, .stDownloadButton > button {{
-            min-height: 40px !important;
-            font-size: 13.5px !important;
-            border-radius: 8px !important;
-            padding: 6px 10px !important;
-        }}
-        section.main h1 {{
-            font-size: 20px !important;
-            line-height: 1.35 !important;
-            margin-top: 0.35rem !important;
-            margin-bottom: 0.45rem !important;
-            padding-top: 2px !important;
-            word-break: break-word !important;
-            overflow-wrap: anywhere !important;
-        }}
-        section.main h2 {{
-            font-size: 1.02rem !important;
-            line-height: 1.35 !important;
-            margin-top: 0.35rem !important;
-            margin-bottom: 0.45rem !important;
-            padding-top: 2px !important;
-            word-break: break-word !important;
-            overflow-wrap: anywhere !important;
-        }}
-        section.main h3 {{
-            font-size: 0.94rem !important;
-            line-height: 1.38 !important;
-            margin-top: 0.35rem !important;
-            margin-bottom: 0.45rem !important;
-            padding-top: 2px !important;
-            word-break: break-word !important;
-            overflow-wrap: anywhere !important;
-        }}
-        section.main h4, section.main h5 {{
-            font-size: 0.87rem !important;
-            line-height: 1.36 !important;
-            margin-top: 0.30rem !important;
-            margin-bottom: 0.40rem !important;
-            word-break: break-word !important;
-            overflow-wrap: anywhere !important;
-        }}
-        .pmr-banner {{
-            font-size: 0.98rem !important;
-            padding: 8px 10px !important;
-            line-height: 1.3 !important;
-        }}
-        .pmr-subbanner {{
             font-size: 0.80rem !important;
-            padding: 8px 10px !important;
-            line-height: 1.35 !important;
         }}
-        .ph-time-badge {{
-            font-size: 0.72rem !important;
-            padding: 4px 8px !important;
+        .stSelectbox label, .stTextInput label, .stNumberInput label, .stTextArea label {{
+            font-size: 0.86rem !important;
+            font-weight: 600 !important;
         }}
-        .ctg-section-banner {{
-            font-size: 0.90rem !important;
-            padding: 8px 11px !important;
-            line-height: 1.35 !important;
+        /* Prevent iOS Safari zoom on input focus */
+        input, textarea, select, [data-baseweb="input"] input, [data-baseweb="select"] input {{
+            font-size: 16px !important;
         }}
-        .ctg-module-header {{
-            padding: 10px 12px !important;
-            gap: 8px !important;
-        }}
-        [data-baseweb="tab-list"] {{
-            overflow-x: auto !important;
-            flex-wrap: nowrap !important;
-            -webkit-overflow-scrolling: touch !important;
-            padding: 5px 6px !important;
-        }}
-        button[data-baseweb="tab"] {{
-            white-space: nowrap !important;
-            padding: 6px 10px !important;
-            font-size: 0.78rem !important;
-            flex-shrink: 0 !important;
-        }}
-        """
-    elif dev_mode == "Tablet Preview":
-        simulated_viewport_css = f"""
-        /* Whole-App Tablet Viewport Simulation (820px Centered Tablet Frame) */
-        section[data-testid="stSidebar"] {{
-            display: none !important;
-        }}
-        section.main > div.block-container,
-        div[data-testid="stAppViewBlockContainer"],
-        div[data-testid="stMainBlockContainer"] {{
-            max-width: 820px !important;
+        .stButton > button, .stDownloadButton > button, [data-testid="stFormSubmitButton"] > button {{
+            min-height: 46px !important;
             width: 100% !important;
-            margin-left: auto !important;
-            margin-right: auto !important;
-            margin-top: 8px !important;
-            padding: 12px 14px 28px 14px !important;
-            background-color: {t["background"]} !important;
-            border: 2px solid {t["accent_gold"]} !important;
-            border-radius: 18px !important;
-            box-shadow: 0 14px 44px rgba(0, 0, 0, 0.80) !important;
+            font-size: 0.92rem !important;
+            border-radius: 10px !important;
+            padding: 8px 12px !important;
         }}
-        div[data-testid="stVerticalBlock"] > div:has(#ctg-sticky-top-header-marker),
-        div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) {{
-            position: relative !important;
-            top: 0 !important;
-            z-index: 10 !important;
-            margin-bottom: 10px !important;
-            padding: 7px 10px !important;
-        }}
-        section.main [data-testid="stHorizontalBlock"] {{
-            flex-wrap: wrap !important;
-            gap: 8px !important;
-        }}
-        section.main [data-testid="column"] {{
-            min-width: 47% !important;
-            flex: 1 1 47% !important;
-        }}
-        div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) [data-testid="stHorizontalBlock"] {{
-            flex-wrap: nowrap !important;
-            gap: 6px !important;
-        }}
-        div[data-testid="stVerticalBlockBorderWrapper"]:has(#ctg-sticky-top-header-marker) [data-testid="column"] {{
-            min-width: 22% !important;
-            flex: 1 1 22% !important;
-        }}
-        section.main h1 {{
-            font-size: 1.24rem !important;
-            line-height: 1.35 !important;
-            margin-top: 0.35rem !important;
-            margin-bottom: 0.45rem !important;
-            word-break: break-word !important;
-            overflow-wrap: anywhere !important;
-        }}
-        section.main h2 {{
-            font-size: 1.12rem !important;
-            line-height: 1.35 !important;
-            margin-top: 0.35rem !important;
-            margin-bottom: 0.45rem !important;
-            word-break: break-word !important;
-            overflow-wrap: anywhere !important;
-        }}
-        section.main h3 {{
-            font-size: 1.02rem !important;
-            line-height: 1.36 !important;
-            margin-top: 0.35rem !important;
-            margin-bottom: 0.45rem !important;
-            word-break: break-word !important;
-            overflow-wrap: anywhere !important;
-        }}
-        section.main h4, section.main h5 {{
-            font-size: 0.94rem !important;
-            line-height: 1.36 !important;
-            word-break: break-word !important;
-        }}
-        .pmr-banner {{
-            font-size: 1.08rem !important;
-            padding: 10px 12px !important;
-            line-height: 1.3 !important;
-        }}
-        .pmr-subbanner {{
-            font-size: 0.88rem !important;
-            padding: 8px 10px !important;
-            line-height: 1.35 !important;
-        }}
-        [data-baseweb="tab-list"] {{
+        section.main h1 {{ font-size: 1.28rem !important; line-height: 1.32 !important; overflow-wrap: anywhere !important; }}
+        section.main h2 {{ font-size: 1.10rem !important; line-height: 1.34 !important; overflow-wrap: anywhere !important; }}
+        section.main h3 {{ font-size: 1.00rem !important; line-height: 1.36 !important; overflow-wrap: anywhere !important; }}
+        section.main h4, section.main h5 {{ font-size: 0.92rem !important; line-height: 1.35 !important; overflow-wrap: anywhere !important; }}
+        .pmr-banner {{ font-size: 1.02rem !important; padding: 10px 12px !important; line-height: 1.3 !important; }}
+        .pmr-subbanner {{ font-size: 0.82rem !important; padding: 8px 10px !important; line-height: 1.38 !important; }}
+        [data-testid="stDataFrame"], [data-testid="stDataEditor"], [data-testid="stTable"] {{
             overflow-x: auto !important;
-            flex-wrap: nowrap !important;
             -webkit-overflow-scrolling: touch !important;
-        }}
-        button[data-baseweb="tab"] {{
-            white-space: nowrap !important;
-            padding: 7px 11px !important;
-            font-size: 0.80rem !important;
-            flex-shrink: 0 !important;
+            max-width: 100% !important;
+            border-radius: 8px !important;
         }}
         """
 
@@ -2032,22 +1886,7 @@ def _render_user_profile_popover_body(
         st.session_state["current_nav_page"] = PAGE_ID_TO_APP_MODE["home_overview"]
         st.rerun()
 
-    st.divider()
-    cur_dev_mode = get_active_device_view_mode()
-    if st.session_state.get("ctg_device_view_selector_widget") != cur_dev_mode:
-        st.session_state["ctg_device_view_selector_widget"] = cur_dev_mode
-    st.selectbox(
-        "📱 Whole-App Device View Mode (Desktop / Tablet / Mobile Phone):",
-        DEVICE_PREVIEW_OPTIONS,
-        key="ctg_device_view_selector_widget",
-        on_change=_on_device_view_widget_change,
-    )
-    if is_master and parish_monitor_items:
-        render_parish_online_device_preview(
-            parish_monitor_items=parish_monitor_items,
-            device_mode=cur_dev_mode,
-            online_admin_count=len(online_leaders),
-        )
+
 
     st.divider()
     st.markdown(f"**Online Leaders in System ({len(online_leaders)} Online)**")

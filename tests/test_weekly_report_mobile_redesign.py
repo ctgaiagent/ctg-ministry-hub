@@ -64,7 +64,7 @@ class TestWeeklyReportMobileResponsiveRedesign(unittest.TestCase):
             'key="mon_view_parish"',
             'if _pwr_mob_active_idx is None or _pwr_mob_active_idx == 0:',
             'if _pwr_mob_active_idx is None or _pwr_mob_active_idx == 7:',
-            "AI Extraction Ready",
+            "Direct Auto-Encode — Parish Weekly Report",
             "v37_FINAL_2027_fix48",
         ):
             self.assertIn(required_token, app_src)
