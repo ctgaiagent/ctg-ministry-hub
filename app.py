@@ -7300,19 +7300,39 @@ def is_removed_or_deceased_record(rec) -> bool:
     combined = f"{st_v} {rem_v}"
     return any(k in combined for k in ["REMOVED", "DECEASED", "TANGGAL NA", "PATAY NA", "DIED", "NAMATAY"])
 
+def classify_transferred_area_group(rec) -> str:
+    """Classifies a TRANSFERRED MEMBERS record into its dedicated separate area:
+    'ACTIVE OFW', 'INACTIVE OFW', 'ON GOING INDOC', or 'TRANSFERRED_OTHER_PARISH' (e.g. Active in Manila / Hong Kong / Caba)."""
+    st_v = str(rec.get("Status", "") if hasattr(rec, "get") else "").upper().strip()
+    cat_v = str(rec.get("Category", "") if hasattr(rec, "get") else "").upper().strip()
+    if ("INACTIVE" in st_v and "OFW" in st_v) or ("INACTIVE" in cat_v and "OFW" in cat_v):
+        return "INACTIVE OFW"
+    if ("ACTIVE" in st_v and "OFW" in st_v) or ("OFW" in cat_v):
+        return "ACTIVE OFW"
+    if "INDOC" in st_v:
+        return "ON GOING INDOC"
+    return "TRANSFERRED_OTHER_PARISH"
+
+
 def is_transferred_parish_record(rec) -> bool:
-    """Returns True if a member record transferred/moved to another parish (e.g. 'ACTIVE IN MANILA',
-    'ACTIVE IN CABA', 'ACTIVE IN HONG KONG', 'TRANSFERRED', 'LUMIPAT')."""
+    """Returns True if a member belongs in the TRANSFERRED MEMBERS separate area:
+    - Transferred / Active in Other Parish ('ACTIVE IN MANILA', 'ACTIVE IN HONG KONG', 'ACTIVE IN CABA', 'TRANSFERRED', 'LUMIPAT')
+    - 'ACTIVE OFW' (in Status or Category)
+    - 'INACTIVE OFW' (in Status or Category)
+    - 'ON GOING INDOC' (in Status)
+    Excluded from local parish ACTIVE members and local attendance."""
     if is_removed_or_deceased_record(rec):
         return False
     st_v = str(rec.get("Status", "") if hasattr(rec, "get") else "").upper().strip()
     cm_v = str(rec.get("Church Member", "") if hasattr(rec, "get") else "").upper().strip()
     rem_v = str(rec.get("Remarks", "") if hasattr(rec, "get") else "").upper().strip()
     par_v = str(rec.get("Parish", "") if hasattr(rec, "get") else "").upper().strip()
-    if classify_member_status(st_v, cm_v, rem_v, par_v) == "ACTIVE IN OTHER PARISH":
+    cat_v = str(rec.get("Category", "") if hasattr(rec, "get") else "").upper().strip()
+    cls_st = classify_member_status(st_v, cm_v, rem_v, par_v, cat_v)
+    if cls_st in ("ACTIVE IN OTHER PARISH", "ACTIVE OFW", "INACTIVE OFW", "ON GOING INDOC"):
         return True
     combined = f"{st_v} {rem_v}"
-    return any(k in combined for k in ["ACTIVE IN ", "ACTIVE SA ", "TRANSFERRED", "LUMIPAT"])
+    return any(k in combined for k in ["ACTIVE IN ", "ACTIVE SA ", "TRANSFERRED", "LUMIPAT", "ON GOING INDOC", "ONGOING INDOC"])
 
 def mask_sensitive_member_dataframe(df_in: pd.DataFrame, apply_mask: bool = False) -> pd.DataFrame:
     if df_in is None or df_in.empty or not apply_mask:
@@ -9717,17 +9737,26 @@ def normalize_parish_match(row_parish: str, target_parish: str) -> bool:
     tp = str(target_parish).upper().replace("PARISH", "").replace("CHAPTER", "").strip()
     return bool(rp and tp and (rp in tp or tp in rp))
 
-def classify_member_status(status_val, church_member_val, remarks_val: str = "", parish_val: str = ""):
+def classify_member_status(status_val, church_member_val, remarks_val: str = "", parish_val: str = "", category_val: str = ""):
     """Classifies a member's status for a given parish:
-    If Status/Remarks specifies 'ACTIVE IN <PARISH>' (for any of the 10 parishes: Lipay Norte, Malanas, Poblacion, Duplas,
-    Santiago, Caba, Manila, Andabuen, Apayao, Hong Kong):
-    - If <PARISH> matches the member's own parish_val, they are counted as 'ACTIVE' in that parish.
-    - If <PARISH> is a different parish from parish_val, they are NOT counted in parish_val's local 'ACTIVE' members or active attendance!"""
+    - 'ACTIVE OFW', 'INACTIVE OFW', and 'ON GOING INDOC' (in Status or Category) are placed in their own separate
+      TRANSFERRED MEMBERS areas and are NEVER counted inside local parish 'ACTIVE' members or active attendance.
+    - 'ACTIVE IN <OTHER PARISH>' (e.g., Active in Manila / Hong Kong / Caba) is classified as 'ACTIVE IN OTHER PARISH'
+      (excluded from local parish 'ACTIVE' members, unless <PARISH> matches parish_val)."""
     st_up = str(status_val or "").upper().strip()
     cm_up = str(church_member_val or "").upper().strip()
     rem_up = str(remarks_val or "").upper().strip()
     par_up = str(parish_val or "").upper().strip()
+    cat_up = str(category_val or "").upper().strip()
     combined_txt = f"{st_up} {rem_up}".strip()
+
+    # Dedicated separate areas (under TRANSFERRED MEMBERS — strictly excluded from local ACTIVE)
+    if ("INACTIVE" in st_up and "OFW" in st_up) or ("INACTIVE" in cat_up and "OFW" in cat_up):
+        return "INACTIVE OFW"
+    if ("ACTIVE" in st_up and "OFW" in st_up) or ("OFW" in cat_up):
+        return "ACTIVE OFW"
+    if "INDOC" in st_up:
+        return "ON GOING INDOC"
 
     target_active_parish = resolve_active_in_other_parish_target(combined_txt)
     if target_active_parish:
@@ -9772,13 +9801,16 @@ def build_status_summary_and_lists(df):
     counts = {
         "ACTIVE": {c: 0 for c in categories},
         "ACTIVE IN OTHER PARISH": {c: 0 for c in categories},
+        "ACTIVE OFW": {c: 0 for c in categories},
+        "INACTIVE OFW": {c: 0 for c in categories},
+        "ON GOING INDOC": {c: 0 for c in categories},
         "INACTIVE": {c: 0 for c in categories},
         "NON-MEMBER": {c: 0 for c in categories},
         "OTHER": {c: 0 for c in categories},
     }
     active_rows, inactive_rows, non_member_rows = [], [], []
     for _, row in df.iterrows():
-        st_group = classify_member_status(row.get("Status", ""), row.get("Church Member", ""), row.get("Remarks", ""), row.get("Parish", ""))
+        st_group = classify_member_status(row.get("Status", ""), row.get("Church Member", ""), row.get("Remarks", ""), row.get("Parish", ""), row.get("Category", ""))
         cat_group = classify_category(row.get("Category", ""))
         counts.setdefault(st_group, {c: 0 for c in categories})[cat_group] += 1
         mini_rec = {
@@ -9804,11 +9836,14 @@ def build_status_summary_and_lists(df):
         return [label, s, a, y, a_ofw, i_ofw, say, k, nc, tot]
 
     r_act = make_summary_row("Active members (Local Parish)", "ACTIVE")
-    r_oth_p = make_summary_row("Active in Other Parish (Excluded from Local Attendance)", "ACTIVE IN OTHER PARISH")
+    r_oth_p = make_summary_row("Active in Other Parish (Transferred — Excluded from Local Active)", "ACTIVE IN OTHER PARISH")
+    r_act_ofw = make_summary_row("Active OFW (Transferred / Separate Area)", "ACTIVE OFW")
+    r_inact_ofw = make_summary_row("Inactive OFW (Transferred / Separate Area)", "INACTIVE OFW")
+    r_indoc = make_summary_row("On Going Indoc (Transferred / Separate Area)", "ON GOING INDOC")
     r_inact = make_summary_row("Inactive members", "INACTIVE")
     r_non = make_summary_row("Non-members", "NON-MEMBER")
-    r_oth = make_summary_row("Other / On Going Indoc", "OTHER")
-    all_r = [r_act, r_oth_p, r_inact, r_non, r_oth]
+    r_oth = make_summary_row("Other", "OTHER")
+    all_r = [r_act, r_oth_p, r_act_ofw, r_inact_ofw, r_indoc, r_inact, r_non, r_oth]
     tot_row = [
         "TOTAL PERSONS",
         sum(x[1] for x in all_r),
@@ -9822,7 +9857,7 @@ def build_status_summary_and_lists(df):
         sum(x[9] for x in all_r),
     ]
     summary_cols = ["Status", "Seniors", "Adults", "Youth", "Active OFW", "Inactive OFW", "Seniors + Adults + Youth", "Kid", "No category", "Total persons"]
-    summary_df = pd.DataFrame([r_act, r_oth_p, r_inact, r_non, r_oth, tot_row], columns=summary_cols)
+    summary_df = pd.DataFrame([r_act, r_oth_p, r_act_ofw, r_inact_ofw, r_indoc, r_inact, r_non, r_oth, tot_row], columns=summary_cols)
     mini_cols = ["Full name", "Family ID", "Category", "Status", "Church member"]
     df_act_list = pd.DataFrame(active_rows, columns=mini_cols) if active_rows else pd.DataFrame(columns=mini_cols)
     df_inact_list = pd.DataFrame(inactive_rows, columns=mini_cols) if inactive_rows else pd.DataFrame(columns=mini_cols)
@@ -9838,7 +9873,7 @@ def build_age_category_tables(df):
     for _, row in df.iterrows():
         if is_removed_or_deceased_record(row):
             continue
-        st_group = classify_member_status(row.get("Status", ""), row.get("Church Member", ""), row.get("Remarks", ""), row.get("Parish", ""))
+        st_group = classify_member_status(row.get("Status", ""), row.get("Church Member", ""), row.get("Remarks", ""), row.get("Parish", ""), row.get("Category", ""))
         if st_group != "ACTIVE":
             continue
 
@@ -9876,7 +9911,7 @@ def get_parish_member_denominators(parish_name: str) -> dict:
         if not sub.empty:
             act_say, act_y, act_k = 0, 0, 0
             for _, r in sub.iterrows():
-                if not is_removed_or_deceased_record(r) and classify_member_status(r.get("Status", ""), r.get("Church Member", ""), r.get("Remarks", ""), r.get("Parish", "")) == "ACTIVE":
+                if not is_removed_or_deceased_record(r) and classify_member_status(r.get("Status", ""), r.get("Church Member", ""), r.get("Remarks", ""), r.get("Parish", ""), r.get("Category", "")) == "ACTIVE":
                     c_g = classify_category(r.get("Category", ""))
                     if parish_name == "HONGKONG PARISH" and c_g in ("Youth", "Kid", "No category"):
                         c_g = "Adults"
@@ -11091,7 +11126,7 @@ def count_active_inactive_members(parish_filter: str = "") -> str:
         if is_removed_or_deceased_record(r):
             removed_deceased_cnt += 1
         else:
-            st_cls = classify_member_status(r.get("Status", ""), r.get("Church Member", ""), r.get("Remarks", ""), r.get("Parish", ""))
+            st_cls = classify_member_status(r.get("Status", ""), r.get("Church Member", ""), r.get("Remarks", ""), r.get("Parish", ""), r.get("Category", ""))
             if st_cls == "ACTIVE":
                 active_cnt += 1
             elif st_cls == "INACTIVE":
@@ -17504,7 +17539,8 @@ def _is_member_row_active_for_weekly_report(m_row, parish_name: str) -> bool:
     if not normalize_parish_match(parish_name, "HONGKONG PARISH"):
         if "ACTIVE IN HONGKONG" in st_up or "ACTIVE IN HONG KONG" in st_up:
             return False
-    return classify_member_status(st_raw, cm_raw, rem_raw, parish_name) == "ACTIVE"
+    cat_raw = str(m_row.get("Category", "") if hasattr(m_row, "get") else "").strip()
+    return classify_member_status(st_raw, cm_raw, rem_raw, parish_name, cat_raw) == "ACTIVE"
 
 def build_parish_member_attendance_sheet_df(parish_name: str, selected_month: str, selected_week: str, selected_year: str = "2027") -> tuple[pd.DataFrame, dict]:
     """Bumubuo ng 1-to-1 Per-Member Attendance Tables (ACTIVE MEMBERS, INACTIVE MEMBERS, at VISITORS)
@@ -19345,7 +19381,7 @@ def build_readonly_parish_attendance_rosters(parish_name: str) -> dict:
                 st_raw = str(m_row.get("Status", "") or "").strip()
                 cm_raw = str(m_row.get("Church Member", "") or "").strip()
                 rem_raw = str(m_row.get("Remarks", "") or "").strip()
-                st_group = classify_member_status(st_raw, cm_raw, rem_raw, parish_name)
+                st_group = classify_member_status(st_raw, cm_raw, rem_raw, parish_name, str(m_row.get("Category", "") or "").strip())
 
                 if _is_member_row_active_for_weekly_report(m_row, parish_name):
                     if nm_key in seen_active:
@@ -24717,15 +24753,15 @@ def render_parish_directory_and_census_view(page_heading: str, page_subtitle: st
 
     # Segment members by Status & Remarks (Local Parish Active strictly excludes ACTIVE IN MANILA & ACTIVE IN HONGKONG so they are not counted in local parish active attendance)
     active_mask = final_df.apply(
-        lambda r: (not is_removed_or_deceased_record(r)) and classify_member_status(r.get("Status", ""), r.get("Church Member", ""), r.get("Remarks", ""), r.get("Parish", "")) == "ACTIVE",
+        lambda r: (not is_removed_or_deceased_record(r)) and classify_member_status(r.get("Status", ""), r.get("Church Member", ""), r.get("Remarks", ""), r.get("Parish", ""), r.get("Category", "")) == "ACTIVE",
         axis=1
     ) if not final_df.empty else pd.Series(dtype=bool)
     inactive_mask = final_df.apply(
-        lambda r: (not is_removed_or_deceased_record(r)) and classify_member_status(r.get("Status", ""), r.get("Church Member", ""), r.get("Remarks", ""), r.get("Parish", "")) == "INACTIVE",
+        lambda r: (not is_removed_or_deceased_record(r)) and classify_member_status(r.get("Status", ""), r.get("Church Member", ""), r.get("Remarks", ""), r.get("Parish", ""), r.get("Category", "")) == "INACTIVE",
         axis=1
     ) if not final_df.empty else pd.Series(dtype=bool)
     non_member_mask = final_df.apply(
-        lambda r: (not is_removed_or_deceased_record(r)) and classify_member_status(r.get("Status", ""), r.get("Church Member", ""), r.get("Remarks", ""), r.get("Parish", "")) == "NON-MEMBER",
+        lambda r: (not is_removed_or_deceased_record(r)) and classify_member_status(r.get("Status", ""), r.get("Church Member", ""), r.get("Remarks", ""), r.get("Parish", ""), r.get("Category", "")) == "NON-MEMBER",
         axis=1
     ) if not final_df.empty else pd.Series(dtype=bool)
 
@@ -24749,7 +24785,7 @@ def render_parish_directory_and_census_view(page_heading: str, page_subtitle: st
     m4.metric("🟡 Total Inactive", len(df_inactive_full))
     m5.metric("⚪ Non-Members", len(df_non_member_full))
     m6.metric("🔴 Removed & Deceased", len(df_removed_full))
-    m7.metric("🔵 Transferred (Lumipat)", len(df_transferred_full))
+    m7.metric("🔵 Transferred / OFW / Indoc", len(df_transferred_full))
 
     if is_hk_census_view:
         c_tot1, c_tot2 = st.columns(2)
@@ -24802,7 +24838,7 @@ def render_parish_directory_and_census_view(page_heading: str, page_subtitle: st
             f"🟡 Inactive Members ({len(df_inactive_full)})",
             f"⚪ Non-Members ({len(df_non_member_full)})",
             f"🔴 Removed & Deceased ({len(df_removed_full)})",
-            f"🔵 Transferred / Lumipat ng Parokya ({len(df_transferred_full)})",
+            f"🔵 Transferred / OFW / Indoc ({len(df_transferred_full)})",
             f"📋 All Matched Members ({len(final_df)})",
             "📊 Summary & Age Categories"
         ])
@@ -24871,7 +24907,7 @@ def render_parish_directory_and_census_view(page_heading: str, page_subtitle: st
         with tab_act:
             _render_status_tab_content(
                 df_active_full,
-                "🟢 Active Members (Status = ACTIVE sa Parokyang Ito — Hindi Kasama sa Active Attendance ang Active in Manila / Hongkong)",
+                "🟢 Active Members (Status = ACTIVE sa Parokyang Ito — Hindi Kasama ang Active in Manila / Hongkong, Active OFW, Inactive OFW, at On Going Indoc)",
                 "ACTIVE",
                 "success",
                 "Active_Members"
@@ -24893,13 +24929,71 @@ def render_parish_directory_and_census_view(page_heading: str, page_subtitle: st
             )
 
         with tab_trans:
-            _render_status_tab_content(
-                df_transferred_full,
-                "🔵 Transferred / Lumipat ng Parokya ('TRANSFERRED MEMBERS' Sheet — Hal. Jerald F. Claro ACTIVE IN MANILA / CABA / HONG KONG)",
-                "TRANSFERRED",
-                "info",
-                "Transferred_Members"
-            )
+            if not df_transferred_full.empty:
+                _tr_area_series = df_transferred_full.apply(classify_transferred_area_group, axis=1)
+                _df_tr_other = df_transferred_full[_tr_area_series == "TRANSFERRED_OTHER_PARISH"].copy()
+                _df_tr_act_ofw = df_transferred_full[_tr_area_series == "ACTIVE OFW"].copy()
+                _df_tr_inact_ofw = df_transferred_full[_tr_area_series == "INACTIVE OFW"].copy()
+                _df_tr_indoc = df_transferred_full[_tr_area_series == "ON GOING INDOC"].copy()
+            else:
+                _df_tr_other = df_transferred_full.copy()
+                _df_tr_act_ofw = df_transferred_full.copy()
+                _df_tr_inact_ofw = df_transferred_full.copy()
+                _df_tr_indoc = df_transferred_full.copy()
+
+            tr_k1, tr_k2, tr_k3, tr_k4 = st.columns(4)
+            tr_k1.metric("📍 Active in Other Parish", len(_df_tr_other))
+            tr_k2.metric("✈️ Active OFW", len(_df_tr_act_ofw))
+            tr_k3.metric("✈️ Inactive OFW", len(_df_tr_inact_ofw))
+            tr_k4.metric("📖 On Going Indoc", len(_df_tr_indoc))
+
+            st_tr_other, st_tr_aofw, st_tr_iofw, st_tr_indoc, st_tr_all = st.tabs([
+                f"📍 Active in Other Parish ({len(_df_tr_other)})",
+                f"✈️ Active OFW ({len(_df_tr_act_ofw)})",
+                f"✈️ Inactive OFW ({len(_df_tr_inact_ofw)})",
+                f"📖 On Going Indoc ({len(_df_tr_indoc)})",
+                f"📋 Lahat sa Transferred Members ({len(df_transferred_full)})",
+            ])
+            with st_tr_other:
+                _render_status_tab_content(
+                    _df_tr_other,
+                    "📍 Transferred / Active in Other Parish (Hal. Active in Manila / Active in Hong Kong / Active in Caba)",
+                    "TRANSFERRED",
+                    "info",
+                    "Transferred_Other_Parish"
+                )
+            with st_tr_aofw:
+                _render_status_tab_content(
+                    _df_tr_act_ofw,
+                    "✈️ Active OFW (Separate Area sa TRANSFERRED MEMBERS — Hindi Kasama sa Local Active Attendance)",
+                    "TRANSFERRED",
+                    "info",
+                    "Transferred_Active_OFW"
+                )
+            with st_tr_iofw:
+                _render_status_tab_content(
+                    _df_tr_inact_ofw,
+                    "✈️ Inactive OFW (Separate Area sa TRANSFERRED MEMBERS — Hindi Kasama sa Local Active Attendance)",
+                    "INACTIVE",
+                    "warning",
+                    "Transferred_Inactive_OFW"
+                )
+            with st_tr_indoc:
+                _render_status_tab_content(
+                    _df_tr_indoc,
+                    "📖 On Going Indoc (Separate Area sa TRANSFERRED MEMBERS — Hindi Kasama sa Local Active Attendance)",
+                    "TRANSFERRED",
+                    "info",
+                    "Transferred_On_Going_Indoc"
+                )
+            with st_tr_all:
+                _render_status_tab_content(
+                    df_transferred_full,
+                    "🔵 Lahat ng TRANSFERRED MEMBERS (Active in Other Parish • Active OFW • Inactive OFW • On Going Indoc)",
+                    "TRANSFERRED",
+                    "info",
+                    "Transferred_Members"
+                )
 
         with tab_all:
             _render_status_tab_content(final_df, "📋 All Matched Members (Color-Coded Master Table)", "ALL", "info", "All_Matched_Members")
@@ -26369,7 +26463,7 @@ def _compute_role_scoped_dashboard_data() -> dict:
     tot_members = len(df_scope)
     if not df_scope.empty:
         act_mask = df_scope.apply(
-            lambda r: (not is_removed_or_deceased_record(r)) and classify_member_status(r.get("Status", ""), r.get("Church Member", ""), r.get("Remarks", ""), r.get("Parish", "")) == "ACTIVE",
+            lambda r: (not is_removed_or_deceased_record(r)) and classify_member_status(r.get("Status", ""), r.get("Church Member", ""), r.get("Remarks", ""), r.get("Parish", ""), r.get("Category", "")) == "ACTIVE",
             axis=1,
         )
         df_active = df_scope[act_mask]
